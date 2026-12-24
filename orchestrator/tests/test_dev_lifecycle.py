@@ -8,6 +8,7 @@ import os
 import socket
 import sys
 import tempfile
+import time
 import unittest
 import uuid
 from pathlib import Path
@@ -21,7 +22,7 @@ from dev_supervisor.lifecycle import (BackoffActive, ClaudeCliLauncher, GitWorkt
                                       WorktreeCheckFailed, build_claude_argv)
 from dev_supervisor.state_store import (LockHeldError, SchemaError, StateStore, StoreCorruptError,  # noqa: E402
                                         StoreError, UnsafeStoreLocation, scrub)
-from dev_supervisor.workers import (DuplicateWorkerError, ResultStatus, Worker, WorkerRegistry,  # noqa: E402
+from dev_supervisor.workers import (DuplicateWorkerError, ResultStatus, UnknownWorkerError, Worker, WorkerRegistry,  # noqa: E402
                                     WorkerStatus)
 
 T0 = 1_800_000_000.0
@@ -125,7 +126,8 @@ class Base(unittest.TestCase):
 
     def assign(self, s, task="T-SYN-001", wt=None, branch="lane/syn/L1"):
         return s.assign(task_id=task, role="lane", branch=branch, worktree=str(wt or self.wt),
-                        owner_stream="claude:synthetic", model="claude-opus-test", prompt_file=str(self.prompt))
+                        owner_stream="claude:synthetic", model="auto/coding", provider="gemini",
+                        prompt_file=str(self.prompt))
 
     def running(self, s, **kw):
         w = self.assign(s, **kw)
@@ -463,7 +465,7 @@ class TestAssignSpawn(Base):
         s = self.sup()
         with self.assertRaises(LifecycleError):
             s.assign(task_id="T", role="lane", branch="b", worktree=str(self.wt), owner_stream="o", model="",
-                     prompt_file=str(self.prompt))
+                     prompt_file=str(self.prompt), provider="gemini")
 
     def test_spawn_runs_with_argument_list(self):
         s = self.sup()
@@ -572,7 +574,8 @@ class FakePopen:
 class TestClaudeCliLauncher(Base):
     def test_launch_uses_list_no_shell_and_prompt_on_stdin(self):
         FakePopen.calls = []
-        la = ClaudeCliLauncher(which=lambda n: "/fake/bin/claude", popen=FakePopen)
+        la = ClaudeCliLauncher(which=lambda n: "/fake/bin/claude", popen=FakePopen,
+                               env_builder=lambda spec: dict({"PATH": "p", "CLAUDE_CONFIG_DIR": "C:/worker-cfg"}))
         sid = str(uuid.UUID(int=3))
         spec = LaunchSpec(argv=build_claude_argv("m1", sid), cwd=str(self.wt), stdin_path=str(self.prompt),
                           stdout_path=str(self.tmp / "o.jsonl"), stderr_path=str(self.tmp / "e.log"),
@@ -600,6 +603,139 @@ class TestClaudeCliLauncher(Base):
         for fn in (la.poll, la.terminate, la.kill):
             with self.assertRaises(NotOwnedError):
                 fn(1234)
+
+
+class TestWorkerLaunchSafety(Base):
+    """Workers never start on the supervisor's own (Claude Pro) environment, and a refused launch starts nothing."""
+
+    def _spec(self):
+        (self.tmp / "in.txt").write_text("x", encoding="utf-8")
+        return LaunchSpec(argv=build_claude_argv("auto/coding", str(uuid.UUID(int=7))), cwd=str(self.wt),
+                          stdin_path=str(self.tmp / "in.txt"), stdout_path=str(self.tmp / "o.jsonl"),
+                          stderr_path=str(self.tmp / "e.log"), max_runtime_s=10)
+
+    def test_default_launcher_has_no_environment_and_refuses(self):
+        FakePopen.calls = []
+        la = ClaudeCliLauncher(which=lambda n: "/fake/bin/claude", popen=FakePopen)
+        with self.assertRaises(LifecycleError) as cm:
+            la.launch(self._spec())
+        self.assertIn("fail closed", str(cm.exception))
+        self.assertEqual(FakePopen.calls, [], "a refused launch must start no process")
+
+    def test_environment_with_a_direct_credential_is_refused(self):
+        for name in ("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "anthropic_api_key"):
+            with self.subTest(name=name):
+                FakePopen.calls = []
+                la = ClaudeCliLauncher(which=lambda n: "/fake/bin/claude", popen=FakePopen,
+                                       env_builder=lambda spec, n=name: {"PATH": "p", n: "x"})
+                with self.assertRaises(LifecycleError):
+                    la.launch(self._spec())
+                self.assertEqual(FakePopen.calls, [])
+
+    def test_spec_env_cannot_smuggle_a_credential_in(self):
+        FakePopen.calls = []
+        la = ClaudeCliLauncher(which=lambda n: "/fake/bin/claude", popen=FakePopen, env_builder=lambda spec: {"PATH": "p"})
+        spec = self._spec()
+        spec.env = {"ANTHROPIC_API_KEY": "x"}
+        with self.assertRaises(LifecycleError):
+            la.launch(spec)
+        self.assertEqual(FakePopen.calls, [])
+
+    def test_extra_args_come_first_and_policy_env_is_kept(self):
+        FakePopen.calls = []
+        la = ClaudeCliLauncher(which=lambda n: "/fake/bin/claude", popen=FakePopen, extra_args=["--setting-sources", "project"],
+                               env_builder=lambda spec: dict({"PATH": "p", "CLAUDE_CONFIG_DIR": "C:/worker-cfg"}))
+        spec = self._spec()
+        spec.env = {"CS_AUTHORITY_REPO_ROOT": "X"}
+        la.launch(spec)
+        argv, kw = FakePopen.calls[0]
+        self.assertEqual(argv[1:3], ["--setting-sources", "project"])
+        self.assertEqual(kw["env"]["CS_AUTHORITY_REPO_ROOT"], "X")
+
+    def test_assign_never_accepts_anthropic_or_a_claude_model(self):
+        s = self.sup()
+        for provider, model in (("anthropic", "auto/coding"), ("Anthropic", "auto/coding"), ("gemini", "sonnet"),
+                                ("gemini", "claude-opus-test"), ("gemini", "opus"), ("gemini", "auto/claude-sonnet")):
+            with self.subTest(provider=provider, model=model):
+                with self.assertRaises(LifecycleError):
+                    s.assign(task_id="T-X-1", role="lane", branch="lane/x/L1", worktree=str(self.wt),
+                             owner_stream="o", model=model, prompt_file=str(self.prompt), provider=provider)
+                self.assertEqual(s.registry.list(), [], "a refused assignment must create no worker record")
+
+    def test_assign_records_a_credential_free_allocation_on_the_worker_and_in_the_event(self):
+        s = self.sup()
+        alloc = {"role": "implementation", "provider": "gemini", "model": "auto/coding", "capability": 2,
+                 "evidence": "test:synthetic", "reason": "lowest capability that fits"}
+        w = s.assign(task_id="T-SYN-001", role="lane", branch="lane/syn/L1", worktree=str(self.wt),
+                     owner_stream="claude:synthetic", model="auto/coding", provider="gemini",
+                     prompt_file=str(self.prompt), allocation=alloc)
+        self.assertEqual(w.allocation, alloc)
+        self.assertIsNot(w.allocation, alloc)                          # a copy: later changes to the argument do not leak
+        reread = s.registry.get(w.worker_id)
+        self.assertEqual(reread.allocation, alloc)
+        events = [e for e in self.store().read_events()[0] if e.get("kind") == "worker_assigned"]
+        self.assertEqual(events[-1]["data"].get("allocation_role"), "implementation")
+        self.assertNotIn("allocation", events[-1]["data"])             # the event names the role only, not the record
+
+    def test_assign_without_an_allocation_records_an_empty_one_and_old_records_still_load(self):
+        from dev_supervisor.workers import Worker
+        s = self.sup()
+        w = self.assign(s)
+        self.assertEqual(w.allocation, {})
+        d = w.to_dict()
+        d.pop("allocation")
+        self.assertEqual(Worker.from_dict(d).allocation, {})            # a record written before this field existed
+        for i, junk in enumerate(("x", 5, None, ["a"])):
+            with self.subTest(junk=junk):
+                w2 = s.assign(task_id=f"T-SYN-1{i}", role="lane", branch=f"lane/syn/J{i}", worktree=str(self.wt / f"j{i}"),
+                              owner_stream="claude:synthetic", model="auto/coding", provider="gemini",
+                              prompt_file=str(self.prompt), allocation=junk)
+                self.assertEqual(w2.allocation, {})                     # only a dict is recorded
+
+    def test_the_launch_spec_carries_the_workers_recorded_provider(self):
+        s = self.sup()
+        w = self.assign(s)
+        w.session_id = str(uuid.UUID(int=9))                  # a worker gets its session id at launch
+        self.assertEqual(s.build_spec(w).provider, "gemini")
+
+    def test_assign_requires_an_explicit_provider(self):
+        s = self.sup()
+        with self.assertRaises(TypeError):
+            s.assign(task_id="T-X-2", role="lane", branch="lane/x/L1", worktree=str(self.wt), owner_stream="o",
+                     model="auto/coding", prompt_file=str(self.prompt))
+
+    def test_real_subprocess_receives_no_inherited_credentials(self):
+        """A real child process: the parent holds Claude Pro style credentials, the worker must not receive them."""
+        import json as _json
+        import sys as _sys
+        from dev_supervisor import provider_env
+        out = self.tmp / "child_env.json"
+        script = self.tmp / "dump_env.py"
+        script.write_text(chr(10).join(["import json, os, sys",
+                                        "json.dump({k: v for k, v in os.environ.items() if k.startswith(('ANTHROPIC', 'CLAUDE'))}, "
+                                        "open(sys.argv[1], 'w'))", ""]),
+                          encoding="utf-8")
+        parent = dict(os.environ)
+        parent.update({"ANTHROPIC_API_KEY": "sk-parent-key", "CLAUDE_CODE_OAUTH_TOKEN": "parent-oauth",
+                       "ANTHROPIC_MODEL": "claude-opus-5-5", "CLAUDE_CONFIG_DIR": "C:/Users/someone/.claude",
+                       "ANTHROPIC_BASE_URL": "http://localhost:20128", "ANTHROPIC_AUTH_TOKEN": "gateway-token-value"})
+        builder = lambda spec: provider_env.worker_env(str(self.tmp / "worker-cfg"), parent)  # noqa: E731
+        spec = self._spec()
+        spec.argv = [_sys.executable, str(script), str(out)]       # the launcher replaces argv[0] with the resolved executable
+        la = ClaudeCliLauncher(which=lambda n: _sys.executable, env_builder=builder)
+        h = la.launch(spec)
+        for _ in range(100):
+            if la.poll(h.pid) is not None:
+                break
+            time.sleep(0.1)
+        seen = _json.loads(out.read_text(encoding="utf-8"))
+        self.assertNotIn("ANTHROPIC_API_KEY", seen)
+        self.assertNotIn("CLAUDE_CODE_OAUTH_TOKEN", seen)
+        self.assertNotIn("ANTHROPIC_MODEL", seen)
+        self.assertEqual(seen["CLAUDE_CONFIG_DIR"], str((self.tmp / "worker-cfg").resolve()))
+        self.assertEqual(seen["ANTHROPIC_BASE_URL"], "http://localhost:20128")
+        self.assertIn("ANTHROPIC_AUTH_TOKEN", seen, "only the explicitly authorised gateway credential is passed")
+        self.assertNotIn("sk-parent-key", _json.dumps(seen))
 
 
 class TestGitChecker(Base):
@@ -1001,6 +1137,109 @@ class TestRecovery(Base):
         kinds = [e["kind"] for e in s.store.read_events()[0]]
         for k in ("worker_assigned", "launch_begin", "launch_done", "worker_exited"):
             self.assertIn(k, kinds)
+
+
+
+class TestRetire(Base):
+    """T-DEV-059: retire a LOST worker without spending a restart."""
+
+    def lost(self, restart_count=2):
+        s = self.sup()
+        w = self.running(s, task="T-LOST", wt=self.tmp / "lost")
+        w.restart_count = restart_count
+        s.registry.update(w)
+        s.close()
+        self.alive = set()                                  # its process is gone
+        s2 = self.sup()
+        s2.recover()
+        self.assertEqual(s2.registry.get(w.worker_id).status, WorkerStatus.LOST)
+        return s2, w.worker_id
+
+    def events(self, s, kind):
+        return [e for e in s.store.read_events()[0] if e.get("kind") == kind]
+
+    def test_retire_frees_the_slot_and_keeps_every_record(self):
+        s, wid = self.lost()
+        before = s.registry.get(wid).to_dict()
+        w = s.retire(wid, "orphaned worker, owner decided")
+        self.assertEqual(w.status, WorkerStatus.STOPPED)
+        self.assertTrue(w.note.startswith("retired: orphaned worker"))
+        after = w.to_dict()
+        for key in ("restart_count", "failures", "pid", "task_id", "branch", "worktree", "exit_code", "ended_at",
+                    "next_restart_not_before", "session_id", "previous_session_ids", "allocation", "last_result_ref"):
+            self.assertEqual(after[key], before[key], key)
+        self.assertEqual(after["restart_count"], 2)
+        fresh = WorkerRegistry(StateStore(self.state_dir, clock=self.clock))
+        self.assertEqual(fresh.get(wid).status, WorkerStatus.STOPPED)          # persisted
+        self.assertEqual(fresh.list(WorkerStatus.ACTIVE + (WorkerStatus.LOST,)), [])   # no longer counts toward the cap
+        (ev,) = self.events(s, "worker_retired")
+        self.assertEqual(ev["data"]["reason"], "orphaned worker, owner decided")
+        self.assertEqual(ev["data"]["previous_note"], "pid not alive at recovery")
+
+    def test_retire_launches_and_signals_nothing(self):
+        s, wid = self.lost()
+        s.retire(wid, "r")
+        self.assertEqual(self.launcher.launches, [])
+        self.assertEqual((self.launcher.terminated, self.launcher.killed), ([], []))
+
+    def test_only_a_lost_worker_can_be_retired(self):
+        s, wid = self.lost()
+        for status in (WorkerStatus.ASSIGNED, WorkerStatus.STARTING, WorkerStatus.RUNNING, WorkerStatus.STALE,
+                       WorkerStatus.STOPPING, WorkerStatus.STOPPED, WorkerStatus.EXITED, WorkerStatus.FAILED,
+                       WorkerStatus.BLOCKED):
+            with self.subTest(status=status):
+                w = s.registry.get(wid)
+                w.status, w.note = status, "not retired"
+                s.registry.update(w)
+                with self.assertRaises(LifecycleError):
+                    s.retire(wid, "r")
+                self.assertEqual(s.registry.get(wid).status, status)
+                self.assertEqual(self.events(s, "worker_retired"), [])
+
+    def test_a_worker_with_a_live_process_is_refused(self):
+        s, wid = self.lost()
+        w = s.registry.get(wid)
+        self.alive = {w.pid}
+        with self.assertRaises(LifecycleError):
+            s.retire(wid, "r")
+        self.assertEqual(s.registry.get(wid).status, WorkerStatus.LOST)
+        self.assertEqual((self.launcher.terminated, self.launcher.killed), ([], []))
+
+    def test_a_reason_is_required_and_an_unknown_worker_is_refused(self):
+        s, wid = self.lost()
+        for reason in ("", "   ", None):
+            with self.subTest(reason=reason), self.assertRaises(LifecycleError):
+                s.retire(wid, reason)
+        self.assertEqual(s.registry.get(wid).status, WorkerStatus.LOST)
+        with self.assertRaises(UnknownWorkerError):
+            s.retire("w-nope", "r")
+
+    def test_retiring_twice_is_a_no_op(self):
+        s, wid = self.lost()
+        first = s.retire(wid, "first reason").to_dict()
+        again = s.retire(wid, "second reason").to_dict()
+        self.assertEqual(again, first)
+        self.assertEqual(len(self.events(s, "worker_retired")), 1)
+
+    def test_a_retired_worker_can_still_be_restarted_within_its_budget(self):
+        s, wid = self.lost(restart_count=1)
+        s.retire(wid, "r")
+        w = s.restart(wid)
+        self.assertEqual((w.status, w.restart_count), (WorkerStatus.RUNNING, 2))
+
+    def test_retire_does_not_touch_other_workers_or_results(self):
+        s, wid = self.lost()
+        other = self.running(s, task="T-OTHER", wt=self.tmp / "other")
+        s.collect(other.worker_id, "DONE", {"tests": "pass"})
+        results, others = dict(s.registry.results), s.registry.get(other.worker_id).to_dict()
+        s.retire(wid, "r")
+        self.assertEqual(s.registry.results, results)
+        self.assertEqual(s.registry.get(other.worker_id).to_dict(), others)
+
+    def test_a_secret_shaped_reason_is_scrubbed(self):
+        s, wid = self.lost()
+        w = s.retire(wid, "token " + "sk-ant-" + "api03-" + "A" * 28 + " leaked")
+        self.assertNotIn("AAAAAAAAAAAA", w.note)
 
 
 if __name__ == "__main__":

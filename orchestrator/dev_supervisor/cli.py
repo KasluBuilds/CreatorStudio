@@ -10,6 +10,8 @@ Commands (every one is non-destructive unless ``--yes`` is given; exit 0 = ok, 1
 refused, 2 = usage or configuration error):
 
 - ``start``         show the Main launch plan; ``--yes`` launches the interactive Main and runs the supervisor loop
+                    (console mode), or waits for the Main terminal host (attached mode)
+- ``main-host``     attached mode: run the interactive Main inside THIS terminal tab and own it (``--yes``)
 - ``status``        Main session, authority, workers, queued requests, lock holder (read only)
 - ``workers``       the worker registry (read only)
 - ``assign``        validate a worker assignment; ``--yes`` queues it for the supervisor loop (which spawns it)
@@ -40,11 +42,13 @@ import sys
 import time
 import uuid
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, TextIO, Tuple
 
-from . import compaction, config as config_mod, handoff, replacement, routing, telemetry
-from . import github_log, omniroute, provider_env, resolve_discovery, session_policy
+from . import autonomy, compaction, config as config_mod, context_monitor, guard_loop, handoff, main_host, replacement, routing, telemetry
+from . import authority, dispatch_routing, github_log, model_allocation, omniroute, provider_env, resolve_discovery, session_policy
+from . import worker_tests
 from .config import Config, ConfigError
 from .evidence import Evidence, unavailable
 from .launch import (MAIN_ROLE, InteractiveMainLauncher, LaunchError, MainProfile, NewConsoleTerminal,
@@ -52,6 +56,7 @@ from .launch import (MAIN_ROLE, InteractiveMainLauncher, LaunchError, MainProfil
                      read_main, write_main, write_main_fresh)
 from .lifecycle import (ClaudeCliLauncher, GitWorktreeChecker, LifecycleError, ProcessLauncher, Supervisor,
                         SupervisorPolicy, build_claude_argv, pid_alive)
+from .lifecycle import RETIRED_NOTE
 from .state_store import (LOCK_FILE, LockHeldError, StateStore, StoreError, UnsafeStoreLocation, check_location,
                           parse_iso, scrub, utc_iso)
 from .workers import WorkerRegistry, WorkerStatus
@@ -61,7 +66,8 @@ EXIT_PRESSURE_UNAVAILABLE, EXIT_ACTION_DUE = 3, 4
 REQUESTS_SUBDIR = "requests"
 GITHUB_SUBDIR = "github_log"
 HANDOFF_FRESH_FOR_REPLACE_S = 1800.0   # a handoff older than this is not used for an automatic replacement
-HANDOFF_VERIFY_TTL_S = 120.0           # the loop re-verifies a handoff for the compaction decision at most this often
+REFRESH_BEFORE_REPLACE_S = 300.0       # a prepared handoff older than this is rewritten right before a replacement
+HANDOFF_VERIFY_TTL_S = 120.0          # the loop re-verifies a handoff for the compaction decision at most this often
 FACT_KEYS = ("objective", "decisions", "plan", "task_graph", "branches", "worktrees", "commits", "pull_requests",
              "tests", "evidence", "blockers", "next_actions")
 RunFn = Callable[..., Tuple[int, str, str]]
@@ -107,6 +113,7 @@ class Services:
     policy_install: Callable[..., Any] = session_policy.install
     timer: Callable[[], float] = time.monotonic          # tick duration measurement (injectable for tests)
     usage_cache: telemetry.UsageTailCache = field(default_factory=telemetry.UsageTailCache)
+    main_spawner: Any = None          # attached mode: starts the interactive Main inside the host's terminal
 
     def store(self, create: bool = True) -> StateStore:
         root = self.config.repository_root()
@@ -124,11 +131,12 @@ def _real_discover(identity: Optional[Dict[str, Any]]) -> Dict[str, Any]:
 
 def build_services(cfg: Config) -> Services:
     return Services(config=cfg, terminal=NewConsoleTerminal(),
-                    worker_launcher_factory=lambda: ClaudeCliLauncher(cfg.claude_executable),
+                    worker_launcher_factory=lambda: dispatch_routing.make_worker_launcher(cfg.claude_executable, cfg.state_directory()),
                     worktree_checker=GitWorktreeChecker(), ref_checkers_factory=_real_ref_checkers,
                     run=run_command, which=shutil.which, omniroute_transport=omniroute.urllib_transport,
                     resolve_discover=_real_discover,
-                    gh_runner_factory=lambda c: github_log.GhRunner(repo=c.github_repo))
+                    gh_runner_factory=lambda c: github_log.GhRunner(repo=c.github_repo),
+                    main_spawner=main_host.ForegroundSpawner())
 
 
 # ------------------------------------------------------------------ worker supervisor with configured permissions
@@ -214,20 +222,30 @@ def lock_holder(store: StateStore, alive: Callable[[Optional[int]], bool]) -> Op
 # ------------------------------------------------------------------ helpers
 
 def _pressure_config(cfg: Config) -> telemetry.PressureConfig:
-    return telemetry.PressureConfig(windows={**telemetry.DEFAULT_CONTEXT_WINDOWS, **cfg.context_windows},
-                                    thresholds=dict(cfg.thresholds))
+    return telemetry.PressureConfig.from_config(cfg)
+
+
+def _observe(svc: Services, session_id: Optional[str]) -> Tuple[Optional[Dict[str, Any]], Dict[str, Any], Optional[Path]]:
+    """(session file entry or None, context pressure dict, transcript path or None). Read only. The statusLine record
+    Claude Code wrote for this session (OBSERVED) is preferred when fresh, else the transcript estimate (INFERRED)."""
+    cfg = svc.config
+    if not session_id:
+        na = unavailable("no Main session recorded", "supervisor")
+        return None, {k: na for k in ("tokens", "model", "window", "ratio", "level")}, None
+    sess = find_session(svc.read_sessions(cfg.sessions_directory(), pid_alive=svc.pid_alive), session_id)
+    cwd = sess["cwd"].value if sess is not None and sess["cwd"].available else None
+    path = telemetry.find_transcript(cfg.projects_directory(), session_id, cwd)
+    now = datetime.fromtimestamp(svc.clock(), tz=timezone.utc)
+    pressure = telemetry.context_pressure(path, _pressure_config(cfg), cache=svc.usage_cache,
+                                          context_dir=cfg.state_directory(svc.env) / telemetry.CONTEXT_SUBDIR,
+                                          session_id=session_id, now=now)
+    return sess, pressure, path
 
 
 def main_observation(svc: Services, session_id: Optional[str]) -> Tuple[Optional[Dict[str, Any]], Dict[str, Any]]:
     """(session file entry or None, context pressure dict) for the Main session. Read only."""
-    cfg = svc.config
-    if not session_id:
-        na = unavailable("no Main session recorded", "supervisor")
-        return None, {k: na for k in ("tokens", "model", "window", "ratio", "level")}
-    sess = find_session(svc.read_sessions(cfg.sessions_directory(), pid_alive=svc.pid_alive), session_id)
-    cwd = sess["cwd"].value if sess is not None and sess["cwd"].available else None
-    path = telemetry.find_transcript(cfg.projects_directory(), session_id, cwd)
-    return sess, telemetry.context_pressure(path, _pressure_config(cfg), cache=svc.usage_cache)
+    sess, pressure, _path = _observe(svc, session_id)
+    return sess, pressure
 
 
 def _ser(x: Any) -> Any:
@@ -322,6 +340,10 @@ def _heartbeat_text(hb: Dict[str, Any]) -> str:
 
 
 def _authoritative_main(store: StateStore) -> Optional[str]:
+    if read_main(store).get("status") in ("EXITED", "AWAITING_HOST"):
+        # A Main whose process ended is never authoritative, and neither is the state a restarted supervisor writes for
+        # a dead Main in attached mode (AWAITING_HOST): the session record stays ACTIVE until a host adopts the next Main.
+        return None
     doc = replacement.load_sessions(store)
     for sid, rec in doc["sessions"].items():
         if rec.get("role") == MAIN_ROLE and rec.get("authoritative") and rec.get("status") in (
@@ -348,6 +370,29 @@ def latest_handoff_for(store: StateStore, session_id: str) -> Optional[Tuple[str
 
 # ------------------------------------------------------------------ the supervisor loop
 
+class _PromotingRetirer:
+    """Wraps the Main retirer (T-DEV-030). Right before the old Main is retired, and never earlier, main.json is
+    pointed at the NEW session as RUNNING, after re-reading the sessions record: the new session must be the
+    authoritative ACTIVE one. Otherwise nothing is retired and the old Main stays."""
+
+    def __init__(self, loop: "SupervisorLoop", inner: Any, old: str, handoff_id: str) -> None:
+        self.loop, self.inner, self.old, self.handoff_id = loop, inner, old, handoff_id
+
+    def retire(self, session_id: str) -> Tuple[bool, str]:
+        store = self.loop.store
+        recs = replacement.load_sessions(store)["sessions"]
+        new = (recs.get(self.old) or {}).get("replaced_by")
+        rec = recs.get(new) or {}
+        if not new or rec.get("authoritative") is not True or rec.get("status") != replacement.SessionStatus.ACTIVE:
+            return False, "new Main is not recorded authoritative and ACTIVE; old Main not retired"
+        pid = next((a.get("pid") for a in self.loop.main_launcher.launched if a.get("session_id") == new), None)
+        write_main(store, session_id=new, status="RUNNING", pid=pid, replaced_session_id=self.old,
+                   handoff_id=self.handoff_id, launched_at=utc_iso(self.loop.svc.clock()),
+                   autocompact_pct=self.loop._launched_pct(new))
+        store.append_event("main_promoted", session_id=new, replaced_session_id=self.old)
+        return self.inner.retire(session_id)
+
+
 class SupervisorLoop:
     """Owns the lock, the worker supervisor and the interactive Main for one ``start`` run."""
 
@@ -362,15 +407,30 @@ class SupervisorLoop:
                                         policy_install=svc.policy_install)
         self.main_launcher = InteractiveMainLauncher(store, svc.terminal, MainProfile.from_config(self.cfg),
                                                      str(self.root), policy_install=svc.policy_install)
+        self.attached: Optional[main_host.AttachedMain] = None
+        if self.cfg.main_launch_mode == "attached":
+            self.attached = main_host.AttachedMain(store, self.cfg, read_sessions=svc.read_sessions,
+                                                   pid_alive=svc.pid_alive, clock=svc.clock, sleep=svc.sleep)
         self.last_action: Optional[str] = None
-        self._verify_cache: Dict[str, Tuple[float, Optional[bool]]] = {}
+        self.tracker = compaction.ContextTracker(store)
+        self._boundary_cache: Dict[str, Tuple[Tuple[int, int], Optional[float]]] = {}
+        self._verify_cache: Dict[str, Tuple[float, Optional[Any]]] = {}
         self.ticks = 0
         self.watch_main = True       # False with start --no-main: the loop supervises workers only
+        self._worker_tests: Optional["worker_tests.WorkerTestScanner"] = None
+        self._worker_tests_error: Optional[str] = None
 
     def close(self) -> None:
         self.sup.close()
 
     # -------------------------------------------------- Main
+
+    def _launched_pct(self, sid: Optional[str]) -> Optional[int]:
+        """The CLAUDE_AUTOCOMPACT_PCT_OVERRIDE value Main ``sid`` was actually launched with (None: none/unknown)."""
+        for a in reversed(self.main_launcher.launched):
+            if a.get("session_id") == sid:
+                return a.get("autocompact_pct")
+        return None
 
     def main_alive(self, main: Dict[str, Any]) -> bool:
         pid = main.get("pid")
@@ -385,9 +445,28 @@ class SupervisorLoop:
         if main.get("session_id") and main.get("status") == "RUNNING" and self.main_alive(main):
             self.store.append_event("main_observed_existing", session_id=main["session_id"], pid=main.get("pid"))
             return main
+        if self.attached is not None:
+            # Attached mode: the supervisor NEVER launches Main. It adopts what the host runs, or waits for the host.
+            self.attached.safe_reconcile()
+            main = read_main(self.store)
+            if main.get("status") == "RUNNING" and self.main_alive(main):
+                return main
+            if main.get("status") == "IDENTITY_MISMATCH":
+                return main
+            if self.main_alive(main) and main.get("status") != "AWAITING_HOST":
+                # A recorded Main process is alive although its record is not RUNNING: never erase that pid.
+                self.store.append_event("main_awaiting_host_kept_live_pid", status=main.get("status"), pid=main.get("pid"))
+                return main
+            main = write_main(self.store, status="AWAITING_HOST", pid=None)
+            self.store.append_event("main_awaiting_host")
+            return main
+        host_child = (main_host.read_host(self.store).get("child") or {}).get("pid")
+        if host_child and self.svc.pid_alive(host_child):
+            raise LaunchError(f"a Main is running under a terminal host (pid {host_child}); refusing to launch a "
+                              "second one from console mode")
         old_sid = main.get("session_id")
         if old_sid:                      # a recorded Main that is no longer running must lose authority (R3)
-            replacement.mark_exited(self.store, old_sid)
+            _mark_exited_unless_retired(self.store, old_sid)
             self.store.append_event("main_exited", session_id=old_sid)
         sid = str(uuid.UUID(str(self.svc.session_factory())))
         write_main_fresh(self.store, session_id=sid, status="STARTING", pid=None, model=self.cfg.model(MAIN_ROLE))
@@ -399,7 +478,7 @@ class SupervisorLoop:
             self.store.append_event("main_launch_failed", session_id=sid, error=e.__class__.__name__)
             raise
         main = write_main(self.store, status="RUNNING", pid=pid, launched_at=utc_iso(self.svc.clock()),
-                          prompt_file=prompt.name)
+                          prompt_file=prompt.name, autocompact_pct=self._launched_pct(sid))
         replacement.register_session(self.store, sid, MAIN_ROLE)
         _gh_event(self.svc, self.store, github_log.EventKind.TASK_STARTED, "dev-supervisor", "Main session started",
                   evidence=(f"session {_short(sid)}", f"model {self.cfg.model(MAIN_ROLE)}"))
@@ -407,20 +486,75 @@ class SupervisorLoop:
 
     # -------------------------------------------------- requests
 
+    def _active_worker_count(self, exclude: Optional[str] = None) -> int:
+        """Workers that are assigned or live: the concurrency cap counts these (T-DEV-032). ``exclude`` leaves out the
+        worker being restarted, which is itself counted while it is LOST."""
+        return len([w for w in WorkerRegistry(self.store).list(WorkerStatus.ACTIVE + (WorkerStatus.LOST,))
+                    if w.worker_id != exclude])
+
+    def _request_allocation(self, p: Dict[str, Any]):
+        """(Allocation or None, error or None). A request that names an allocation role is re-allocated from the
+        registry here; the request's own record is never trusted, and a route that differs from the request is refused."""
+        role = p.get("allocation_role")
+        if role is None:
+            return None, None
+        route = p.get("author_route")
+        try:
+            alloc = model_allocation.allocate_from_registry(
+                dispatch_routing.registry_path(self.cfg.state_directory()), role,
+                author_capability=p.get("author_capability") or 0,
+                author_route=tuple(route) if isinstance(route, list) and len(route) == 2 else None)
+        except model_allocation.AllocationRefused as exc:
+            return None, "allocation refused: " + str(exc)[:200]
+        if (alloc.provider, alloc.model) != (p.get("provider"), p.get("model")):
+            return None, "the requested provider and model differ from the allocation for the requested role"
+        return alloc, None
+
     def process_requests(self) -> List[Dict[str, Any]]:
         results = []
         for path, req in pending_requests(self.store):
             op, p = req.get("op"), req.get("payload") or {}
             try:
                 if op == "assign":
-                    w = self.sup.assign(task_id=p["task_id"], role=p["role"], branch=p["branch"],
-                                        worktree=p["worktree"], owner_stream=p["owner_stream"], model=p["model"],
-                                        prompt_file=p["prompt_file"], provider=p.get("provider", "anthropic"))
-                    w = self.sup.spawn(w.worker_id)
-                    outcome = {"ok": w.status == WorkerStatus.RUNNING, "worker_id": w.worker_id, "status": w.status}
-                    _gh_event(self.svc, self.store, github_log.EventKind.STEP_DONE, p["task_id"],
-                              "worker spawned" if outcome["ok"] else "worker launch failed",
-                              evidence=(f"worker {w.worker_id}", f"status {w.status}", f"model {w.model}"))
+                    alloc, alloc_error = self._request_allocation(p)
+                    gate = dispatch_routing.decide_worker_dispatch(
+                        provider=p.get("provider"), model=p.get("model"),
+                        active_workers=self._active_worker_count(), state_dir=self.cfg.state_directory(),
+                        base_env=self.svc.env)
+                    if alloc_error is not None:
+                        outcome = {"ok": False, "error": "dispatch refused: " + alloc_error}
+                    elif not gate.allowed:
+                        # Refused before any worker record exists: nothing is created, launched or charged.
+                        outcome = {"ok": False, "error": "dispatch refused: " + gate.reason}
+                    else:
+                        w = self.sup.assign(task_id=p["task_id"], role=p["role"], branch=p["branch"],
+                                            worktree=p["worktree"], owner_stream=p["owner_stream"], model=gate.model,
+                                            prompt_file=p["prompt_file"], provider=gate.provider,
+                                            allocation=alloc.to_dict() if alloc is not None else None)
+                        w = self.sup.spawn(w.worker_id)
+                        outcome = {"ok": w.status == WorkerStatus.RUNNING, "worker_id": w.worker_id,
+                                   "status": w.status, "provider": gate.provider, "route": gate.route}
+                        _gh_event(self.svc, self.store, github_log.EventKind.STEP_DONE, p["task_id"],
+                                  "worker spawned" if outcome["ok"] else "worker launch failed",
+                                  evidence=(f"worker {w.worker_id}", f"status {w.status}", f"model {w.model}",
+                                            f"provider {gate.provider}", f"route {gate.route}"))
+                elif op == "restart":
+                    # The same single gate as an assignment, applied again to the worker's recorded route; then the
+                    # lifecycle restart, which enforces the restart budget, the backoff and the one-worker rule.
+                    old = self.sup.registry.get(p["worker_id"])
+                    gate = dispatch_routing.decide_worker_dispatch(
+                        provider=old.provider, model=old.model, active_workers=self._active_worker_count(exclude=old.worker_id),
+                        state_dir=self.cfg.state_directory(), base_env=self.svc.env)
+                    if not gate.allowed:
+                        outcome = {"ok": False, "error": "restart refused: " + gate.reason}
+                    else:
+                        w = self.sup.restart(old.worker_id)
+                        outcome = {"ok": w.status == WorkerStatus.RUNNING, "worker_id": w.worker_id, "status": w.status,
+                                   "restart_count": w.restart_count}
+                elif op == "retire":
+                    # No launch and no dispatch gate: retirement only frees the cap slot of a LOST worker (T-DEV-059).
+                    w = self.sup.retire(p["worker_id"], p["reason"])
+                    outcome = {"ok": True, "worker_id": w.worker_id, "status": w.status, "restart_count": w.restart_count}
                 elif op == "replace":
                     res = self.replace_main(p["handoff_id"])
                     outcome = {"ok": res.get("status") in (replacement.ReplacementStatus.REPLACED,
@@ -430,7 +564,7 @@ class SupervisorLoop:
                     outcome = {"ok": False, "error": f"unknown op {op!r}"}
             except (KeyError, TypeError) as e:
                 outcome = {"ok": False, "error": f"malformed request ({e.__class__.__name__})"}
-            except (StoreError, LaunchError, ConfigError) as e:
+            except (StoreError, LaunchError, ConfigError, OSError) as e:
                 outcome = {"ok": False, "error": f"{e.__class__.__name__}: {str(e)[:160]}"}
             _finish_request(self.store, path, {"op": op, **outcome})
             results.append({"request_id": path.stem, "op": op, **outcome})
@@ -443,12 +577,15 @@ class SupervisorLoop:
         old = main.get("session_id")
         if not old:
             return {"status": "REFUSED", "reasons": ["no Main session recorded"]}
+        if self.attached is not None:
+            return self._replace_attached(main, old, handoff_id)
         checkers = self.svc.ref_checkers_factory(self.cfg, self.root)
         rep = handoff.verify_handoff(self.store, handoff_id, checkers)
         if not rep.safe:
             return {"status": replacement.ReplacementStatus.REFUSED_HANDOFF_NOT_SAFE, "reasons": rep.reasons}
-        retirer = OwnedMainRetirer(self.main_launcher,
-                                   lambda sid: main.get("pid") if sid == old else None)
+        retirer = _PromotingRetirer(self, OwnedMainRetirer(self.main_launcher,
+                                                           lambda sid: main.get("pid") if sid == old else None),
+                                    old, handoff_id)
         heartbeat = SessionFileHeartbeat(self.cfg.sessions_directory(), self.svc.read_sessions, self.svc.pid_alive,
                                          self.svc.clock)
         res = replacement.replace_session(self.store, self.main_launcher, old_session_id=old, role=MAIN_ROLE,
@@ -460,7 +597,8 @@ class SupervisorLoop:
         if res.new_session_id:
             pid = next((a.get("pid") for a in res.attempts if a.get("session_id") == res.new_session_id), None)
             write_main(self.store, session_id=res.new_session_id, status="RUNNING", pid=pid,
-                       replaced_session_id=old, handoff_id=handoff_id, launched_at=utc_iso(self.svc.clock()))
+                       replaced_session_id=old, handoff_id=handoff_id, launched_at=utc_iso(self.svc.clock()),
+                       autocompact_pct=self._launched_pct(res.new_session_id))
         _gh_event(self.svc, self.store, github_log.EventKind.HANDOFF, "dev-supervisor",
                   f"Main replacement: {res.status}",
                   detail=replacement.USAGE_NOTE,
@@ -481,19 +619,221 @@ class SupervisorLoop:
         self._verify_cache = {hid: (now, result)}          # only the newest handoff matters
         return result
 
+    # -------------------------------------------------- context management (T-DEV-030)
+
+    def _open_prs(self) -> List[Dict[str, Any]]:
+        argv = [self.svc.which("gh") or "gh", "pr", "list", "--state", "open", "--json", "number,state,headRefName",
+                "--limit", "50"] + (["--repo", self.cfg.github_repo] if self.cfg.github_repo else [])
+        code, out, _err = self.svc.run(argv, timeout=30.0, cwd=str(self.root))
+        data = json.loads(out) if code == 0 else None
+        if not isinstance(data, list):
+            raise RuntimeError("gh pr list returned no list")
+        return [p for p in data if isinstance(p, dict)]
+
+    def _head_of(self, branch: str) -> Optional[str]:
+        if not handoff._BRANCH.match(branch) or ".." in branch:
+            return None
+        code, out, _err = self.svc.run(["git", "-C", str(self.root), "rev-parse", "--verify", "--quiet",
+                                        f"refs/heads/{branch}"], timeout=20.0, cwd=str(self.root))
+        sha = (out or "").strip()
+        return sha if code == 0 and handoff._SHA.match(sha) else None
+
+    def make_handoff(self, sid: str, pressure: Dict[str, Any], max_age_s: float) -> Tuple[Optional[str], bool]:
+        """(handoff_id, adopted). A handoff for this session younger than ``max_age_s`` that verifies is adopted
+        (this also makes a restart after a crash reuse the earlier one); otherwise a MECHANICAL handoff is built from
+        recorded state only, written and verified by read-back. (None, False) when that fails (event recorded)."""
+        now = self.svc.clock()
+        latest = latest_handoff_for(self.store, sid)
+        if latest is not None and 0 <= now - latest[1] <= max_age_s and self._verified(latest[0]) is not None:
+            return latest[0], True
+        events, _bad = self.store.read_events()
+        approvals = authority.list_approvals(str(session_policy.approvals_dir(self.store.directory)))
+        h, last = None, ""
+        for with_titles in (True, False):
+            try:
+                h = handoff.build_mechanical_handoff(
+                    session_id=sid, pressure=pressure, tasks=handoff.read_active_tasks(self.root / "ACTIVE_TASKS.json"),
+                    workers=self.sup.registry.list(), events=events[-80:], approvals=approvals,
+                    pr_lister=self._open_prs if self.svc.which("gh") else None, head_of=self._head_of,
+                    usage=_usage_evidence(_account_usage(self.store)), with_titles=with_titles,
+                    created_at=utc_iso(now))
+                break
+            except handoff.HandoffError as e:
+                last = str(e)[:160]
+        if h is None:
+            self.store.append_event("handoff_prepare_failed", session_id=sid, stage="build", error=last)
+            return None, False
+        rec = handoff.write_handoff(self.store, h)
+        rep = handoff.verify_handoff(self.store, rec.handoff_id, self.svc.ref_checkers_factory(self.cfg, self.root),
+                                     expected_hash=rec.content_hash)
+        if not rep.safe:
+            self.store.append_event("handoff_prepare_failed", session_id=sid, stage="verify",
+                                    handoff_id=rec.handoff_id, reasons=rep.reasons[:5])
+            return None, False
+        self._verify_cache = {rec.handoff_id: (now, rep.verified)}
+        return rec.handoff_id, False
+
+    def _boundary(self, path: Optional[Path]) -> Optional[float]:
+        """Newest compact_boundary time of the Main transcript; re-read only when the file changed."""
+        if path is None:
+            return None
+        try:
+            st = os.stat(str(path))
+        except OSError:
+            return None
+        hit = self._boundary_cache.get(str(path))
+        if hit is not None and hit[0] == (st.st_size, st.st_mtime_ns):
+            return hit[1]
+        res = telemetry.last_compact_boundary(path)
+        self._boundary_cache[str(path)] = ((st.st_size, st.st_mtime_ns), res)
+        return res
+
+    def context_step(self, sid: str, pressure: Dict[str, Any], path: Optional[Path]) -> Dict[str, Any]:
+        """Prepare the durable handoff at >= prepare_handoff (once per crossing, refreshed after 30 min) and follow a
+        native compaction at >= compact (COMPACTED / COMPACT_FAILED). State is persisted; a restart repeats nothing."""
+        now = self.svc.clock()
+        st = self.tracker.load(sid)
+        before = json.dumps(st, sort_keys=True)
+        lv, ra = pressure.get("level"), pressure.get("ratio")
+        level = lv.value if isinstance(lv, Evidence) and lv.available else "ok"
+        ratio = ra.value if isinstance(ra, Evidence) and ra.available else None
+        label = ra.label.value if isinstance(ra, Evidence) else "UNAVAILABLE"
+        out = {"level": level, "handoff_id": st["prepare"]["handoff_id"], "compact_failed": False, "events": []}
+        if ratio is None:                       # UNAVAILABLE pressure: no figure, no action
+            return out
+        pct = round(float(ratio) * 100, 1)
+        act = self.tracker.prepare_action(st, level, now)
+        p = st["prepare"]
+        if act in ("prepare", "refresh") and now - float(p.get("failed_at") or -1e9) >= 120.0:
+            hid, adopted = self.make_handoff(sid, pressure, -1.0 if act == "refresh" else compaction.PREPARE_REFRESH_S)
+            if hid:
+                self._note_prepared(st, sid, hid, adopted, pct, now, "refresh" if act == "refresh" else "crossing")
+            else:
+                p["failed_at"] = now
+        elif act == "clear":
+            p["active"] = False
+        rank = compaction.LEVEL_RANK.get(level, 0)
+        c = st["compact"]
+        if c["state"] != "none" or rank >= compaction.LEVEL_RANK["compact"]:
+            tracked = c["state"] != "none"
+            tok = pressure.get("tokens")
+            key = ra.timestamp if label == "OBSERVED" else f"tokens:{tok.value if isinstance(tok, Evidence) else None}"
+            events = self.tracker.step_compaction(
+                st, level=level, ratio=float(ratio), label=label, obs_key=key,
+                boundary_ts=self._boundary(path) if tracked else None,
+                started_ts=context_monitor.read_started(self.store.directory, sid) if tracked else None,
+                now=now, k=int(self.cfg.compact_failed_observations), launched_ratio=self._main_launched_ratio(sid))
+            for kind, data in events:
+                self.store.append_event(kind, **data)
+                out["events"].append(kind)
+                if kind in ("COMPACTED", "COMPACT_FAILED"):
+                    _gh_event(self.svc, self.store, github_log.EventKind.COMPACTION, "dev-supervisor",
+                              f"Main {kind}", evidence=(f"ratio {ratio}", f"label {label}"))
+        out["compact_failed"] = st["compact"]["state"] == "failed"
+        replace_due = rank >= compaction.LEVEL_RANK["replace"] or (rank >= compaction.LEVEL_RANK["compact"]
+                                                                   and out["compact_failed"])
+        if replace_due and (not p["handoff_id"] or now - float(p["prepared_at"] or 0) > REFRESH_BEFORE_REPLACE_S):
+            hid, adopted = self.make_handoff(sid, pressure, REFRESH_BEFORE_REPLACE_S)   # refresh before replacing
+            if hid:
+                self._note_prepared(st, sid, hid, adopted, pct, now, "pre_replace")
+        out["handoff_id"] = p["handoff_id"] if p["handoff_id"] else None
+        if json.dumps(st, sort_keys=True) != before:
+            self.tracker.save(st)
+        return out
+
+    def _handoff_fresh(self, sid: str) -> bool:
+        """A replacement may only use a handoff prepared within the refresh-before-replace window (never older than
+        HANDOFF_FRESH_FOR_REPLACE_S); a stale one is not handed to ``decide``, which then blocks."""
+        p = self.tracker.load(sid)["prepare"]
+        if not p.get("handoff_id") or p.get("prepared_at") is None:
+            return False
+        age = self.svc.clock() - float(p["prepared_at"])
+        return 0 <= age <= min(REFRESH_BEFORE_REPLACE_S, HANDOFF_FRESH_FOR_REPLACE_S)
+
+    def _main_launched_ratio(self, sid: str) -> Optional[float]:
+        main = read_main(self.store)
+        pct = main.get("autocompact_pct") if main.get("session_id") == sid else None
+        if pct is None:
+            pct = self._launched_pct(sid)
+        if isinstance(pct, (int, float)) and not isinstance(pct, bool):
+            return float(pct) / 100.0
+        # No recorded CLAUDE_AUTOCOMPACT_PCT_OVERRIDE (e.g. a Main launched before T-DEV-030): Claude Code was never asked
+        # to compact early, so native compaction is only expected near the full window. Never count COMPACT_FAILED for
+        # it below that; replacement still happens at the replace threshold.
+        return 1.0
+
+    def _note_prepared(self, st: Dict[str, Any], sid: str, hid: str, adopted: bool, pct: float, now: float,
+                       reason: str) -> None:
+        p = st["prepare"]
+        p.update(active=True, handoff_id=hid, prepared_at=now, count=int(p.get("count") or 0) + 1, failed_at=None)
+        self.store.append_event("handoff_prepared", session_id=sid, handoff_id=hid, percent=pct, adopted=adopted,
+                                reason=reason, verified=True)
+        try:
+            context_monitor.write_notice(self.store.directory, sid, hid, pct, refreshed=reason != "crossing")
+        except OSError as e:
+            self.store.append_event("context_notice_failed", error=e.__class__.__name__)
+        self.tracker.save(st)               # persist before anything that can fail afterwards (crash recovery)
+
+    def _replace_attached(self, main: Dict[str, Any], old: str, handoff_id: str) -> Dict[str, Any]:
+        """Replacement through the Main terminal host. The old Main is only ended by the host AFTER its preflight; if the
+        new Main is not confirmed the host resumes the old session (``recover_after_failed_replace``)."""
+        att = self.attached
+        checkers = self.svc.ref_checkers_factory(self.cfg, self.root)
+        rep = handoff.verify_handoff(self.store, handoff_id, checkers)
+        if not rep.safe:
+            return {"status": replacement.ReplacementStatus.REFUSED_HANDOFF_NOT_SAFE, "reasons": rep.reasons}
+        att.launcher.begin(old, handoff_id)
+        res = replacement.replace_session(self.store, att.launcher, old_session_id=old, role=MAIN_ROLE,
+                                          model=self.cfg.model(MAIN_ROLE), cwd=str(self.root), verified=rep.verified,
+                                          checkers=checkers, heartbeat=att.heartbeat_probe(), retirer=att.retirer,
+                                          clock=self.svc.clock, sleep=self.svc.sleep,
+                                          session_factory=self.svc.session_factory,
+                                          executable=self.cfg.claude_executable)
+        out = res.to_dict()
+        if res.new_session_id:
+            pid = next((a.get("pid") for a in res.attempts if a.get("session_id") == res.new_session_id), None)
+            write_main(self.store, session_id=res.new_session_id, status="RUNNING", pid=pid,
+                       replaced_session_id=old, handoff_id=handoff_id, launched_at=utc_iso(self.svc.clock()),
+                       adopted_from_host=False, host_note=None)
+            out["settle"] = "DONE" if att.settle(res.new_session_id) else "UNCONFIRMED"
+            out["authoritative_session_id"] = res.new_session_id
+        elif res.status == replacement.ReplacementStatus.ROLLED_BACK:
+            rec = att.recover_after_failed_replace(old)
+            out["recovery"] = rec
+            auth = read_main(self.store).get("session_id")
+            out["authoritative_session_id"] = auth
+            if rec.get("outcome") == "HOST_HAS_OTHER_MAIN" and auth and auth != old:
+                # The host finished a handover the supervisor had given up on. The reported result must agree with the
+                # authoritative Main, so it is not "rolled back".
+                out["status"] = "REPLACED_LATE_HANDOVER"
+                out["new_session_id"] = auth
+                out["reasons"] = list(out.get("reasons") or []) + [
+                    "the host completed the handover after the supervisor stopped waiting; the host's Main was adopted "
+                    "from its session file (not confirmed by the replacement heartbeat)"]
+        _gh_event(self.svc, self.store, github_log.EventKind.HANDOFF, "dev-supervisor",
+                  f"Main replacement (terminal host): {out.get('status')}", detail=replacement.USAGE_NOTE,
+                  evidence=(f"handoff {handoff_id}", f"old session {_short(old)}",
+                            f"new session {_short(res.new_session_id)}",
+                            f"recovery {(out.get('recovery') or {}).get('outcome', 'none')}"))
+        return out
+
     def check_pressure(self) -> Dict[str, Any]:
         main = read_main(self.store)
         sid = main.get("session_id")
-        sess, pressure = main_observation(self.svc, sid)
+        sess, pressure, tpath = _observe(self.svc, sid)
         idle = idle_evidence(sess)
         verified, hid = None, None
         level = pressure.get("level")
+        ctx = {"compact_failed": False, "handoff_id": None}
+        if sid:
+            try:
+                ctx = self.context_step(sid, pressure, tpath)
+            except Exception as e:  # noqa: BLE001 - context management must never stop the supervisor loop
+                self.store.append_event("context_management_error", error=e.__class__.__name__, detail=str(e)[:160])
         due = isinstance(level, Evidence) and level.available and level.value in ("compact", "replace")
-        if due and sid:
-            latest = latest_handoff_for(self.store, sid)
-            if latest is not None and self.svc.clock() - latest[1] <= HANDOFF_FRESH_FOR_REPLACE_S:
-                hid = latest[0]
-                verified = self._verified(hid)
+        if due and sid and ctx.get("handoff_id") and self._handoff_fresh(sid):
+            hid = ctx["handoff_id"]
+            verified = self._verified(hid)
         dec = compaction.decide(pressure, idle=idle, verified=verified, config=_pressure_config(self.cfg),
                                 now=self.svc.clock(), session_id=sid or "")
         if dec.action != self.last_action:
@@ -504,37 +844,142 @@ class SupervisorLoop:
                           evidence=(f"ratio {dec.ratio}", f"allowed {dec.allowed}",
                                     f"blocked_by {','.join(dec.blocked_by) or 'none'}"))
             self.last_action = dec.action
-        out = {"decision": dec.to_dict(), "replacement": None}
-        # An interactive Main cannot receive /compact: COMPACT and REPLACE both mean "replace after a verified handoff".
-        if dec.allowed and dec.action in (compaction.COMPACT, compaction.REPLACE) and self.cfg.auto_replace_main and hid:
+        out = {"decision": dec.to_dict(), "replacement": None, "context": ctx}
+        # COMPACT is handled natively by Claude Code (CLAUDE_AUTOCOMPACT_PCT_OVERRIDE at launch); Main is replaced only at
+        # REPLACE, or at COMPACT after COMPACT_FAILED. Both need an idle Main and a fresh verified handoff (``allowed``).
+        replace_due = dec.action == compaction.REPLACE or (dec.action == compaction.COMPACT
+                                                           and ctx.get("compact_failed") is True)
+        if dec.allowed and replace_due and self.cfg.auto_replace_main and hid:
             out["replacement"] = self.replace_main(hid)
             self.last_action = None
         return out
 
     # -------------------------------------------------- loop
 
+    def _guard_tick(self, main: Dict[str, Any], alive: bool, pressure: Any) -> None:
+        """Feature-flagged progress guard (T-DEV-037). Off unless CREATORSTUDIO_SUPERVISOR_GUARD is "1".
+        Never raises: a guard failure must not stop supervision."""
+        if not guard_loop.enabled():
+            return
+        try:
+            if getattr(self, "_guard", None) is None:
+                self._guard = guard_loop.GuardAdapter(
+                    self.store.directory, clock=self.svc.clock, request_handover=self._guard_request_handover,
+                    event=self.store.append_event)
+            self._guard.tick(self._guard_signals(main, alive))
+        except Exception as e:  # noqa: BLE001 - the guard is advisory and must never stop the loop
+            try:
+                self.store.append_event("guard_error", error=e.__class__.__name__, detail=str(e)[:160])
+            except Exception:  # noqa: BLE001 - even recording the failure must not stop the loop
+                pass
+
+    def _guard_signals(self, main: Dict[str, Any], alive: bool) -> "guard_loop.Signals":
+        sid = main.get("session_id") if isinstance(main, dict) else None
+        self._guard_sid = sid
+        sess = None
+        if sid:
+            sess = find_session(self.svc.read_sessions(self.cfg.sessions_directory(), pid_alive=self.svc.pid_alive), sid)
+        ev = idle_evidence(sess)
+        status = ("idle" if ev.value else "busy") if (ev.available and isinstance(ev.value, bool)) else None
+        picture = autonomy.compute_items(self.root, self.store)
+        return guard_loop.Signals(
+            session_id=sid if isinstance(sid, str) else None,
+            main_alive=alive if isinstance(alive, bool) else None, session_status=status,
+            eligible_work=len(picture["items"]), progress_marker=picture["fingerprint"],
+            pressure_pct=None,   # not wired yet: context pressure is held by check_pressure, not returned here
+            # verify only when Main is dead: the check runs git/gh and appends an event each call
+            handoff_verified=self._guard_handoff_verified(sid) if alive is False else False)
+
+    def _guard_handoff_verified(self, sid: Optional[str]) -> bool:
+        """The same gate replace_main uses: a fresh prepared handoff that handoff.verify_handoff reports safe.
+        Any failure to verify means not verified (fail closed)."""
+        if not sid:
+            return False
+        try:
+            hid = self.tracker.load(sid)["prepare"].get("handoff_id")
+            if not hid or not self._handoff_fresh(sid):
+                return False
+            rep = handoff.verify_handoff(self.store, hid, self.svc.ref_checkers_factory(self.cfg, self.root))
+            return bool(rep.safe)
+        except Exception:  # noqa: BLE001 - an unverifiable handoff is never a verified one
+            return False
+
+    def _guard_request_handover(self, signals: "guard_loop.Signals") -> Dict[str, Any]:
+        """REPLACE through the existing replacement procedure (replace_main), only in attached mode and only when the
+        operator has opted in with auto_replace_main (the same opt-in the automatic replacement path honours). In attached
+        mode the procedure sends the host's "handover" command with the full payload, after re-verifying the handoff, and
+        recovers the old session if the new one is not confirmed. Success means a genuinely NEW session, never the old one."""
+        if self.attached is None:
+            return {"sent": False, "reason": "guard replacement needs attached mode (the host's handover command)"}
+        if not self.cfg.auto_replace_main:
+            return {"sent": False, "reason": "auto_replace_main is off"}
+        sid = signals.session_id
+        hid = self.tracker.load(sid)["prepare"].get("handoff_id") if sid else None
+        if not (signals.handoff_verified and sid and hid):
+            return {"sent": False, "reason": "no verified handoff for the current Main"}
+        out = self.replace_main(hid)
+        new_sid = out.get("new_session_id")
+        ok = (out.get("status") in (replacement.ReplacementStatus.REPLACED,
+                                    replacement.ReplacementStatus.REPLACED_OLD_NOT_CLEARED)
+              and isinstance(new_sid, str) and bool(new_sid) and new_sid != sid)
+        return {"sent": ok, "cid": new_sid if ok else None, "reason": str(out.get("status") or out.get("reasons") or "")}
+
+    def _worker_tests_tick(self) -> List[Dict[str, Any]]:
+        """Run the task tests of finished workers (T-DEV-073/074). A failure here is one event per distinct error and
+        never stops supervision; CREATORSTUDIO_WORKER_TESTS=0 turns it off."""
+        if not worker_tests.enabled(self.svc.env):
+            return []
+        try:
+            if self._worker_tests is None:
+                self._worker_tests = worker_tests.WorkerTestScanner(self.store, self.sup.registry, self.root,
+                                                                    pid_alive=self.svc.pid_alive, clock=self.svc.clock)
+            changes = self._worker_tests.scan()
+            self._worker_tests_error = None
+            return changes
+        except Exception as e:  # noqa: BLE001 - supervision must go on
+            name = e.__class__.__name__
+            if name != self._worker_tests_error:
+                self._worker_tests_error = name
+                try:
+                    self.store.append_event("worker_tests_error", error=name)
+                except (OSError, StoreError):
+                    pass
+            return []
+
     def tick(self) -> Dict[str, Any]:
         self.ticks += 1
         timer = self.svc.timer
         t0 = timer()
+        if self.attached is not None:
+            self.attached.safe_reconcile()
         requests = self.process_requests()
         t1 = timer()
         workers = self.sup.tick()
+        wtests = self._worker_tests_tick()
         t2 = timer()
         main = read_main(self.store)
         alive = self.main_alive(main)
-        pressure = self.check_pressure() if alive else None
+        pressure = None
+        if alive:
+            try:
+                pressure = self.check_pressure()
+            except Exception as e:  # noqa: BLE001 - one bad observation must not stop supervision (T-DEV-030)
+                self.store.append_event("context_management_error", error=e.__class__.__name__, detail=str(e)[:160])
         t3 = timer()
         if not alive and main.get("status") == "RUNNING":
             write_main(self.store, status="EXITED", ended_at=utc_iso(self.svc.clock()))
             self.store.append_event("main_exited", session_id=main.get("session_id"))
-            if main.get("session_id"):
-                replacement.mark_exited(self.store, main["session_id"])
+            if main.get("session_id") and self.attached is None:
+                # Attached mode: the old session's retirement belongs to the host's adoption of the next Main, which
+                # needs the session still RETIRING/ACTIVE to record it as RETIRED (see main_host.MainHost._adopt).
+                _mark_exited_unless_retired(self.store, main["session_id"])
+        if guard_loop.enabled():
+            self._guard_tick(main, alive, pressure)
         phases = {"requests": _ms(t1 - t0), "workers": _ms(t2 - t1), "main_and_pressure": _ms(t3 - t2)}
         self.write_heartbeat(alive, main.get("session_id"), len(self.sup.registry.list()),
                              duration_ms=_ms(timer() - t0), phase_ms=phases)
         return {"tick": self.ticks, "requests": requests, "workers": workers, "main_alive": alive,
-                "pressure": pressure}
+                "pressure": pressure, "worker_tests": wtests}
 
     def write_heartbeat(self, main_alive: bool, main_session_id: Optional[str], worker_count: int,
                         duration_ms: Optional[float] = None, phase_ms: Optional[Dict[str, float]] = None) -> None:
@@ -554,12 +999,20 @@ class SupervisorLoop:
             except (OSError, StoreError):
                 pass
 
+    def main_gone(self, t: Dict[str, Any]) -> bool:
+        if self.attached is None:
+            return not t["main_alive"]
+        # Attached mode: waiting for the host to start Main is not "gone"; only a Main that ran and ended, with no
+        # live host to bring it back, ends the loop.
+        main = read_main(self.store)
+        return not t["main_alive"] and main.get("status") == "EXITED" and not self.attached.channel.fresh()
+
     def run(self, max_ticks: Optional[int] = None) -> int:
         while True:
             t = self.tick()
             self.svc.out.write(f"tick {t['tick']}: main_alive={t['main_alive']} requests={len(t['requests'])} "
                                f"worker_changes={len(t['workers']['changes'])}\n")
-            if self.watch_main and not t["main_alive"] and self.cfg.exit_with_main:
+            if self.watch_main and self.cfg.exit_with_main and self.main_gone(t):
                 self.svc.out.write("Main is no longer running; supervisor loop ends (workers keep running).\n")
                 return EXIT_OK
             if max_ticks is not None and self.ticks >= max_ticks:
@@ -584,6 +1037,13 @@ def cmd_start(svc: Services, a: argparse.Namespace) -> int:
     cfg = svc.config
     root = _repo_root(cfg)
     profile = MainProfile.from_config(cfg)
+    if not a.yes and cfg.main_launch_mode == "attached":
+        _print(svc, {"action": "run the supervisor loop; Main is NOT launched here: start it in the other terminal tab "
+                               "with main-host (attached mode)",
+                     "main_launch_mode": "attached", "cwd": str(root), "state_directory": str(cfg.state_directory(svc.env)),
+                     "auto_replace_main": cfg.auto_replace_main, "run": "python -B -m dev_supervisor start --yes",
+                     "main_tab": "python -B -m dev_supervisor main-host --yes"}, a.json, None)
+        return EXIT_OK
     if not a.yes:
         argv = build_main_argv(profile, "00000000-0000-4000-8000-000000000000", "<state dir>/prompts/main-<uuid>.prompt.txt")
         plan = {"action": "launch interactive Main in a new console window, then run the supervisor loop",
@@ -606,12 +1066,43 @@ def cmd_start(svc: Services, a: argparse.Namespace) -> int:
         if not a.no_main:
             main = loop.ensure_main()
             svc.out.write(f"Main session {main.get('session_id')} pid {main.get('pid')} ({main.get('status')})\n")
+            if main.get("status") == "AWAITING_HOST":
+                svc.out.write("Waiting for the Main terminal host. In the Main tab run: "
+                              "python -B -m dev_supervisor main-host --yes\n")
         return loop.run(a.max_ticks)
     except KeyboardInterrupt:
         svc.out.write("interrupted; supervisor loop stopped (Main and workers keep running)\n")
         return EXIT_OK
     finally:
         loop.close()
+
+
+def cmd_main_host(svc: Services, a: argparse.Namespace) -> int:
+    cfg = svc.config
+    root = _repo_root(cfg)
+    store = svc.store()
+    spawner = svc.main_spawner or main_host.ForegroundSpawner()
+    host = main_host.MainHost(store, cfg, spawner, root=str(root), clock=svc.clock, sleep=svc.sleep,
+                              pid_alive=svc.pid_alive, session_factory=svc.session_factory, out=svc.out,
+                              read_sessions=svc.read_sessions)
+    if not a.yes:
+        try:
+            host.guard(a.ignore_recorded_main)
+            guard = "OK: no live Main is recorded"
+        except LaunchError as e:
+            guard = f"WOULD REFUSE: {e}"
+        profile = MainProfile.from_config(cfg)
+        argv = build_main_argv(profile, "00000000-0000-4000-8000-000000000000",
+                               "<state dir>/prompts/main-<uuid>.prompt.txt")
+        _print(svc, {"action": "run the interactive Main in this terminal and own it", "argv": argv, "cwd": str(root),
+                     "main_launch_mode": cfg.main_launch_mode, "duplicate_check": guard,
+                     "isolation": {"repo_root": str(root), "state_directory": str(cfg.state_directory(svc.env)),
+                                   "model": profile.model, "github_issue": cfg.github_issue or None,
+                                   "initial_prompt": profile.initial_prompt},
+                     "run": "python -B -m dev_supervisor main-host --yes"}, a.json, None)
+        return EXIT_OK
+    code = host.run(resume_last=a.resume_last, ignore_recorded=a.ignore_recorded_main, max_ticks=a.max_ticks)
+    return EXIT_OK if code == 0 else EXIT_FAIL
 
 
 def _registry_view(store: StateStore) -> Dict[str, Any]:
@@ -653,6 +1144,36 @@ def _usage_text(au: Dict[str, Any]) -> str:
     return (", ".join(parts) or "no windows") + f" [{first.label.value}, observed {first.timestamp}]"
 
 
+def _mark_exited_unless_retired(store: StateStore, session_id: str) -> None:
+    """Mark a session EXITED only while it is still live. A session the replacement already retired (RETIRED) or could
+    not clear (RETIRE_FAILED) keeps that status: its process ending is expected, not a new failure (attached mode)."""
+    rec = replacement.load_sessions(store)["sessions"].get(session_id) or {}
+    if rec.get("status") in (replacement.SessionStatus.RETIRED, replacement.SessionStatus.RETIRE_FAILED):
+        return
+    replacement.mark_exited(store, session_id)
+
+
+def _context_view(store: StateStore, sid: Optional[str]) -> Optional[Dict[str, Any]]:
+    """Persisted context-management state of the current Main (read only), None without a Main or on any read error."""
+    if not sid:
+        return None
+    try:
+        st = compaction.ContextTracker(store).load(sid)
+    except StoreError:
+        return None
+    return {"handoff_prepared": st["prepare"]["active"], "handoff_id": st["prepare"]["handoff_id"],
+            "compaction": st["compact"]["state"], "last_result": st["compact"]["result"]}
+
+def _host_view(svc: Services, store: StateStore) -> Optional[Dict[str, Any]]:
+    if svc.config.main_launch_mode != "attached":
+        return None
+    h = main_host.read_host(store)
+    return {"state": h.get("state"), "pid": h.get("pid"), "child": h.get("child"),
+            "heartbeat_fresh": main_host.host_fresh(h, svc.clock(), float(svc.config.host_heartbeat_stale_s),
+                                                    svc.pid_alive),
+            "recover_session_id": h.get("recover_session_id")}
+
+
 def cmd_status(svc: Services, a: argparse.Namespace) -> int:
     store = svc.store(create=False)
     main = read_main(store)
@@ -665,7 +1186,10 @@ def cmd_status(svc: Services, a: argparse.Namespace) -> int:
                      "session_file_found": sess is not None, "idle": idle_evidence(sess),
                      "context_ratio": pressure.get("ratio"), "context_level": pressure.get("level")},
             "authoritative_main": _authoritative_main(store),
+            "context_management": _context_view(store, sid),
             "heartbeat": heartbeat_view(store, svc.clock()),
+            "main_launch_mode": svc.config.main_launch_mode,
+            "main_host": _host_view(svc, store),
             "lock": lock_holder(store, svc.pid_alive),
             "workers": {s: sum(1 for w in reg["workers"] if w["status"] == s) for s in WorkerStatus.ALL
                         if any(w["status"] == s for w in reg["workers"])},
@@ -696,11 +1220,45 @@ def cmd_workers(svc: Services, a: argparse.Namespace) -> int:
 
 def cmd_assign(svc: Services, a: argparse.Namespace) -> int:
     cfg = svc.config
-    model = a.model or cfg.model("worker")
+    model, provider = a.model, a.provider
+    arole = a.allocation_role
+    if arole is None and (not model or not provider):     # the contract without allocation: no defaults, ever
+        sys.stderr.write("assign: --model and --provider are required unless --allocation-role is given\n")
+        raise SystemExit(2)
+    problems = []
+    alloc = None
+    if arole is not None:
+        try:
+            alloc = model_allocation.allocate_from_registry(
+                dispatch_routing.registry_path(cfg.state_directory()), arole,
+                author_capability=a.author_capability, author_route=tuple(a.author_route) if a.author_route else None)
+        except model_allocation.AllocationRefused as exc:
+            problems.append("allocation refused: " + str(exc))
+        else:
+            if (model and model != alloc.model) or (provider and provider != alloc.provider):
+                problems.append("the given model or provider differs from the allocation for role " + arole)
+            model, provider = alloc.model, alloc.provider
+    try:
+        active = len(WorkerRegistry(svc.store(create=False)).list(WorkerStatus.ACTIVE + (WorkerStatus.LOST,)))
+    except StoreError as e:
+        active = None
+        problems.append(f"worker registry unreadable ({e.__class__.__name__}): refusing to dispatch")
+    dispatch = (dispatch_routing.decide_worker_dispatch(provider=provider, model=model, active_workers=active,
+                                                        state_dir=cfg.state_directory(), base_env=svc.env)
+                if active is not None else None)
+    if dispatch is not None and not dispatch.allowed:
+        problems.append(dispatch.reason)
     payload = {"task_id": a.task, "role": a.role, "branch": a.branch, "worktree": os.path.abspath(a.worktree),
                "owner_stream": a.owner_stream, "model": model, "prompt_file": os.path.abspath(a.prompt_file),
-               "provider": "anthropic"}
-    problems = []
+               "provider": dispatch.provider if dispatch is not None else None,
+               "route": dispatch.route if dispatch is not None else None,
+               "route_model": dispatch.model if dispatch is not None else None,
+               "routing_reason": dispatch.reason if dispatch is not None else None,
+               "allocation_role": arole, "allocation": alloc.to_dict() if alloc is not None else None}
+    if arole is not None and a.author_route:
+        payload["author_route"] = list(a.author_route)
+    if arole is not None and a.author_capability:
+        payload["author_capability"] = a.author_capability
     try:
         build_claude_argv(model, str(uuid.uuid4()), executable=cfg.claude_executable,
                           permission_mode=cfg.worker_permission_mode)
@@ -725,6 +1283,100 @@ def cmd_assign(svc: Services, a: argparse.Namespace) -> int:
     _print(svc, {"ok": True, "queued": rid, "loop_running": running}, a.json,
            f"queued {rid}; " + ("the running supervisor loop will spawn it" if running
                                 else "it will be spawned when the supervisor loop runs (start --yes)"))
+    return EXIT_OK
+
+
+def cmd_restart(svc: Services, a: argparse.Namespace) -> int:
+    """Queue a restart of a FAILED, LOST or STOPPED worker (a dry run unless --yes). The running loop applies the dispatch
+    gate again and then ``Supervisor.restart``, which enforces the restart budget and the backoff. Nothing restarts on
+    its own: ``auto_restart`` stays off."""
+    cfg = svc.config
+    try:
+        registry = WorkerRegistry(svc.store(create=False))
+        w = registry.get(a.worker_id)
+        others = [x for x in registry.list(WorkerStatus.ACTIVE + (WorkerStatus.LOST,)) if x.worker_id != w.worker_id]
+    except StoreError as e:
+        _print(svc, {"ok": False, "problems": [f"cannot read worker {a.worker_id} ({e.__class__.__name__})"]}, a.json,
+               f"refused: cannot read worker {a.worker_id} ({e.__class__.__name__})")
+        return EXIT_FAIL
+    problems: List[str] = []
+    if w.status == WorkerStatus.BLOCKED:
+        problems.append("the worker is BLOCKED: it needs a human decision, not a restart")
+    elif w.status not in (WorkerStatus.FAILED, WorkerStatus.LOST, WorkerStatus.STOPPED):
+        problems.append(f"the worker is {w.status}: only a FAILED, LOST or STOPPED worker can be restarted")
+    budget = SupervisorPolicy().max_restarts
+    if w.restart_count >= budget:
+        problems.append(f"the restart budget is exhausted ({w.restart_count}/{budget})")
+    not_before = parse_iso(w.next_restart_not_before)
+    if not_before is not None and svc.clock() < not_before:
+        problems.append(f"the backoff has not elapsed: restart not before {w.next_restart_not_before}")
+    gate = dispatch_routing.decide_worker_dispatch(provider=w.provider, model=w.model, active_workers=len(others),
+                                                   state_dir=cfg.state_directory(), base_env=svc.env)
+    if not gate.allowed:
+        problems.append(gate.reason)
+    # A restart that cannot launch would still use up one step of the restart budget: check what launching needs.
+    if not (w.prompt_file and os.path.isfile(w.prompt_file)):
+        problems.append("the worker's prompt file no longer exists")
+    ok, why = svc.worktree_checker(w.worktree, w.branch)
+    if not ok:
+        problems.append(f"worktree check: {why}")
+    if problems:
+        _print(svc, {"ok": False, "problems": problems}, a.json, "refused: " + "; ".join(problems))
+        return EXIT_FAIL
+    payload = {"worker_id": w.worker_id}
+    note = scrub(w.note)[:160] if w.note else ""
+    if not a.yes:
+        _print(svc, {"ok": True, "dry_run": True, "would_queue": payload, "restart_count": w.restart_count}, a.json,
+               f"worker {w.worker_id} ({w.status}) can be restarted (restart {w.restart_count + 1} of {budget}); rerun with --yes to queue it"
+               + (f". Recorded note (check the worktree and session before restarting): {note}" if note else ""))
+        return EXIT_OK
+    store = svc.store()
+    rid = enqueue(store, "restart", payload)
+    holder = lock_holder(store, svc.pid_alive)
+    running = bool(holder and holder["alive"])
+    _print(svc, {"ok": True, "queued": rid, "loop_running": running}, a.json,
+           f"queued {rid}; " + ("the running supervisor loop will restart it" if running
+                                else "it will be restarted when the supervisor loop runs (start --yes)"))
+    return EXIT_OK
+
+
+def cmd_retire(svc: Services, a: argparse.Namespace) -> int:
+    """Queue the retirement of a LOST worker whose process is gone (a dry run unless --yes). The running loop applies
+    ``Supervisor.retire``: the worker becomes STOPPED, stops counting toward the worker cap, and keeps its restart count.
+    Nothing is launched, signalled or restarted."""
+    try:
+        w = WorkerRegistry(svc.store(create=False)).get(a.worker_id)
+    except StoreError as e:
+        _print(svc, {"ok": False, "problems": [f"cannot read worker {a.worker_id} ({e.__class__.__name__})"]}, a.json,
+               f"refused: cannot read worker {a.worker_id} ({e.__class__.__name__})")
+        return EXIT_FAIL
+    if w.status == WorkerStatus.STOPPED and (w.note or "").startswith(RETIRED_NOTE):
+        _print(svc, {"ok": True, "already_retired": True, "restart_count": w.restart_count}, a.json,
+               f"worker {w.worker_id} is already retired ({scrub(w.note)[:160]}); nothing queued")
+        return EXIT_OK
+    problems: List[str] = []
+    if w.status != WorkerStatus.LOST:
+        problems.append(f"the worker is {w.status}: only a LOST worker can be retired")
+    elif w.pid is not None and svc.pid_alive(w.pid):
+        problems.append("the recorded pid is alive: stop that process by hand first (it is never signalled here)")
+    reason = scrub(a.reason or "").strip()
+    if not reason:
+        problems.append("a reason is required (--reason)")
+    if problems:
+        _print(svc, {"ok": False, "problems": problems}, a.json, "refused: " + "; ".join(problems))
+        return EXIT_FAIL
+    payload = {"worker_id": w.worker_id, "reason": reason[:160]}
+    if not a.yes:
+        _print(svc, {"ok": True, "dry_run": True, "would_queue": payload, "restart_count": w.restart_count}, a.json,
+               f"worker {w.worker_id} (LOST) can be retired; its restart count stays {w.restart_count}; rerun with --yes to queue it")
+        return EXIT_OK
+    store = svc.store()
+    rid = enqueue(store, "retire", payload)
+    holder = lock_holder(store, svc.pid_alive)
+    running = bool(holder and holder["alive"])
+    _print(svc, {"ok": True, "queued": rid, "loop_running": running}, a.json,
+           f"queued {rid}; " + ("the running supervisor loop will retire it" if running
+                                else "it will be retired when the supervisor loop runs (start --yes)"))
     return EXIT_OK
 
 
@@ -1028,6 +1680,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--yes", action="store_true")
     p.add_argument("--max-ticks", type=int, default=None, help="stop the loop after N ticks")
     p.add_argument("--no-main", action="store_true", help="supervise workers only; do not launch Main")
+    p = add("main-host", "attached mode: run the interactive Main in this terminal tab (--yes)")
+    p.add_argument("--yes", action="store_true")
+    p.add_argument("--resume-last", action="store_true",
+                   help="resume the session recorded in main.json instead of starting a fresh one")
+    p.add_argument("--ignore-recorded-main", action="store_true",
+                   help="start although main.json records a live Main (only after you verified its pid is stale)")
+    p.add_argument("--max-ticks", type=int, default=None, help=argparse.SUPPRESS)
     add("status", "Main, authority, workers, requests, lock")
     add("workers", "worker registry")
     p = add("assign", "validate (and with --yes queue) a worker assignment")
@@ -1037,7 +1696,22 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--worktree", required=True)
     p.add_argument("--owner-stream", required=True)
     p.add_argument("--prompt-file", required=True)
-    p.add_argument("--model", default=None)
+    p.add_argument("--model", default=None, help="a verified gateway route id; there is no default (never a Claude model)")
+    p.add_argument("--provider", default=None, help="the verified route's provider; there is no default (never anthropic)")
+    p.add_argument("--allocation-role", default=None, choices=model_allocation.ROLES,
+                   help="choose the route for this role from the verified registry (model and provider are then optional "
+                        "and, if given, must equal the allocation)")
+    p.add_argument("--author-capability", type=int, default=0,
+                   help="review role only: capability of the route that did the work; the reviewer is at least as capable")
+    p.add_argument("--author-route", nargs=2, metavar=("PROVIDER", "MODEL"), default=None,
+                   help="review role only: the author's route; a different route is preferred when one fits equally")
+    p.add_argument("--yes", action="store_true")
+    p = add("restart", "validate (and with --yes queue) the restart of a FAILED, LOST or STOPPED worker")
+    p.add_argument("worker_id")
+    p.add_argument("--yes", action="store_true")
+    p = add("retire", "validate (and with --yes queue) the retirement of a LOST worker, without restarting it")
+    p.add_argument("worker_id")
+    p.add_argument("--reason", required=True, help="why the worker is retired (recorded in its note and the event log)")
     p.add_argument("--yes", action="store_true")
     p = add("handoff", "build/write/verify a handoff")
     p.add_argument("--input", help="facts JSON (keys: " + ", ".join(FACT_KEYS) + ")")
@@ -1070,7 +1744,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 COMMANDS: Dict[str, Callable[[Services, argparse.Namespace], int]] = {
-    "start": cmd_start, "status": cmd_status, "workers": cmd_workers, "assign": cmd_assign, "handoff": cmd_handoff,
+    "start": cmd_start, "main-host": cmd_main_host, "status": cmd_status, "workers": cmd_workers, "assign": cmd_assign, "restart": cmd_restart, "retire": cmd_retire, "handoff": cmd_handoff,
     "compact-check": cmd_compact_check, "replace": cmd_replace, "report": cmd_report, "snapshot": cmd_snapshot,
     "route": cmd_route, "doctor": cmd_doctor, "config": cmd_config,
 }

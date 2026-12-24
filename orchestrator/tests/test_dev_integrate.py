@@ -14,6 +14,24 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from dev_supervisor import integrate as I  # noqa: E402
+from unittest import mock  # noqa: E402
+from dev_supervisor import testreq as TR  # noqa: E402
+
+REAL_TESTS_GATE = I.tests_gate
+_PATCH = None
+
+
+def setUpModule():
+    """The tests below exercise the eight gates and the merge flow with fake gh/git. The ninth check (T-DEV-065) reads real
+    evidence from the state directory, so here it is replaced by a passing stub; ``TestsCheck`` uses REAL_TESTS_GATE."""
+    global _PATCH
+    _PATCH = mock.patch.object(I, "tests_gate", lambda info, state_dir=None, pid_alive=None: I.Gate(9, "tests", I.PASS, "stub"))
+    _PATCH.start()
+
+
+def tearDownModule():
+    _PATCH.stop()
+
 
 HEAD = "a" * 40
 MB = "b" * 40
@@ -25,6 +43,11 @@ OWNER = "claude:demo-worker"
 
 def fake_secret():
     return "gh" + "p_" + "A" * 24          # built at runtime so no literal key-like string is committed
+
+
+def command_names(calls):
+    """The git command name of each recorded call, skipping a leading --no-optional-locks option."""
+    return {(c[1] if c and c[0] == "--no-optional-locks" and len(c) > 1 else c[0]) for c in calls}
 
 
 def marker(pr=7, h=DHASH, verdict="APPROVE", reviewer="claude-reviewer-1"):
@@ -578,7 +601,7 @@ class Reserved(unittest.TestCase):
             res = I.integrate(7, yes=True, gh=gh, git=git, state_dir=d, lukas_word=self.URL)
             self.assertEqual(res.outcome, "MERGED")
             self.assertIn(f"lukas-direct-word: {self.URL}", gh.posted[0])
-            self.assertEqual(len(res.gates), 8)
+            self.assertEqual(len(res.gates), 9)   # the eight gates plus the tests check
 
     def test_reserved_blocks_merge_without_override(self):
         with tempfile.TemporaryDirectory() as d:
@@ -586,6 +609,152 @@ class Reserved(unittest.TestCase):
             git = FakeGit(files=["orchestrator/demo/a.py", "CLAUDE.md"])
             res = I.integrate(7, yes=True, gh=gh, git=git, state_dir=d)
             self.assertEqual((res.outcome, gh.merges()), ("REFUSED", []))
+
+
+REQS = ["python -B -m governance validate from orchestrator/", "independent review of the exact diff"]
+
+
+def evidence_record(head=HEAD, diff=DHASH, reqs=REQS, status="passed", state="complete", task="T-X-001"):
+    return {"schema": 1, "task": task, "branch": TASK_BRANCH, "head": head, "diff_sha256": diff,
+            "reqs_sha256": TR.reqs_hash(reqs), "state": state, "pid": 1, "attempt": 1, "started": "s", "finished": "f",
+            "verdict": "passed" if status == "passed" else "failed",
+            "results": [{"index": i, "requirement": t, "kind": TR.classify(t).kind,
+                         "status": status if TR.classify(t).kind == "command" else "skipped", "finished": "f"}
+                        for i, t in enumerate(reqs)]}
+
+
+class TestsCheck(unittest.TestCase):
+    """The ninth, supervisor-side check (T-DEV-065): the eight gates are unchanged, the merge needs test evidence."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(self.tmp.cleanup)
+        self.state = Path(self.tmp.name)
+        self.patch = mock.patch.object(I, "tests_gate", REAL_TESTS_GATE)    # the real check, over this state directory
+        self.patch.start()
+        self.addCleanup(self.patch.stop)
+
+    def git(self, reqs=REQS, **kw):
+        reg = registry()
+        reg["tasks"][0]["test_requirements"] = list(reqs)
+        return FakeGit(reg=reg, **kw)
+
+    def save(self, **kw):
+        TR.EvidenceStore(self.state).save(evidence_record(**kw))
+
+    def go(self, yes=True, git=None, gh=None):
+        gh = gh or FakeGh()
+        res = I.integrate(7, yes=yes, gh=gh, git=git or self.git(), state_dir=self.state, pid_alive=lambda p: False)
+        return res, gh
+
+    def ninth_gate(self, res):
+        return next(g for g in res.gates if g.name == "tests")
+
+    def test_evaluate_still_returns_exactly_the_eight_gates_and_the_facts_for_the_ninth(self):
+        gates, info = run_eval(git=self.git())
+        self.assertEqual([g.name for g in gates], ["pr_state", "checks", "merge_state", "scope", "review", "secrets",
+                                                   "forbidden_files", "reserved"])
+        self.assertEqual((info["tests"]["branch"], info["tests"]["wave"], info["tests"]["reg_only"]), (TASK_BRANCH, False, False))
+        self.assertIsNotNone(info["tests"]["registry"])
+        _, wave = run_eval(gh=FakeGh(pr=pr_json(headRefName="wave/w-1")))
+        self.assertTrue(wave["tests"]["wave"])
+        _, regonly = run_eval(git=FakeGit(files=["ACTIVE_TASKS.json"], added=[]))
+        self.assertTrue(regonly["tests"]["reg_only"])
+        _, bad = run_eval(git=FakeGit(fetch_rc=1))
+        self.assertIsNone(bad["tests"])                                   # git unreadable: the facts are unknown
+
+    def test_no_evidence_refuses_the_merge_and_says_how_to_get_it(self):
+        res, gh = self.go()
+        self.assertEqual((res.outcome, gh.merges()), ("REFUSED", []))
+        g = self.ninth_gate(res)
+        self.assertEqual((g.num, g.status), (9, I.FAIL))
+        self.assertIn("no test evidence", g.detail)
+        self.assertIn("python -B -m dev_supervisor.testreq run --task T-X-001", g.detail)
+        self.assertEqual([x.status for x in res.gates[:8]], [I.PASS] * 8)    # everything else was fine
+        self.assertIn("| 9 | tests | FAIL |", gh.posted[0])                   # recorded on the pull request
+
+    def test_dry_run_shows_the_ninth_check_and_does_not_pass_without_evidence(self):
+        res, gh = self.go(yes=False)
+        self.assertEqual((res.outcome, res.all_pass, len(res.gates), gh.merges()), ("DRY_RUN", False, 9, []))
+        self.save()
+        res, _ = self.go(yes=False)
+        self.assertEqual((res.outcome, res.all_pass), ("DRY_RUN", True))
+
+    def test_matching_evidence_allows_the_merge_and_is_in_the_comment(self):
+        self.save()
+        res, gh = self.go()
+        self.assertEqual((res.outcome, len(gh.merges()), len(res.gates)), ("MERGED", 1, 9))
+        self.assertEqual(self.ninth_gate(res).status, I.PASS)
+        self.assertIn("| 9 | tests | PASS |", gh.posted[0])
+
+    def test_evidence_for_another_head_diff_or_requirement_list_does_not_count(self):
+        for kw in ({"head": "c" * 40}, {"diff": "0" * 16}, {"reqs": REQS[:1]}):
+            tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+            self.addCleanup(tmp.cleanup)
+            TR.EvidenceStore(tmp.name).save(evidence_record(**kw))
+            facts = run_eval(git=self.git())[1]["tests"]
+            gate = REAL_TESTS_GATE({"tests": facts, "head": HEAD, "diff_sha": DHASH}, tmp.name)
+            self.assertEqual(gate.status, I.FAIL, kw)
+
+    def test_failed_skipped_blocked_or_unfinished_evidence_refuses(self):
+        for kw in ({"status": "failed"}, {"status": "skipped"}, {"status": "blocked"}, {"status": "not_run"},
+                   {"state": "running"}, {"state": "interrupted"}):
+            tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+            self.addCleanup(tmp.cleanup)
+            TR.EvidenceStore(tmp.name).save(evidence_record(**kw))
+            res = I.integrate(7, yes=True, gh=FakeGh(), git=self.git(), state_dir=tmp.name, pid_alive=lambda p: False)
+            self.assertEqual(res.outcome, "REFUSED", kw)
+            self.assertEqual(self.ninth_gate(res).status, I.FAIL, kw)
+
+    def test_a_diff_change_after_the_run_refuses_even_though_the_head_name_is_unchanged(self):
+        self.save()
+        res, gh = self.go(git=self.git(diff=b"a different diff\n"))
+        self.assertEqual((res.outcome, gh.merges()), ("REFUSED", []))
+        self.assertIn("different diff", self.ninth_gate(res).detail)
+
+    def test_evidence_that_vanishes_between_evaluation_and_merge_refuses(self):
+        calls = []
+
+        def vanishing(info):
+            calls.append(1)
+            return I.Gate(9, "tests", I.PASS if len(calls) == 1 else I.FAIL, "stub")
+        gh = FakeGh()
+        res = I.integrate(7, yes=True, gh=gh, git=self.git(), state_dir=self.state, tests_check=vanishing)
+        self.assertEqual((res.outcome, gh.merges(), len(calls)), ("REFUSED", [], 2))
+        self.assertEqual(res.note, "gates changed before merge")
+
+    def test_a_wave_pull_request_needs_a_decision_it_is_not_exempt(self):
+        _, info = run_eval(gh=FakeGh(pr=pr_json(headRefName="wave/w-1")))
+        gate = REAL_TESTS_GATE({"tests": info["tests"], "head": HEAD, "diff_sha": DHASH}, self.state)
+        self.assertEqual(gate.status, I.FAIL)
+        self.assertIn("wave pull request", gate.detail)
+
+    def test_an_error_inside_the_check_is_unknown_not_pass(self):
+        _, info = run_eval(git=self.git())
+        with mock.patch.object(TR, "gate_verdict", side_effect=RuntimeError("boom")):
+            gate = REAL_TESTS_GATE({"tests": info["tests"], "head": HEAD, "diff_sha": DHASH}, self.state)
+        self.assertEqual((gate.num, gate.status), (9, I.UNKNOWN))
+        self.assertIn("RuntimeError", gate.detail)
+
+    def test_a_crashing_check_is_unknown_and_blocks(self):
+        def boom(info):
+            raise RuntimeError("disk on fire")
+        res = I.integrate(7, yes=False, gh=FakeGh(), git=self.git(), state_dir=self.state, tests_check=boom)
+        g = self.ninth_gate(res)
+        self.assertEqual((g.status, res.all_pass), (I.UNKNOWN, False))
+        self.assertIn("RuntimeError", g.detail)
+
+    def test_ambiguous_or_missing_requirements_block_the_merge(self):
+        for reqs in (["full suite before merge"], []):
+            res, gh = self.go(git=self.git(reqs))
+            self.assertEqual((res.outcome, gh.merges()), ("REFUSED", []), reqs)
+            self.assertEqual(self.ninth_gate(res).status, I.FAIL, reqs)
+
+    def test_the_state_directory_is_not_created_by_a_dry_run(self):
+        missing = Path(self.tmp.name) / "never_created"
+        res = I.integrate(7, yes=False, gh=FakeGh(), git=self.git(), state_dir=missing, pid_alive=lambda p: False)
+        self.assertEqual(self.ninth_gate(res).status, I.FAIL)
+        self.assertFalse(missing.exists())
 
 
 class GatesSixSeven(unittest.TestCase):
@@ -877,6 +1046,267 @@ class Cli(unittest.TestCase):
     def test_render_table_escapes_pipes(self):
         t = I.render_table([I.Gate(1, "x", I.FAIL, "a|b")])
         self.assertNotIn("a|b", t)
+
+
+class PreGit(FakeGit):
+    """FakeGit that also answers the extra reads preflight makes: the branch name and the working-tree status."""
+
+    def __init__(self, branch=TASK_BRANCH, dirty="", boom=None, status_rc=0, handoff="fresh", **kw):
+        super().__init__(**kw)
+        self.branch, self.dirty, self.boom, self.status_rc, self.handoff = branch, dirty, boom, status_rc, handoff
+
+    def __call__(self, args):
+        a = list(args)
+        if self.boom and a[0] == self.boom:
+            raise RuntimeError("synthetic git failure")
+        if a[0] == "show" and a[1] == "HEAD:PROJECT_STATUS.json":
+            self.calls.append(a)
+            return 0, b"{}"
+        if a[0] == "show" and a[1] == "HEAD:SESSION_HANDOFF.md":
+            self.calls.append(a)
+            return {"fresh": (0, RENDERED.encode()), "crlf": (0, RENDERED.replace("\n", "\r\n").encode()),
+                    "stale": (0, b"an old handoff\n"), "missing": (1, b"")}[self.handoff]
+        if a[:2] == ["rev-parse", "--abbrev-ref"]:
+            self.calls.append(a)
+            return 0, self.branch.encode()
+        if a[:3] == ["--no-optional-locks", "status", "--porcelain"]:
+            self.calls.append(a)
+            return self.status_rc, self.dirty.encode()
+        return super().__call__(args)
+
+
+RENDERED = "# handoff\nrendered text\n"
+
+
+def pre(git=None, **kw):
+    git = git or PreGit(**kw)
+    gates, info = I.preflight(git)
+    return gates, info, git
+
+
+class Preflight(unittest.TestCase):
+    def setUp(self):
+        from unittest import mock
+        patcher = mock.patch("governance.handoff.render", return_value=RENDERED)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_a_clean_branch_passes_the_four_offline_gates_and_reports_the_diff_hash(self):
+        gates, info, _ = pre()
+        self.assertEqual([(g.num, g.name, g.status) for g in gates],
+                         [(1, "branch_name", I.PASS), (2, "handoff_current", I.PASS), (4, "scope", I.PASS),
+                          (6, "secrets", I.PASS), (7, "forbidden_files", I.PASS), (8, "reserved", I.PASS)])
+        self.assertEqual((info["head"], info["branch"], info["diff_sha"], info["dirty"]), (HEAD, TASK_BRANCH, DHASH, False))
+
+    def test_it_reads_the_local_head_not_the_remote_branch_and_only_reads(self):
+        _, _, git = pre()
+        flat = [x for call in git.calls for x in call]
+        self.assertIn("HEAD", flat)
+        self.assertFalse([c for c in git.calls if any(x == "origin/" + TASK_BRANCH or x.startswith("origin/" + TASK_BRANCH + ":")
+                                                      for x in c)], "preflight must not read origin/<branch>")
+        self.assertLessEqual(command_names(git.calls), {"fetch", "rev-parse", "status", "merge-base", "diff", "show", "log"})
+
+    def test_the_real_evaluation_still_reads_the_remote_branch(self):
+        git = FakeGit()
+        I.evaluate(7, FakeGh(), git)
+        self.assertTrue([c for c in git.calls if "origin/" + TASK_BRANCH in c], "the default path must be unchanged")
+        self.assertFalse([c for c in git.calls if c[:2] == ["rev-parse", "HEAD"]])
+
+    def test_each_offline_gate_fails_for_the_same_reason_as_a_real_run(self):
+        cases = {
+            "outside owned paths": dict(files=["orchestrator/demo/a.py", "README.md"], added=[]),
+            "credential-shaped line": dict(lines=["key = " + fake_secret()]),
+            "launcher file added": dict(files=["backup.ps1"], added=["backup.ps1"]),
+            "reserved path changed": dict(files=["orchestrator/governance/x.py"], added=[]),
+        }
+        for name, kw in cases.items():
+            with self.subTest(case=name):
+                gates, _, _ = pre(**kw)
+                real, _ = I.evaluate(7, FakeGh(), FakeGit(**kw))
+                self.assertFalse(all(g.status == I.PASS for g in gates), "the case must fail somewhere")
+                for g in gates:
+                    if g.name in ("branch_name", "handoff_current"):
+                        continue          # no counterpart in a real evaluation; covered by their own tests
+                    r = next(x for x in real if x.name == g.name)
+                    self.assertEqual((g.status, g.detail), (r.status, r.detail), g.name)
+
+    def test_a_passing_case_matches_the_real_evaluation_gate_by_gate(self):
+        gates, _, _ = pre()
+        real, _ = I.evaluate(7, FakeGh(), FakeGit())
+        for g in gates:
+            if g.name in ("branch_name", "handoff_current"):
+                continue
+            r = next(x for x in real if x.name == g.name)
+            self.assertEqual((g.status, g.detail), (r.status, r.detail), g.name)
+
+    def test_a_close_out_on_a_branch_that_is_not_the_tasks_own_fails_scope_like_a_real_run(self):
+        base = active_doc([task_rec("T-X", "task/x")])
+        done = active_doc([task_rec("T-X", "task/x", status="COMPLETED")])
+        kw = dict(files=["ACTIVE_TASKS.json", "SESSION_HANDOFF.md"], added=[], base_active=base, head_active=done)
+        wrong, _, _ = pre(branch="task/closeout", **kw)
+        right, _, _ = pre(branch="task/x", **kw)
+        self.assertEqual(status(wrong, "scope"), I.FAIL)
+        self.assertIn("not this PR's own task", next(g for g in wrong if g.name == "scope").detail)
+        self.assertEqual(status(right, "scope"), I.PASS)
+
+    def test_git_failures_make_every_gate_unknown_and_never_raise(self):
+        for label, kw in (("fetch fails", dict(fetch_rc=1)), ("no merge base", dict(mb_rc=1)),
+                          ("detached HEAD", dict(branch="HEAD")), ("empty branch", dict(branch="")),
+                          ("git raises", dict(boom="fetch")), ("git raises on rev-parse", dict(boom="rev-parse"))):
+            with self.subTest(case=label):
+                gates, _, _ = pre(**kw)
+                self.assertEqual([g.num for g in gates], [1, 2, 4, 6, 7, 8])
+                self.assertTrue(all(g.status == I.UNKNOWN for g in gates), [(g.name, g.status) for g in gates])
+
+    def test_an_exception_inside_one_gate_makes_that_gate_unknown_and_leaves_the_others(self):
+        from unittest import mock
+        with mock.patch.object(I, "_gate_secrets", side_effect=RuntimeError("synthetic gate failure")):
+            gates, _, _ = pre()
+        self.assertEqual([(g.name, g.status) for g in gates], [("branch_name", I.PASS), ("handoff_current", I.PASS),
+                                                               ("scope", I.PASS), ("secrets", I.UNKNOWN),
+                                                               ("forbidden_files", I.PASS), ("reserved", I.PASS)])
+        self.assertIn("RuntimeError", next(g for g in gates if g.name == "secrets").detail)
+
+    def test_uncommitted_changes_are_reported_not_evaluated(self):
+        _, info, _ = pre(dirty=" M orchestrator/demo/a.py")
+        self.assertTrue(info["dirty"])
+        buf = io.StringIO()
+        rc = I.main(["--preflight"], git=PreGit(dirty=" M x"), out=buf)
+        self.assertEqual(rc, 0)
+        self.assertIn("uncommitted changes are NOT evaluated", buf.getvalue())
+
+    def test_a_failing_git_status_counts_as_dirty_so_the_warning_is_never_dropped(self):
+        _, info, _ = pre(status_rc=1)
+        self.assertTrue(info["dirty"])
+        _, clean, _ = pre()
+        self.assertFalse(clean["dirty"])
+        buf = io.StringIO()
+        I.main(["--preflight"], git=PreGit(status_rc=128), out=buf)
+        self.assertIn("uncommitted changes are NOT evaluated", buf.getvalue())
+
+    def test_the_cli_prints_the_table_the_hash_and_the_limits(self):
+        buf = io.StringIO()
+        rc = I.main(["--preflight"], git=PreGit(), out=buf)
+        text = buf.getvalue()
+        self.assertEqual(rc, 0)
+        self.assertIn("diff " + DHASH, text)
+        self.assertIn("| 4 | scope | PASS |", text)
+        self.assertIn("result: PREFLIGHT_PASS", text)
+        self.assertIn("CI, merge state and review need the pull request", text)
+        self.assertNotIn("| 5 | review |", text)
+
+    def test_the_cli_exits_one_on_a_failing_gate(self):
+        buf = io.StringIO()
+        rc = I.main(["--preflight"], git=PreGit(lines=["key = " + fake_secret()]), out=buf)
+        self.assertEqual(rc, 1)
+        self.assertIn("PREFLIGHT_FAIL", buf.getvalue())
+        self.assertIn("| 6 | secrets | FAIL |", buf.getvalue())
+
+    def test_the_cli_usage_rules(self):
+        for argv in (["--preflight", "7"], ["--preflight", "--yes"], []):
+            with self.subTest(argv=argv), self.assertRaises(SystemExit) as cm:
+                I.main(argv, gh=FakeGh(), git=PreGit(), out=io.StringIO())
+            self.assertEqual(cm.exception.code, 2)
+        self.assertEqual(I.main(["7"], gh=FakeGh(), git=FakeGit(), out=io.StringIO()), 0)   # unchanged
+
+    def test_the_secret_patterns_equal_the_regex_ci_runs(self):
+        """Preflight only prevents CI failures while the gate is at least as strict as CI's scan; this pins them equal."""
+        import re
+        wf = Path(__file__).resolve().parents[2] / ".github" / "workflows"
+        text = "".join(p.read_text(encoding="utf-8") for p in sorted(wf.glob("*.yml"))) if wf.is_dir() else ""
+        found = re.findall(r'grep -E "(\(\(\^\|\[\^A-Za-z0-9\]\)sk-.*?)"', text)
+        if not text:
+            self.skipTest("no workflow files next to the tests")
+        self.assertEqual(len(found), 1, "the CI secret-scan line was not found or is ambiguous; update this test")
+        from governance import waves
+        self.assertEqual(waves.SECRET.pattern, found[0])
+        self.assertEqual(I._FALLBACK_SECRET.pattern, found[0])
+
+
+class PreflightBranchAndHandoff(unittest.TestCase):
+    """T-DEV-044: the two checks CI or the real pr_state gate would otherwise make only after a push."""
+
+    def setUp(self):
+        from unittest import mock
+        patcher = mock.patch("governance.handoff.render", return_value=RENDERED)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_the_allowed_branch_prefixes_pass_and_others_fail_like_the_real_pr_state_gate(self):
+        for branch in ("task/x", "wave/w1-l1", "chatgpt/x", "claim/x", "main", "feature/y", "tasks/x", ""):
+            with self.subTest(branch=branch):
+                gates, _, _ = pre(branch=branch) if branch else pre(branch="x")
+                got = next(g for g in gates if g.name == "branch_name")
+                ctx = I._Ctx(pr={"state": "OPEN", "isDraft": False, "baseRefName": "main",
+                                 "headRefName": branch if branch else "x"}, base="main")
+                real = I._gate_pr_state(ctx)
+                self.assertEqual(got.status, real.status)
+                if got.status == I.FAIL:
+                    for prefix in I.BRANCH_PREFIXES:
+                        self.assertIn(prefix, got.detail)
+
+    def test_a_fresh_handoff_passes_and_line_endings_do_not_matter(self):
+        for mode in ("fresh", "crlf"):
+            with self.subTest(mode=mode):
+                gates, _, _ = pre(handoff=mode)
+                self.assertEqual(status(gates, "handoff_current"), I.PASS)
+
+    def test_a_stale_handoff_fails_and_names_the_command_that_fixes_it(self):
+        gates, _, _ = pre(handoff="stale")
+        g = next(x for x in gates if x.name == "handoff_current")
+        self.assertEqual(g.status, I.FAIL)
+        self.assertIn("governance handoff --write", g.detail)
+
+    def test_the_comparison_is_as_strict_as_ci_a_missing_trailing_newline_is_stale(self):
+        class NoFinalNewline(PreGit):
+            def __call__(self, args):
+                if list(args)[:2] == ["show", "HEAD:SESSION_HANDOFF.md"]:
+                    return 0, RENDERED.rstrip().encode()
+                return super().__call__(args)
+        gates, _, _ = pre(git=NoFinalNewline())
+        self.assertEqual(status(gates, "handoff_current"), I.FAIL)
+
+    def test_an_unreadable_or_unrenderable_handoff_is_unknown_never_pass(self):
+        from unittest import mock
+        gates, _, _ = pre(handoff="missing")
+        self.assertEqual(status(gates, "handoff_current"), I.UNKNOWN)
+        with mock.patch("governance.handoff.render", side_effect=KeyError("title")):
+            gates, _, _ = pre()
+        g = next(x for x in gates if x.name == "handoff_current")
+        self.assertEqual(g.status, I.UNKNOWN)
+        self.assertIn("KeyError", g.detail)
+
+    def test_the_cli_exits_one_and_reports_the_stale_handoff_and_a_bad_branch(self):
+        buf = io.StringIO()
+        rc = I.main(["--preflight"], git=PreGit(handoff="stale", branch="claim/x"), out=buf)
+        text = buf.getvalue()
+        self.assertEqual(rc, 1)
+        self.assertIn("| 1 | branch_name | FAIL |", text)
+        self.assertIn("| 2 | handoff_current | FAIL |", text)
+        self.assertIn("PREFLIGHT_FAIL", text)
+
+    def test_the_new_gates_only_read_git(self):
+        _, _, git = pre()
+        shown = [c for c in git.calls if c[0] == "show" and c[1].startswith("HEAD:")]
+        self.assertTrue({"HEAD:PROJECT_STATUS.json", "HEAD:ACTIVE_TASKS.json", "HEAD:SESSION_HANDOFF.md"} <= {c[1] for c in shown})
+        self.assertLessEqual(command_names(git.calls), {"fetch", "rev-parse", "status", "merge-base", "diff", "show", "log"})
+
+    def test_preflight_uses_no_optional_locks(self):
+        _, _, git = pre()
+        self.assertTrue(any(c == ["--no-optional-locks", "status", "--porcelain"] for c in git.calls))
+
+    def test_command_names_skip_the_option_and_still_report_other_commands(self):
+        self.assertEqual(command_names([["--no-optional-locks", "status", "--porcelain"], ["diff", "x"]]), {"status", "diff"})
+        self.assertEqual(command_names([["--no-optional-locks", "status"], ["push", "origin"]]), {"status", "push"})
+
+
+class PreflightHandoffOnTheRealRepository(unittest.TestCase):
+    def test_the_gate_agrees_with_what_governance_would_render_from_the_committed_files(self):
+        root = Path(__file__).resolve().parents[2]
+        gate = I._gate_handoff_current(I.real_git_runner(root))
+        if gate.status == I.UNKNOWN:
+            self.skipTest("the repository history is not readable here: " + gate.detail)
+        self.assertEqual(gate.status, I.PASS, gate.detail)
 
 
 if __name__ == "__main__":

@@ -21,7 +21,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from dev_supervisor import cli, compaction, handoff, launch, replacement, session_policy  # noqa: E402
+from dev_supervisor import cli, compaction, dispatch_routing, handoff, launch, replacement, session_policy  # noqa: E402
 from dev_supervisor import config as cfgmod  # noqa: E402
 from dev_supervisor.lifecycle import LaunchHandle, LaunchSpec, build_claude_argv  # noqa: E402
 from dev_supervisor.omniroute import TransportError  # noqa: E402
@@ -39,6 +39,16 @@ def _boom(*a, **k):
 
 
 # ------------------------------------------------------------------ fakes
+
+def setUpModule():
+    """The dispatch gate reads free memory; these tests must not depend on how busy this machine is (T-DEV-053)."""
+    from unittest import mock
+
+    from dev_supervisor import memory_guard
+    p = mock.patch.object(memory_guard, "free_memory_mb", return_value=8192)
+    p.start()
+    unittest.addModuleCleanup(p.stop)
+
 
 class FakeHandle:
     def __init__(self, pid):
@@ -156,6 +166,9 @@ def fake_policy_install(*args, **kw):
     return session_policy.install(*args, run=run, **kw)
 
 
+GATEWAY_ENV = {"ANTHROPIC_BASE_URL": "http://localhost:20128", "ANTHROPIC_AUTH_TOKEN": "gateway-test-token", "PATH": "p"}
+
+
 class Env:
     """Temp directories plus a Services object built only from fakes."""
 
@@ -253,6 +266,14 @@ class Env:
         p = self.tmp / f"facts-{uuid.uuid4().hex[:6]}.json"
         p.write_text(json.dumps(f), encoding="utf-8")
         return str(p)
+
+    def verified_route(self, model="auto/coding", provider="gemini", cost_zero=True):
+        """Record one verified zero-cost route in the state dir and give the services a gateway-only environment."""
+        self.state.mkdir(parents=True, exist_ok=True)
+        (self.state / "verified_routes.json").write_text(json.dumps({"routes": [
+            {"model": model, "provider": provider, "evidence": "test:synthetic", "cost_zero": cost_zero}]}),
+            encoding="utf-8")
+        self.svc.env = dict(GATEWAY_ENV)
 
     def prompt_file(self):
         p = self.tmp / f"task-{uuid.uuid4().hex[:6]}.txt"
@@ -518,9 +539,10 @@ class CliTests(Offline):
 
     def test_assign_dry_run_then_queue(self):
         env = Env(self)
+        env.verified_route()
         pf = env.prompt_file()
         args = ["assign", "--task", "T-X-1", "--role", "worker", "--branch", "lane/x", "--worktree", str(env.wt),
-                "--owner-stream", "claude:x", "--prompt-file", pf]
+                "--owner-stream", "claude:x", "--prompt-file", pf, "--model", "auto/coding", "--provider", "gemini"]
         code, out = env.cli(*args)
         self.assertEqual(code, 0, out)
         self.assertEqual(cli.pending_requests(env.store()), [])
@@ -528,22 +550,115 @@ class CliTests(Offline):
         self.assertEqual(code, 0, out)
         reqs = cli.pending_requests(env.store())
         self.assertEqual(len(reqs), 1)
-        self.assertEqual(reqs[0][1]["payload"]["model"], "sonnet")
+        self.assertEqual(reqs[0][1]["payload"]["model"], "auto/coding")
+        self.assertEqual(reqs[0][1]["payload"]["provider"], "gemini")
 
     def test_assign_refuses_bad_worktree_or_missing_prompt(self):
         env = Env(self)
         env.svc.worktree_checker = lambda wt, br: (False, "worktree is on branch 'main'")
         code, out = env.cli("assign", "--task", "T-X-1", "--role", "worker", "--branch", "lane/x", "--worktree",
-                            str(env.wt), "--owner-stream", "s", "--prompt-file", str(env.tmp / "missing.txt"), "--yes")
+                            str(env.wt), "--owner-stream", "s", "--prompt-file", str(env.tmp / "missing.txt"), "--model", "auto/coding",
+                            "--provider", "gemini", "--yes")
         self.assertEqual(code, 1)
         self.assertIn("prompt file does not exist", out)
         self.assertIn("worktree check", out)
         self.assertFalse(env.state.exists())
 
+    def _assign_args(self, env, model="auto/coding", provider="gemini"):
+        return ["assign", "--task", "T-X-1", "--role", "worker", "--branch", "lane/x", "--worktree", str(env.wt),
+                "--owner-stream", "claude:x", "--prompt-file", env.prompt_file(), "--model", model,
+                "--provider", provider, "--yes"]
+
+    def test_assign_is_refused_without_a_verified_route_and_queues_nothing(self):
+        env = Env(self)
+        env.svc.env = dict(GATEWAY_ENV)
+        code, out = env.cli(*self._assign_args(env))
+        self.assertEqual(code, 1, out)
+        self.assertIn("registry unavailable", out)
+        self.assertFalse(env.state.exists(), "a refused assignment must create no state")
+
+    def test_assign_is_refused_for_claude_models_and_for_anthropic(self):
+        env = Env(self)
+        env.verified_route()
+        for model, provider, fragment in (("sonnet", "gemini", "Claude model"), ("auto/coding", "anthropic", "anthropic"),
+                                          ("auto/coding", "groq", "no verified zero-cost route")):
+            with self.subTest(model=model, provider=provider):
+                code, out = env.cli(*self._assign_args(env, model, provider))
+                self.assertEqual(code, 1, out)
+                self.assertIn(fragment, out)
+                self.assertEqual(cli.pending_requests(env.store()), [])
+
+    def test_assign_is_refused_when_the_route_is_not_recorded_as_zero_cost(self):
+        env = Env(self)
+        env.verified_route(cost_zero="yes")
+        code, out = env.cli(*self._assign_args(env))
+        self.assertEqual(code, 1, out)
+        self.assertEqual(cli.pending_requests(env.store()), [])
+
+    def test_assign_is_refused_without_a_gateway_environment(self):
+        env = Env(self)
+        env.verified_route()
+        env.svc.env = {"PATH": "p", "ANTHROPIC_API_KEY": "dummy-not-a-real-key"}
+        code, out = env.cli(*self._assign_args(env))
+        self.assertEqual(code, 1, out)
+        self.assertIn("worker environment is not safe", out)
+
+    def test_assign_requires_explicit_model_and_provider(self):
+        env = Env(self)
+        env.verified_route()
+        base = ["assign", "--task", "T-X-1", "--role", "worker", "--branch", "lane/x", "--worktree", str(env.wt),
+                "--owner-stream", "s", "--prompt-file", env.prompt_file(), "--yes"]
+        for extra in ([], ["--model", "auto/coding"], ["--provider", "gemini"]):
+            with self.subTest(extra=extra), mock.patch("sys.stderr", new=io.StringIO()):
+                with self.assertRaises(SystemExit) as cm:        # argparse refuses a missing required option
+                    env.cli(*(base + extra))
+                self.assertNotEqual(cm.exception.code, 0)
+                self.assertEqual(cli.pending_requests(env.store()), [])
+
+    def test_a_queued_request_that_bypasses_the_cli_is_still_gated_at_dispatch(self):
+        """A request file written directly (not through `assign`) with provider anthropic must create no worker."""
+        env = Env(self)
+        env.verified_route()
+        cli.enqueue(env.store(), "assign", {"task_id": "T-X-9", "role": "worker", "branch": "lane/x9",
+                                            "worktree": str(env.wt), "owner_stream": "s", "model": "sonnet",
+                                            "prompt_file": env.prompt_file(), "provider": "anthropic"})
+        code, out = env.cli("start", "--yes", "--max-ticks", "1", "--no-main")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(env.worker_launcher.specs, [], "no worker launch may happen for a refused request")
+        code, out = env.cli("workers", "--json")
+        self.assertEqual(json.loads(out)["workers"], [])
+
+    def test_a_direct_request_with_a_valid_pair_but_no_registry_creates_no_worker(self):
+        """The loop's own gate (not Supervisor.assign) must refuse: the pair is valid, only the registry is missing."""
+        env = Env(self)
+        env.svc.env = dict(GATEWAY_ENV)
+        cli.enqueue(env.store(), "assign", {"task_id": "T-X-8", "role": "worker", "branch": "lane/x8",
+                                            "worktree": str(env.wt), "owner_stream": "s", "model": "auto/coding",
+                                            "prompt_file": env.prompt_file(), "provider": "gemini"})
+        code, out = env.cli("start", "--yes", "--max-ticks", "1", "--no-main")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(env.worker_launcher.specs, [])
+        code, out = env.cli("workers", "--json")
+        self.assertEqual(json.loads(out)["workers"], [])
+
+    def test_a_lost_worker_still_counts_toward_the_concurrency_cap(self):
+        """A LOST worker's process may still be alive: it must keep holding the single worker slot."""
+        from dev_supervisor.workers import Worker, WorkerRegistry, WorkerStatus
+        env = Env(self)
+        env.verified_route()
+        reg = WorkerRegistry(env.store())
+        reg.add(Worker(worker_id=reg.new_id(), role="worker", task_id="T-OLD", branch="lane/old", worktree=str(env.wt / "old"),
+                       owner_stream="s", provider="gemini", model="auto/coding", status=WorkerStatus.LOST))
+        code, out = env.cli(*self._assign_args(env))
+        self.assertEqual(code, 1, out)
+        self.assertIn("concurrency cap", out)
+
     def test_loop_spawns_queued_workers_with_configured_permission_mode(self):
         env = Env(self, worker_permission_mode="acceptEdits")
+        env.verified_route()
         env.cli("assign", "--task", "T-X-1", "--role", "worker", "--branch", "lane/x", "--worktree", str(env.wt),
-                "--owner-stream", "s", "--prompt-file", env.prompt_file(), "--yes")
+                "--owner-stream", "s", "--prompt-file", env.prompt_file(), "--model", "auto/coding",
+                "--provider", "gemini", "--yes")
         code, out = env.cli("start", "--yes", "--max-ticks", "2", "--no-main")
         self.assertEqual(code, 0, out)
         self.assertIn("tick 2", out)                                  # no Main is not a reason to stop here
@@ -554,6 +669,184 @@ class CliTests(Offline):
         self.assertEqual(cli.pending_requests(env.store()), [])
         code, out = env.cli("workers", "--json")
         self.assertEqual(json.loads(out)["workers"][0]["status"], "RUNNING")
+
+    def _allocation_registry(self, env, routes=None):
+        env.verified_route()
+        routes = routes or [
+            {"model": "auto/coding", "provider": "gemini", "evidence": "test:a", "cost_zero": True,
+             "roles": ["implementation", "research"], "capability": 2},
+            {"model": "auto/big", "provider": "gemini", "evidence": "test:b", "cost_zero": True,
+             "roles": ["implementation", "architecture", "review"], "capability": 5},
+            {"model": "auto/legacy", "provider": "groq", "evidence": "test:c", "cost_zero": True}]
+        (env.state / "verified_routes.json").write_text(json.dumps({"routes": routes}), encoding="utf-8")
+
+    def _alloc_args(self, env, *extra, yes=True):
+        a = ["assign", "--task", "T-X-1", "--role", "worker", "--branch", "lane/x", "--worktree", str(env.wt),
+             "--owner-stream", "claude:x", "--prompt-file", env.prompt_file(), *extra]
+        return a + (["--yes"] if yes else [])
+
+    def test_assign_with_an_allocation_role_chooses_the_cheapest_sufficient_route(self):
+        env = Env(self)
+        self._allocation_registry(env)
+        code, out = env.cli(*self._alloc_args(env, "--allocation-role", "implementation"))
+        self.assertEqual(code, 0, out)
+        (req,) = cli.pending_requests(env.store())
+        payload = req[1]["payload"]
+        self.assertEqual((payload["provider"], payload["model"]), ("gemini", "auto/coding"))
+        self.assertEqual(payload["allocation_role"], "implementation")
+        self.assertEqual(payload["allocation"]["capability"], 2)
+        code, out = env.cli(*self._alloc_args(env, "--allocation-role", "architecture", yes=False))
+        self.assertEqual(code, 0, out)
+        self.assertIn("auto/big", out)
+
+    def test_assign_with_an_allocation_role_refuses_a_model_or_provider_that_disagrees(self):
+        env = Env(self)
+        self._allocation_registry(env)
+        for extra in (["--model", "auto/big"], ["--provider", "groq"], ["--model", "auto/legacy", "--provider", "groq"]):
+            with self.subTest(extra=extra):
+                code, out = env.cli(*self._alloc_args(env, "--allocation-role", "implementation", *extra))
+                self.assertEqual(code, 1, out)
+                self.assertIn("differs from the allocation", out)
+        self.assertEqual(cli.pending_requests(env.store()), [])
+        code, out = env.cli(*self._alloc_args(env, "--allocation-role", "implementation", "--model", "auto/coding",
+                                              "--provider", "gemini"))
+        self.assertEqual(code, 0, out)                                 # an explicit pair that equals the allocation is fine
+
+    def test_assign_with_an_allocation_role_and_no_fitting_route_queues_nothing(self):
+        env = Env(self)
+        review3 = {"model": "auto/rev", "provider": "gemini", "evidence": "test:r", "cost_zero": True,
+                   "roles": ["review"], "capability": 3}
+        self._allocation_registry(env, [review3])
+        for role, extra in (("review", ["--author-capability", "4"]),         # nothing as capable as the work
+                            ("test_writing", []),                              # no route covers the role
+                            ("architecture", [])):
+            with self.subTest(role=role):
+                code, out = env.cli(*self._alloc_args(env, "--allocation-role", role, *extra))
+                self.assertEqual(code, 1, out)
+                self.assertIn("allocation refused", out)
+        self.assertEqual(cli.pending_requests(env.store()), [])
+        code, out = env.cli(*self._alloc_args(env, "--allocation-role", "review", "--author-capability", "3"))
+        self.assertEqual(code, 1, out)                                         # T-DEV-054: a review needs the author's route
+        self.assertIn("needs the author's route", out)
+        code, out = env.cli(*self._alloc_args(env, "--allocation-role", "review", "--author-capability", "3",
+                                              "--author-route", "gemini", "auto/author"))
+        self.assertEqual(code, 0, out)                                         # a route as capable as the work exists
+        code, out = env.cli(*self._alloc_args(env, "--allocation-role", "review", "--author-capability", "3",
+                                              "--author-route", "gemini", "auto/rev"))
+        self.assertEqual(code, 1, out)                                         # the only fitting route is the author's own
+        self.assertIn("author's own", out)
+
+    def test_assign_with_an_allocation_role_and_no_registry_is_refused(self):
+        env = Env(self)
+        env.svc.env = dict(GATEWAY_ENV)
+        code, out = env.cli(*self._alloc_args(env, "--allocation-role", "implementation"))
+        self.assertEqual(code, 1, out)
+        self.assertIn("registry unavailable", out)
+        self.assertFalse(env.state.exists(), "a refused assignment must create no state")
+
+    def test_assign_without_a_role_still_requires_model_and_provider(self):
+        env = Env(self)
+        self._allocation_registry(env)
+        for extra in ([], ["--model", "auto/coding"], ["--provider", "gemini"]):
+            with self.subTest(extra=extra), self.assertRaises(SystemExit) as cm:
+                env.cli(*self._alloc_args(env, *extra))
+            self.assertEqual(cm.exception.code, 2)
+
+    def test_the_loop_records_the_recomputed_allocation_and_ignores_the_one_in_the_request(self):
+        from dev_supervisor.workers import WorkerRegistry
+        env = Env(self)
+        self._allocation_registry(env)
+        cli.enqueue(env.store(), "assign", {
+            "task_id": "T-X-9", "role": "worker", "branch": "lane/x9", "worktree": str(env.wt), "owner_stream": "s",
+            "model": "auto/coding", "provider": "gemini", "prompt_file": env.prompt_file(),
+            "allocation_role": "implementation",
+            "allocation": {"role": "architecture", "provider": "forged", "model": "forged", "capability": 5,
+                           "evidence": "forged", "reason": "forged"}})
+        code, out = env.cli("start", "--yes", "--max-ticks", "1", "--no-main")
+        self.assertEqual(code, 0, out)
+        (w,) = WorkerRegistry(env.store()).list()
+        self.assertEqual((w.allocation["role"], w.allocation["provider"], w.allocation["model"], w.allocation["capability"]),
+                         ("implementation", "gemini", "auto/coding", 2))
+        self.assertNotIn("forged", json.dumps(w.allocation))
+        self.assertNotIn(GATEWAY_ENV["ANTHROPIC_AUTH_TOKEN"], json.dumps(w.to_dict()))
+        self.assertEqual(env.worker_launcher.specs[0].provider, "gemini")
+
+    def test_the_loop_refuses_a_request_whose_route_differs_from_the_allocation(self):
+        env = Env(self)
+        self._allocation_registry(env)
+        base = {"task_id": "T-X-9", "role": "worker", "branch": "lane/x9", "worktree": str(env.wt), "owner_stream": "s",
+                "prompt_file": env.prompt_file()}
+        for extra in ({"allocation_role": "implementation", "model": "auto/big", "provider": "gemini"},
+                      {"allocation_role": "test_writing", "model": "auto/coding", "provider": "gemini"},
+                      {"allocation_role": "no-such-role", "model": "auto/coding", "provider": "gemini"}):
+            with self.subTest(extra=extra):
+                cli.enqueue(env.store(), "assign", dict(base, **extra))
+                code, out = env.cli("start", "--yes", "--max-ticks", "1", "--no-main")
+                self.assertEqual(code, 0, out)
+        self.assertEqual(env.worker_launcher.specs, [])
+        code, out = env.cli("workers", "--json")
+        self.assertEqual(json.loads(out)["workers"], [])
+
+    def test_the_loop_refuses_a_review_that_is_not_independent_of_its_author(self):
+        """T-DEV-054: a review request without the author's route, or naming the author's own route, queues no worker."""
+        from dev_supervisor.workers import WorkerRegistry
+        env = Env(self)
+        self._allocation_registry(env)
+        base = {"task_id": "T-X-9", "role": "worker", "branch": "lane/x9", "worktree": str(env.wt), "owner_stream": "s",
+                "prompt_file": env.prompt_file(), "model": "auto/big", "provider": "gemini", "allocation_role": "review"}
+        for extra in ({}, {"author_route": ["gemini", "auto/big"]}, {"author_route": "gemini/auto/coding"}):
+            with self.subTest(extra=extra):
+                cli.enqueue(env.store(), "assign", dict(base, **extra))
+                code, out = env.cli("start", "--yes", "--max-ticks", "1", "--no-main")
+                self.assertEqual(code, 0, out)
+        self.assertEqual(env.worker_launcher.specs, [])
+        self.assertEqual(WorkerRegistry(env.store()).list(), [])
+
+    def test_forged_author_fields_in_a_request_never_crash_the_loop_or_change_the_route(self):
+        env = Env(self)
+        self._allocation_registry(env)
+        base = {"role": "worker", "worktree": str(env.wt), "owner_stream": "s", "model": "auto/coding",
+                "provider": "gemini", "allocation_role": "implementation"}
+        forged = ({"author_capability": True}, {"author_capability": "9"}, {"author_capability": [5]},
+                  {"author_capability": 10 ** 40}, {"author_capability": -3}, {"author_route": "gemini/auto/big"},
+                  {"author_route": [1, 2]}, {"author_route": ["a"]}, {"author_route": {"x": 1}},
+                  {"allocation_role": ["implementation"]}, {"allocation_role": "x" * 5000})
+        for i, extra in enumerate(forged):
+            with self.subTest(extra=str(extra)[:40]):
+                cli.enqueue(env.store(), "assign", dict(base, task_id=f"T-F-{i}", branch=f"lane/f{i}",
+                                                        prompt_file=env.prompt_file(), **extra))
+                code, out = env.cli("start", "--yes", "--max-ticks", "1", "--no-main")
+                self.assertEqual(code, 0, out)                                 # the loop survives every forged request
+        from dev_supervisor.workers import WorkerRegistry
+        for w in WorkerRegistry(env.store()).list():
+            self.assertEqual((w.provider, w.model), ("gemini", "auto/coding"))   # never a different route
+        events = [e for e in env.store().read_events()[0] if e.get("kind") == "request_done"]
+        self.assertTrue(all(len(json.dumps(e)) < 2000 for e in events), "an event echoed untrusted request text")
+
+    def test_an_allocation_never_skips_the_dispatch_gate(self):
+        """A valid allocation with no gateway environment must still create no worker."""
+        env = Env(self)
+        self._allocation_registry(env)
+        env.svc.env = {"PATH": "p"}                                           # no gateway variables: the gate refuses
+        cli.enqueue(env.store(), "assign", {
+            "task_id": "T-X-9", "role": "worker", "branch": "lane/x9", "worktree": str(env.wt), "owner_stream": "s",
+            "model": "auto/coding", "provider": "gemini", "prompt_file": env.prompt_file(),
+            "allocation_role": "implementation"})
+        code, out = env.cli("start", "--yes", "--max-ticks", "1", "--no-main")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(env.worker_launcher.specs, [])
+        self.assertEqual(json.loads(env.cli("workers", "--json")[1])["workers"], [])
+
+    def test_a_request_without_an_allocation_role_records_an_empty_allocation(self):
+        from dev_supervisor.workers import WorkerRegistry
+        env = Env(self)
+        self._allocation_registry(env)
+        cli.enqueue(env.store(), "assign", {
+            "task_id": "T-X-9", "role": "worker", "branch": "lane/x9", "worktree": str(env.wt), "owner_stream": "s",
+            "model": "auto/legacy", "provider": "groq", "prompt_file": env.prompt_file()})
+        env.cli("start", "--yes", "--max-ticks", "1", "--no-main")
+        (w,) = WorkerRegistry(env.store()).list()
+        self.assertEqual(w.allocation, {})
 
     def test_handoff_dry_run_write_and_verify(self):
         env = Env(self)
@@ -776,12 +1069,13 @@ class DoctorTests(Offline):
 class EndToEndTests(Offline):
     def test_start_assign_pressure_handoff_replace_status(self):
         env = Env(self, auto_replace_main=True, github_issue=52, github_repo="owner/repo")
+        env.verified_route()
         for task in ("T-E2E-1", "T-E2E-2"):
             wt = env.wt / task
             wt.mkdir()
             code, out = env.cli("assign", "--task", task, "--role", "worker", "--branch", f"lane/{task}",
-                                "--worktree", str(wt), "--owner-stream", "claude:e2e",
-                                "--prompt-file", env.prompt_file(), "--yes")
+                                "--worktree", str(wt), "--owner-stream", "claude:e2e", "--model", "auto/coding",
+                                "--provider", "gemini", "--prompt-file", env.prompt_file(), "--yes")
             self.assertEqual(code, 0, out)
         steps = []
 
@@ -801,8 +1095,8 @@ class EndToEndTests(Offline):
         code, out = env.cli("start", "--yes", "--max-ticks", "3")
         self.assertEqual(code, 0, out)
 
-        # two workers spawned headless through the L2 path (fake launcher)
-        self.assertEqual(len(env.worker_launcher.specs), 2)
+        # concurrency cap 1 (T-DEV-032): the first queued assignment spawns; the second is refused while it is active
+        self.assertEqual(len(env.worker_launcher.specs), 1)
         self.assertTrue(all(s.argv[1] == "--settings" and s.argv[3:6] == ["--setting-sources", "project,local", "-p"] for s in env.worker_launcher.specs))
         # Main launched twice: the original and its replacement, both interactive
         self.assertEqual(len(env.terminal.opened), 2)
@@ -825,7 +1119,7 @@ class EndToEndTests(Offline):
         self.assertEqual(st["main"]["session_id"], new_sid)
         self.assertEqual(st["main"]["replaced_session_id"], old_sid)
         self.assertEqual(st["authoritative_main"], new_sid)
-        self.assertEqual(st["workers"], {"RUNNING": 2})
+        self.assertEqual(st["workers"], {"RUNNING": 1})   # cap 1: the second assignment was refused
         self.assertEqual(st["queued_requests"], 0)
         self.assertIsNone(st["lock"])
         events, bad = env.store().read_events()
@@ -874,6 +1168,65 @@ class TickLatencyTests(Offline):
         self.assertEqual(json.loads(out)["heartbeat"]["duration_ms"], 1000.0)
         code, out = env.cli("status")
         self.assertIn("last_tick_duration_ms=1000.0", out)
+
+    # ---- T-DEV-074: the worker test scan in the loop
+
+    class FakeScanner:
+        def __init__(self, log, raises=None):
+            self.log, self.raises, self.calls = log, list(raises or []), 0
+
+        def scan(self):
+            self.calls += 1
+            self.log.append("scan")
+            if self.raises:
+                exc = self.raises.pop(0)
+                if exc is not None:
+                    raise exc
+            return [{"worker_id": "w1", "state": "RUNNING"}]
+
+    def test_the_scan_runs_once_per_tick_after_the_worker_monitor_pass(self):
+        env, store, loop = self.make()
+        log = []
+        real = loop.sup.tick
+        loop.sup.tick = lambda: (log.append("monitor"), real())[1]
+        loop._worker_tests = self.FakeScanner(log)
+        r1, r2 = loop.tick(), loop.tick()
+        self.assertEqual(log, ["monitor", "scan", "monitor", "scan"])
+        self.assertEqual(r1["worker_tests"], [{"worker_id": "w1", "state": "RUNNING"}])
+        for key in ("tick", "requests", "workers", "main_alive", "pressure"):
+            self.assertIn(key, r2)
+
+    def test_the_switch_turns_the_scan_off(self):
+        env, store, loop = self.make()
+        scanner = loop._worker_tests = self.FakeScanner([])
+        env.svc.env["CREATORSTUDIO_WORKER_TESTS"] = "0"
+        self.assertEqual(loop.tick()["worker_tests"], [])
+        self.assertEqual(scanner.calls, 0)
+
+    def test_a_failing_scan_is_one_event_per_distinct_error_and_the_tick_goes_on(self):
+        env, store, loop = self.make()
+        loop._worker_tests = self.FakeScanner([], raises=[OSError("x"), OSError("x"), ValueError("y"), None, OSError("x")])
+        got = []
+        for _ in range(5):
+            got.append(bool(loop.tick()["worker_tests"]))
+            self.assertGreaterEqual(self.heartbeat(store)["duration_ms"], 0.0)       # the heartbeat is still written
+        self.assertEqual(got, [False, False, False, True, False])
+        events, _ = store.read_events()
+        errs = [e["data"]["error"] for e in events if e["kind"] == "worker_tests_error"]
+        self.assertEqual(errs, ["OSError", "ValueError", "OSError"])
+        self.assertNotIn('"x"', json.dumps([e for e in events if e["kind"] == "worker_tests_error"]))      # no message text
+
+    def test_the_real_scanner_is_created_lazily_and_writes_only_its_first_enabled_stamp(self):
+        env, store, loop = self.make()
+        self.assertIsNone(loop._worker_tests)
+        loop.tick()
+        self.assertIsNotNone(loop._worker_tests)
+        doc = store.read("worker_tests")
+        self.assertEqual(doc["entries"], {})
+        self.assertTrue(doc["enabled_since"])
+        stamp = doc["enabled_since"]
+        loop.tick()
+        self.assertEqual(store.read("worker_tests")["enabled_since"], stamp)
 
     def test_real_timer_gives_a_non_negative_duration(self):
         env, store, loop = self.make()
@@ -954,6 +1307,382 @@ class TickLatencyTests(Offline):
         for k in ("action", "level", "ratio", "allowed"):
             self.assertEqual(cached.get(k), again.get(k), k)
         self.assertIn(cached["action"], ("REPLACE", "COMPACT"))
+
+
+# ------------------------------------------------------------------ T-DEV-051: restart command
+
+class RestartCommandTests(Offline):
+    def failed(self, env, worker_id="w-fail01", status="FAILED", restart_count=0, not_before=None, provider="gemini",
+               model="auto/coding"):
+        from dev_supervisor.workers import Worker, WorkerRegistry
+        w = Worker(worker_id=worker_id, role="worker", task_id="T-X-9", branch="lane/x9", worktree=str(env.wt),
+                   owner_stream="s", provider=provider, model=model, status=status, restart_count=restart_count,
+                   next_restart_not_before=not_before, prompt_file=env.prompt_file(), exit_code=1,
+                   allocation={"role": "implementation", "capability": 2})
+        WorkerRegistry(env.store()).add(w)
+        return w
+
+    def queued(self, env):
+        return [r for _p, r in cli.pending_requests(env.store())]
+
+    def test_a_dry_run_says_the_worker_can_be_restarted_and_queues_nothing(self):
+        env = Env(self)
+        env.verified_route()
+        self.failed(env)
+        code, out = env.cli("restart", "w-fail01")
+        self.assertEqual(code, 0, out)
+        self.assertIn("can be restarted (restart 1 of 3)", out)
+        self.assertEqual(self.queued(env), [])
+
+    def test_yes_queues_exactly_one_restart_request_carrying_only_the_worker_id(self):
+        env = Env(self)
+        env.verified_route()
+        self.failed(env)
+        code, out = env.cli("restart", "w-fail01", "--yes")
+        self.assertEqual(code, 0, out)
+        (req,) = self.queued(env)
+        self.assertEqual((req["op"], req["payload"]), ("restart", {"worker_id": "w-fail01"}))
+
+    def test_every_unmet_condition_is_refused_and_queues_nothing(self):
+        from dev_supervisor.state_store import utc_iso
+        cases = {
+            "unknown worker": (None, {}, "cannot read worker"),
+            "still running": (dict(status="RUNNING"), {}, "only a FAILED, LOST or STOPPED worker"),
+            "assigned": (dict(status="ASSIGNED"), {}, "only a FAILED, LOST or STOPPED worker"),
+            "blocked": (dict(status="BLOCKED"), {}, "needs a human decision"),
+            "exited cleanly": (dict(status="EXITED"), {}, "only a FAILED, LOST or STOPPED worker"),
+            "budget exhausted": (dict(restart_count=3), {}, "restart budget is exhausted (3/3)"),
+            "backoff not elapsed": (dict(not_before="@future"), {}, "backoff has not elapsed"),
+            "route no longer verified": (dict(model="auto/other"), {}, "verified"),
+        }
+        for name, (wover, _x, text) in cases.items():
+            with self.subTest(case=name):
+                env = Env(self)
+                env.verified_route()
+                if wover is not None:
+                    if wover.get("not_before") == "@future":
+                        wover = dict(wover, not_before=utc_iso(env.svc.clock() + 3600))
+                    self.failed(env, **wover)
+                code, out = env.cli("restart", "w-fail01", "--yes")
+                self.assertEqual(code, 1, out)
+                self.assertIn(text, out)
+                self.assertEqual(self.queued(env), [])
+
+    def test_without_a_gateway_environment_or_a_registry_the_restart_is_refused(self):
+        env = Env(self)
+        env.verified_route()
+        self.failed(env)
+        env.svc.env = {"PATH": "p"}
+        code, out = env.cli("restart", "w-fail01", "--yes")
+        self.assertEqual(code, 1, out)
+        self.assertEqual(self.queued(env), [])
+        env = Env(self)
+        self.failed(env)                                   # no verified_routes.json at all
+        code, out = env.cli("restart", "w-fail01", "--yes")
+        self.assertEqual(code, 1, out)
+        self.assertEqual(self.queued(env), [])
+
+    def test_a_lost_worker_can_be_restarted_even_though_it_counts_as_active(self):
+        env = Env(self)
+        env.verified_route()
+        self.failed(env, status="LOST")
+        code, out = env.cli("restart", "w-fail01")
+        self.assertEqual(code, 0, out)
+
+    def test_another_active_worker_blocks_the_restart(self):
+        env = Env(self)
+        env.verified_route()
+        self.failed(env)
+        self.failed(env, worker_id="w-other1", status="RUNNING")
+        code, out = env.cli("restart", "w-fail01", "--yes")
+        self.assertEqual(code, 1, out)
+        self.assertEqual(self.queued(env), [])
+
+    def test_the_loop_restarts_the_worker_through_the_gated_launcher_and_counts_the_restart(self):
+        from dev_supervisor.workers import WorkerRegistry
+        env = Env(self)
+        env.verified_route()
+        self.failed(env)
+        env.cli("restart", "w-fail01", "--yes")
+        code, out = env.cli("start", "--yes", "--max-ticks", "1", "--no-main")
+        self.assertEqual(code, 0, out)
+        w = WorkerRegistry(env.store()).get("w-fail01")
+        self.assertEqual((w.status, w.restart_count), ("RUNNING", 1))
+        self.assertEqual(len(env.worker_launcher.specs), 1)
+        self.assertEqual(env.worker_launcher.specs[0].provider, "gemini")
+        self.assertEqual(self.queued(env), [])
+
+    def test_the_loop_applies_the_gate_again_a_route_that_stopped_being_verified_blocks_the_restart(self):
+        from dev_supervisor.workers import WorkerRegistry
+        env = Env(self)
+        env.verified_route()
+        self.failed(env)
+        env.cli("restart", "w-fail01", "--yes")
+        (env.state / "verified_routes.json").unlink()
+        code, out = env.cli("start", "--yes", "--max-ticks", "1", "--no-main")
+        self.assertEqual(code, 0, out)
+        w = WorkerRegistry(env.store()).get("w-fail01")
+        self.assertEqual((w.status, w.restart_count), ("FAILED", 0))
+        self.assertEqual(env.worker_launcher.specs, [])
+
+    def test_a_restart_that_could_not_launch_is_refused_before_it_uses_a_budget_step(self):
+        env = Env(self)
+        env.verified_route()
+        w = self.failed(env)
+        Path(w.prompt_file).unlink()
+        code, out = env.cli("restart", "w-fail01", "--yes")
+        self.assertEqual(code, 1, out)
+        self.assertIn("prompt file no longer exists", out)
+        env = Env(self)
+        env.verified_route()
+        self.failed(env)
+        env.svc.worktree_checker = lambda wt, br: (False, "worktree is on branch 'main'")
+        code, out = env.cli("restart", "w-fail01", "--yes")
+        self.assertEqual(code, 1, out)
+        self.assertIn("worktree check", out)
+        self.assertEqual(self.queued(env), [])
+
+    def test_the_dry_run_shows_the_recorded_note_of_a_lost_worker(self):
+        from dev_supervisor.workers import WorkerRegistry
+        env = Env(self)
+        env.verified_route()
+        w = self.failed(env, status="LOST")
+        w.note = "supervisor stopped during launch; launch outcome unknown"
+        WorkerRegistry(env.store()).update(w)
+        code, out = env.cli("restart", "w-fail01")
+        self.assertEqual(code, 0, out)
+        self.assertIn("launch outcome unknown", out)
+
+    def test_the_loop_restarts_a_lost_worker_although_a_lost_worker_counts_toward_the_cap(self):
+        from dev_supervisor.workers import WorkerRegistry
+        env = Env(self)
+        env.verified_route()
+        self.failed(env, status="LOST")
+        cli.enqueue(env.store(), "restart", {"worker_id": "w-fail01"})
+        code, out = env.cli("start", "--yes", "--max-ticks", "1", "--no-main")
+        self.assertEqual(code, 0, out)
+        w = WorkerRegistry(env.store()).get("w-fail01")
+        self.assertEqual((w.status, w.restart_count), ("RUNNING", 1))
+
+    def test_the_loop_refuses_a_restart_whose_recorded_route_is_not_verified_even_if_queued_directly(self):
+        from dev_supervisor.workers import WorkerRegistry
+        env = Env(self)
+        env.verified_route()
+        self.failed(env, model="auto/unlisted")
+        cli.enqueue(env.store(), "restart", {"worker_id": "w-fail01"})
+        code, out = env.cli("start", "--yes", "--max-ticks", "1", "--no-main")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(WorkerRegistry(env.store()).get("w-fail01").status, "FAILED")
+        self.assertEqual(env.worker_launcher.specs, [])
+
+    def test_forged_restart_requests_never_crash_the_loop_or_launch_anything(self):
+        from dev_supervisor.workers import WorkerRegistry
+        env = Env(self)
+        env.verified_route()
+        self.failed(env, worker_id="w-blk001", status="BLOCKED", restart_count=3)      # not active: added first, the running one after
+        self.failed(env, worker_id="w-run001", status="ASSIGNED")      # active and not touched by the monitor
+        for payload in ({"worker_id": "w-nope"}, {"worker_id": "w-run001"}, {"worker_id": "w-blk001"}, {},
+                        {"worker_id": ["w-run001"]}, {"worker_id": 7}, {"worker_id": "x" * 5000}):
+            with self.subTest(payload=str(payload)[:40]):
+                cli.enqueue(env.store(), "restart", payload)
+                code, out = env.cli("start", "--yes", "--max-ticks", "1", "--no-main")
+                self.assertEqual(code, 0, out)
+        self.assertEqual(env.worker_launcher.specs, [])
+        self.assertEqual(WorkerRegistry(env.store()).get("w-blk001").status, "BLOCKED")
+
+    def test_a_failed_worker_is_never_restarted_by_the_loop_on_its_own(self):
+        from dev_supervisor.workers import WorkerRegistry
+        env = Env(self)
+        env.verified_route()
+        self.failed(env)
+        code, out = env.cli("start", "--yes", "--max-ticks", "3", "--no-main")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(WorkerRegistry(env.store()).get("w-fail01").status, "FAILED")
+        self.assertEqual(env.worker_launcher.specs, [])
+
+
+
+# ------------------------------------------------------------------ T-DEV-059: retire command
+
+class RetireCommandTests(Offline):
+    def lost(self, env, worker_id="w-fail01", status="LOST", restart_count=0):
+        from dev_supervisor.workers import Worker, WorkerRegistry
+        w = Worker(worker_id=worker_id, role="worker", task_id="T-X-9", branch="lane/x9", worktree=str(env.wt),
+                   owner_stream="s", provider="gemini", model="auto/coding", status=status,
+                   restart_count=restart_count, prompt_file=env.prompt_file(), pid=None, note="pid not alive at recovery")
+        WorkerRegistry(env.store()).add(w)
+        return w
+
+    def queued(self, env):
+        return [r for _p, r in cli.pending_requests(env.store())]
+
+    def test_a_dry_run_queues_nothing_and_keeps_the_restart_count(self):
+        env = Env(self)
+        self.lost(env, restart_count=2)
+        code, out = env.cli("retire", "w-fail01", "--reason", "orphan")
+        self.assertEqual(code, 0, out)
+        self.assertIn("can be retired", out)
+        self.assertIn("restart count stays 2", out)
+        self.assertEqual(self.queued(env), [])
+
+    def test_yes_queues_one_request_with_the_worker_id_and_the_reason(self):
+        env = Env(self)
+        self.lost(env)
+        code, out = env.cli("retire", "w-fail01", "--reason", "orphan", "--yes")
+        self.assertEqual(code, 0, out)
+        (req,) = self.queued(env)
+        self.assertEqual((req["op"], req["payload"]), ("retire", {"worker_id": "w-fail01", "reason": "orphan"}))
+
+    def test_every_unmet_condition_is_refused_and_queues_nothing(self):
+        cases = {"unknown worker": None, "running": "RUNNING", "failed": "FAILED", "stopped, not retired": "STOPPED",
+                 "exited": "EXITED", "blocked": "BLOCKED"}
+        for name, status in cases.items():
+            with self.subTest(case=name):
+                env = Env(self)
+                if status is not None:
+                    self.lost(env, status=status)
+                code, out = env.cli("retire", "w-fail01", "--reason", "x", "--yes")
+                self.assertEqual(code, 1, out)
+                self.assertEqual(self.queued(env), [])
+
+    def test_a_live_pid_or_a_missing_reason_is_refused(self):
+        from dev_supervisor.workers import WorkerRegistry
+        env = Env(self)
+        w = self.lost(env)
+        w.pid = env.next_pid()                               # alive in the fake process table
+        WorkerRegistry(env.store()).update(w)
+        code, out = env.cli("retire", "w-fail01", "--reason", "x", "--yes")
+        self.assertEqual(code, 1, out)
+        self.assertIn("pid is alive", out)
+        env.alive.clear()
+        code, out = env.cli("retire", "w-fail01", "--reason", "   ", "--yes")
+        self.assertEqual(code, 1, out)
+        self.assertEqual(self.queued(env), [])
+        with self.assertRaises(SystemExit):                   # --reason is required by the parser
+            env.cli("retire", "w-fail01")
+
+    def test_the_loop_retires_the_worker_without_launching_or_spending_a_restart(self):
+        from dev_supervisor.workers import WorkerRegistry, WorkerStatus
+        env = Env(self)
+        self.lost(env, restart_count=2)
+        env.cli("retire", "w-fail01", "--reason", "orphan", "--yes")
+        code, out = env.cli("start", "--yes", "--max-ticks", "1", "--no-main")
+        self.assertEqual(code, 0, out)
+        reg = WorkerRegistry(env.store())
+        w = reg.get("w-fail01")
+        self.assertEqual((w.status, w.restart_count), ("STOPPED", 2))
+        self.assertEqual(reg.list(WorkerStatus.ACTIVE + (WorkerStatus.LOST,)), [])
+        self.assertEqual(env.worker_launcher.specs, [])
+        self.assertEqual(self.queued(env), [])
+
+    def test_a_second_retire_after_the_first_is_a_no_op(self):
+        env = Env(self)
+        self.lost(env)
+        env.cli("retire", "w-fail01", "--reason", "orphan", "--yes")
+        env.cli("start", "--yes", "--max-ticks", "1", "--no-main")
+        code, out = env.cli("retire", "w-fail01", "--reason", "again", "--yes")
+        self.assertEqual(code, 0, out)
+        self.assertIn("already retired", out)
+        self.assertEqual(self.queued(env), [])
+
+
+
+# ------------------------------------------------------------------ T-DEV-061: start, stop and recovery from a normal window
+
+class StartLifecycleTests(Offline):
+    """What the owner relies on when the Supervisor runs alone in a foreground window (no Main, no Claude Code parent)."""
+
+    def orphan(self, env, restart_count=2, pid=4194001, status="RUNNING"):
+        from dev_supervisor.workers import Worker, WorkerRegistry
+        w = Worker(worker_id="w-orphan01", role="worker", task_id="T-X-9", branch="lane/x9", worktree=str(env.wt),
+                   owner_stream="s", provider="gemini", model="auto/coding", status=status, pid=pid,
+                   restart_count=restart_count, prompt_file=env.prompt_file())
+        WorkerRegistry(env.store()).add(w)
+        return w
+
+    def worker(self, env):
+        from dev_supervisor.workers import WorkerRegistry
+        return WorkerRegistry(env.store()).get("w-orphan01")
+
+    def test_ctrl_c_stops_the_loop_cleanly_and_releases_the_lock(self):
+        env = Env(self)
+
+        def interrupt(_s):
+            raise KeyboardInterrupt
+        env.svc.sleep = interrupt
+        code, out = env.cli("start", "--yes", "--no-main")
+        self.assertEqual(code, 0, out)
+        self.assertIn("interrupted; supervisor loop stopped", out)
+        self.assertFalse((env.state / "supervisor.lock").exists())
+        env.svc.sleep = lambda s: None
+        code, out = env.cli("start", "--yes", "--no-main", "--max-ticks", "1")     # the next start is not blocked
+        self.assertEqual(code, 0, out)
+
+    def test_a_hard_killed_loop_leaves_a_stale_lock_that_the_next_start_replaces(self):
+        env = Env(self)
+        env.state.mkdir(parents=True)
+        (env.state / "supervisor.lock").write_text(json.dumps({"pid": 777777, "owner": "dev_supervisor"}), encoding="utf-8")
+        self.assertNotIn(777777, env.alive)                                         # that process is gone
+        code, out = env.cli("start", "--yes", "--no-main", "--max-ticks", "1")
+        self.assertEqual(code, 0, out)
+        self.assertIn("recovery:", out)
+        self.assertFalse((env.state / "supervisor.lock").exists())
+
+    def test_an_orphaned_running_worker_becomes_lost_and_nothing_is_relaunched_or_spent(self):
+        env = Env(self)
+        self.orphan(env, restart_count=2)
+        code, out = env.cli("start", "--yes", "--no-main", "--max-ticks", "1")
+        self.assertEqual(code, 0, out)
+        self.assertIn("nothing relaunched", out)
+        w = self.worker(env)
+        self.assertEqual((w.status, w.restart_count), ("LOST", 2))
+        self.assertEqual(env.worker_launcher.specs, [])
+
+    def test_restarting_the_loop_again_neither_relaunches_nor_changes_the_lost_worker(self):
+        env = Env(self)
+        self.orphan(env, restart_count=2)
+        env.cli("start", "--yes", "--no-main", "--max-ticks", "1")
+        first = self.worker(env).to_dict()
+        for _ in range(2):
+            code, out = env.cli("start", "--yes", "--no-main", "--max-ticks", "2")
+            self.assertEqual(code, 0, out)
+        self.assertEqual(self.worker(env).to_dict(), first)
+        self.assertEqual(env.worker_launcher.specs, [])
+
+    def test_a_worker_whose_process_is_alive_is_observed_and_never_marked_lost(self):
+        env = Env(self)
+        pid = env.next_pid()                                                        # alive in the fake process table
+        self.orphan(env, pid=pid)
+        code, out = env.cli("start", "--yes", "--no-main", "--max-ticks", "1")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.worker(env).status, "RUNNING")
+        self.assertEqual(env.worker_launcher.specs, [])
+
+    def test_the_heartbeat_advances_one_tick_per_loop_pass(self):
+        env = Env(self)
+        env.cli("start", "--yes", "--no-main", "--max-ticks", "3")
+        hb = json.loads((env.state / "supervisor_heartbeat.json").read_text(encoding="utf-8"))
+        self.assertEqual(hb["tick"], 3)
+        code, out = env.cli("status")
+        self.assertEqual(code, 0, out)
+        self.assertIn("supervisor heartbeat:", out)
+        self.assertIn("tick 3", out)
+
+    def test_a_queued_retire_waits_for_the_loop_and_a_second_loop_is_refused_meanwhile(self):
+        env = Env(self)
+        self.orphan(env)
+        env.cli("start", "--yes", "--no-main", "--max-ticks", "1")                  # marks it LOST
+        env.cli("retire", "w-orphan01", "--reason", "orphan", "--yes")
+        (env.state / "supervisor.lock").write_text(json.dumps({"pid": 888888, "owner": "dev_supervisor"}), encoding="utf-8")
+        env.alive.add(888888)
+        code, out = env.cli("start", "--yes", "--no-main", "--max-ticks", "1")
+        self.assertEqual(code, 1, out)
+        self.assertEqual(self.worker(env).status, "LOST")                           # the refused start applied nothing
+        env.alive.discard(888888)
+        code, out = env.cli("start", "--yes", "--no-main", "--max-ticks", "1")      # the holder died: stale, replaced
+        self.assertEqual(code, 0, out)
+        w = self.worker(env)
+        self.assertEqual((w.status, w.restart_count), ("STOPPED", 2))
 
 
 if __name__ == "__main__":

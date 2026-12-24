@@ -40,6 +40,7 @@ try:  # package import (python -m dev_supervisor.autonomy) or run as a script (t
     from . import config as config_mod
     from .config import Config, ConfigError
     from .evidence import Label
+    from . import testreq
     from .state_store import StateStore, StoreError, find_git_root, utc_iso, scrub
     from .workers import WorkerRegistry, WorkerStatus
 except ImportError:  # pragma: no cover - script mode
@@ -47,6 +48,7 @@ except ImportError:  # pragma: no cover - script mode
     from dev_supervisor import config as config_mod  # type: ignore
     from dev_supervisor.config import Config, ConfigError  # type: ignore
     from dev_supervisor.evidence import Label  # type: ignore
+    from dev_supervisor import testreq  # type: ignore
     from dev_supervisor.state_store import StateStore, StoreError, find_git_root, utc_iso, scrub  # type: ignore
     from dev_supervisor.workers import WorkerRegistry, WorkerStatus  # type: ignore
 
@@ -62,11 +64,13 @@ DONE_STATUSES = ("COMPLETED", "RELEASED")
 OCCUPYING_STATUSES = ("ACTIVE", "UNDER_REVIEW")
 STEP_DONE = "COMPLETED"
 
-PRIORITY = {"review_worker_result": 10, "worker_failed": 20, "review_step": 30, "verify_wave": 40,
+PRIORITY = {"review_worker_result": 10, "worker_tests_failed": 15, "worker_failed": 20, "worker_tests_passed": 25, "review_step": 30, "verify_wave": 40,
             "start_task": 50, "start_step": 55}
 INSPECT_HINT = {
     "review_worker_result": "python -B -m dev_supervisor workers",
     "worker_failed": "python -B -m dev_supervisor workers",
+    "worker_tests_failed": "python -B -m dev_supervisor.testreq show",
+    "worker_tests_passed": "python -B -m dev_supervisor.intake",
     "review_step": "python -B -m governance",
     "verify_wave": "python -B -m governance wave status",
     "start_task": "python -B -m governance",
@@ -120,6 +124,30 @@ def real_git_runner(root: Path, timeout: float = 20.0) -> GitRunner:
 
 # ------------------------------------------------------------------ repository records
 
+def dispatch_problems(task: Dict[str, Any]) -> List[str]:
+    """Why a registry record is not yet complete enough to hand to a worker (T-DEV-069). Empty means ready.
+
+    Reads the record only. A record is ready when it names owned paths and acceptance criteria and every test
+    requirement is a command or gate wording that ``dev_supervisor.testreq`` can classify (none is manual)."""
+    probs: List[str] = []
+
+    def filled(key: str) -> bool:
+        v = task.get(key)
+        return isinstance(v, list) and any(isinstance(x, str) and x.strip() for x in v)
+
+    if not filled("owned_paths"):
+        probs.append("owned_paths is empty")
+    if not filled("acceptance_criteria"):
+        probs.append("acceptance_criteria is empty")
+    try:
+        for r in testreq.classify_all(task.get("test_requirements")):
+            if r.kind == "manual":
+                probs.append(f"test_requirements[{r.index}] is not machine-executable ({r.reason})")
+    except testreq.TestReqError as e:
+        probs.append(str(e))
+    return probs
+
+
 def _task_items(root: Path, running_tasks: set, warnings: List[str], owner: str = DEFAULT_OWNER,
                 others: Optional[List[dict]] = None) -> Tuple[List[dict], List[dict], int]:
     """(items, blocked, in_progress_count) from ACTIVE_TASKS.json and DEVELOPMENT_TRACKER.json.
@@ -164,7 +192,9 @@ def _task_items(root: Path, running_tasks: set, warnings: List[str], owner: str 
         if reasons:
             blocked.append({"kind": "blocked", "id": f"blocked:{tid}", "task_id": tid, "blocker": "; ".join(reasons)})
         else:
+            problems = dispatch_problems(t)
             items.append({"kind": "start_task", "id": f"start_task:{tid}", "task_id": tid,
+                          "dispatch_ready": not problems, "dispatch_problems": problems,
                           "reason": f"{tid} is PLANNED, its dependencies are done and no owned path is held",
                           "evidence": Label.OBSERVED.value})
 
@@ -268,8 +298,26 @@ def _wave_items(root: Path, git: GitRunner, warnings: List[str]) -> List[dict]:
     return items
 
 
-def _worker_items(store: Optional[StateStore], warnings: List[str]) -> Tuple[List[dict], List[dict], set, int]:
-    """(items, blocked, task ids with a live worker, running worker count)."""
+def _task_statuses(root: Optional[Path]) -> Optional[Dict[str, str]]:
+    """{task id: registry status}, or None when the registry cannot be read (callers then keep the old behaviour;
+    ``_task_items`` already warns about an unreadable registry)."""
+    if root is None:
+        return None
+    try:
+        reg = _load_json(root / "ACTIVE_TASKS.json")
+        return {str(t["id"]): str(t.get("status")) for t in reg.get("tasks", []) if isinstance(t, dict) and t.get("id")}
+    except (OSError, ValueError, AttributeError, TypeError):
+        return None
+
+
+def _worker_items(store: Optional[StateStore], warnings: List[str], root: Optional[Path] = None,
+                  suppressed: Optional[List[dict]] = None) -> Tuple[List[dict], List[dict], set, int]:
+    """(items, blocked, task ids with a live worker, running worker count).
+
+    The registry status of a worker's task is authoritative (T-DEV-072): a FAILED or LOST worker of a COMPLETED or
+    RELEASED task is not offered (it goes to ``suppressed``, so the history stays visible) and one of a BLOCKED task is
+    ``blocked``, never a restart candidate. An unknown task or an unreadable registry keeps the worker item."""
+    statuses = _task_statuses(root)
     items: List[dict] = []
     blocked: List[dict] = []
     running_tasks: set = set()
@@ -304,6 +352,17 @@ def _worker_items(store: Optional[StateStore], warnings: List[str]) -> Tuple[Lis
                  and (o.assigned_at or "") > (w.assigned_at or "")]
         if newer:
             continue
+        tstatus = (statuses or {}).get(w.task_id)
+        if tstatus in DONE_STATUSES:
+            if suppressed is not None:
+                suppressed.append({"id": f"worker_failed:{w.worker_id}:{w.status}:{w.restart_count}",
+                                   "task_id": w.task_id, "worker_id": w.worker_id,
+                                   "reason": f"worker {w.worker_id} is {w.status} but task {w.task_id} is {tstatus} in the registry"})
+            continue
+        if tstatus == "BLOCKED":
+            blocked.append({"kind": "blocked", "id": f"blocked:worker:failed:{w.worker_id}", "task_id": w.task_id,
+                            "blocker": f"worker {w.worker_id} is {w.status} but task {w.task_id} is BLOCKED in the registry"})
+            continue
         n = DEFAULT_IDENTICAL_LIMIT
         identical = len(w.failures) >= n and len(set(w.failures[-n:])) == 1
         exhausted = w.restart_count >= DEFAULT_MAX_RESTARTS
@@ -323,8 +382,124 @@ def _worker_items(store: Optional[StateStore], warnings: List[str]) -> Tuple[Lis
     return items, blocked, running_tasks, running
 
 
+def _git_head(worktree: str, timeout: float = 20.0) -> Optional[str]:
+    """HEAD of a worktree by read-only plumbing; None when unreadable."""
+    try:
+        p = subprocess.run(["git", "-C", worktree, "rev-parse", "HEAD"], capture_output=True, text=True, timeout=timeout,
+                           encoding="utf-8", errors="replace")
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return p.stdout.strip() if p.returncode == 0 and p.stdout.strip() else None
+
+
+def _test_items(root: Path, store: Optional[StateStore], git: GitRunner, head_of: Callable[[str], Optional[str]],
+                warnings: List[str]) -> Tuple[List[dict], int]:
+    """(items, waiting) from the ``worker_tests`` document of the Supervisor (T-DEV-074).
+
+    FAILED and BLOCKED entries are offered with their detail; PASSED ones (nothing published yet: no ``origin/<branch>``
+    ref) with the next step; RUNNING and PENDING ones only count as ``waiting``. An entry of a finished task, or one whose
+    head is not the worktree's head any more (the Supervisor will evaluate it again), is never offered."""
+    items: List[dict] = []
+    if store is None or not store.directory.is_dir():
+        return items, 0
+    try:
+        doc = store.read("worker_tests", default=None)
+    except StoreError:
+        warnings.append("worker_tests document unreadable")
+        return items, 0
+    entries = doc.get("entries") if isinstance(doc, dict) else None
+    if not isinstance(entries, dict):
+        return items, 0
+    statuses = _task_statuses(root)
+    waiting = 0
+    for wid, e in sorted(entries.items()):
+        if not isinstance(e, dict):
+            continue
+        tid, state, head = str(e.get("task_id", "")), str(e.get("state", "")), str(e.get("head") or "")
+        if not tid or (statuses is not None and statuses.get(tid) in DONE_STATUSES):
+            continue
+        if state in ("RUNNING", "PENDING"):
+            waiting += 1
+            continue
+        if state not in ("FAILED", "BLOCKED", "PASSED"):
+            continue
+        if head and str(e.get("worktree") or "") and head_of(str(e["worktree"])) not in (head, None):
+            continue
+        detail = str(e.get("detail") or "")[:300]
+        eid = f"{wid}:{state}:{head[:12]}"
+        if state == "PASSED":
+            rc, _ = git(["rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{e.get('branch')}"])
+            if rc == 0:
+                continue                                    # already pushed: the pull request chain owns it now
+            items.append({"kind": "worker_tests_passed", "id": f"worker_tests_passed:{eid}", "task_id": tid, "worker_id": wid,
+                          "reason": f"task tests passed for {tid} head {head[:12]}; next: python -B -m dev_supervisor.intake {wid} --yes "
+                                    f"(then an independent review)", "evidence": Label.OBSERVED.value})
+        else:
+            items.append({"kind": "worker_tests_failed", "id": f"worker_tests_failed:{eid}", "task_id": tid, "worker_id": wid,
+                          "reason": f"task tests {state} for {tid} head {head[:12]}: {detail}", "evidence": Label.OBSERVED.value})
+    return items, waiting
+
+
+def _milestone_proposals(root: Path, warnings: List[str]) -> List[dict]:
+    """Read-only advice for Main: milestones of PROJECT_STATUS.json that could be registered as work (T-DEV-039).
+
+    Eligible: implementation NOT_STARTED, every dependency IMPLEMENTED, and no registered task that is not done
+    mentions the milestone id. A milestone with blockers or open questions is flagged ``needs_decision``: a human or
+    Main must resolve it before any task is registered. Nothing is registered or written. A missing file is silent (a
+    repository without a plan); an unreadable or malformed one is a warning and yields no proposals."""
+    path = root / "PROJECT_STATUS.json"
+    if not path.is_file():
+        return []
+    try:
+        doc = _load_json(path)
+        if not isinstance(doc.get("milestones"), list):
+            raise ValueError("milestones is not a list")
+        milestones = [m for m in doc["milestones"] if isinstance(m, dict) and isinstance(m.get("id"), str)]
+    except (OSError, ValueError, AttributeError):
+        warnings.append("PROJECT_STATUS.json unreadable or malformed: no milestone proposals")
+        return []
+
+    def state(m: dict) -> str:
+        impl = m.get("implementation")
+        return str(impl.get("state")) if isinstance(impl, dict) else "UNKNOWN"
+
+    by_id = {m["id"]: m for m in milestones}
+    try:
+        reg = _load_json(root / "ACTIVE_TASKS.json")
+        if not (isinstance(reg, dict) and isinstance(reg.get("tasks"), list)
+                and all(isinstance(t, dict) for t in reg["tasks"])):
+            raise ValueError("the registry must be an object with a list of task objects")
+        open_work = json.dumps([t for t in reg["tasks"] if t.get("status") not in DONE_STATUSES])
+    except (OSError, ValueError, AttributeError, TypeError):
+        # Without the registry nothing can be checked against open work, so propose nothing (fail closed).
+        warnings.append("ACTIVE_TASKS.json unreadable or malformed: no milestone proposals")
+        return []
+    out: List[dict] = []
+    for m in milestones:
+        if state(m) != "NOT_STARTED":
+            continue
+        deps = m.get("depends_on") or []
+        if not isinstance(deps, list) or any(not isinstance(d, str) or d not in by_id or state(by_id[d]) != "IMPLEMENTED"
+                                             for d in deps):
+            continue
+        if re.search(r"(?<![A-Za-z0-9-])" + re.escape(m["id"]) + r"(?![A-Za-z0-9-])", open_work):   # whole-id match
+            continue
+        questions, blockers = m.get("open_questions") or [], m.get("blockers") or []
+        malformed = not isinstance(questions, list) or not isinstance(blockers, list)
+        if malformed:   # junk leans towards "needs a decision", never towards "ready"
+            questions, blockers = ["open_questions or blockers is malformed in PROJECT_STATUS.json"], []
+        questions, blockers = [str(q) for q in questions], [str(b) for b in blockers]
+        out.append({"kind": "propose_milestone", "id": f"propose:{m['id']}", "milestone_id": m["id"],
+                    "title": str(m.get("title", "")), "phase": str(m.get("phase", "")), "weight": m.get("weight"),
+                    "needs_decision": bool(questions or blockers), "open_questions": questions, "blockers": blockers,
+                    "evidence": "PROPOSED",
+                    "reason": f"{m['id']} is NOT_STARTED, its dependencies are implemented and no open task mentions it"})
+    out.sort(key=lambda p: p["needs_decision"])   # stable: document order inside each group
+    return out
+
+
 def compute_items(root: Path, store: Optional[StateStore], git: Optional[GitRunner] = None,
-                  owner: str = DEFAULT_OWNER) -> Dict[str, Any]:
+                  owner: str = DEFAULT_OWNER, head_of: Optional[Callable[[str], Optional[str]]] = None) -> Dict[str, Any]:
     """The actionable picture for Main. Never raises; problems become ``warnings``."""
     warnings: List[str] = []
     git = git or real_git_runner(root)
@@ -333,12 +508,19 @@ def compute_items(root: Path, store: Optional[StateStore], git: Optional[GitRunn
     others: List[dict] = []
     running = in_progress = 0
     running_tasks: set = set()
+    suppressed: List[dict] = []
     try:
-        witems, wblocked, running_tasks, running = _worker_items(store, warnings)
+        witems, wblocked, running_tasks, running = _worker_items(store, warnings, root, suppressed)
         items += witems
         blocked += wblocked
     except Exception as e:  # noqa: BLE001 - tolerant by contract
         warnings.append(f"worker items failed ({e.__class__.__name__})")
+    test_waiting = 0
+    try:
+        qitems, test_waiting = _test_items(root, store, git, head_of or _git_head, warnings)
+        items += qitems
+    except Exception as e:  # noqa: BLE001
+        warnings.append(f"worker test items failed ({e.__class__.__name__})")
     try:
         titems, tblocked, in_progress = _task_items(root, running_tasks, warnings, owner, others)
         items += titems
@@ -350,6 +532,11 @@ def compute_items(root: Path, store: Optional[StateStore], git: Optional[GitRunn
     except Exception as e:  # noqa: BLE001
         warnings.append(f"wave items failed ({e.__class__.__name__})")
     items.sort(key=lambda i: (PRIORITY.get(i["kind"], 99), i["id"]))
+    try:
+        proposals = _milestone_proposals(root, warnings)
+    except Exception as e:  # noqa: BLE001 - tolerant by contract
+        proposals = []
+        warnings.append(f"milestone proposals failed ({e.__class__.__name__})")
     for i in items:
         i["priority"] = PRIORITY.get(i["kind"], 99)
         i["inspect"] = INSPECT_HINT.get(i["kind"], "python -B -m dev_supervisor.autonomy next")
@@ -358,6 +545,8 @@ def compute_items(root: Path, store: Optional[StateStore], git: Optional[GitRunn
         parts = []
         if running:
             parts.append(f"waiting for {running} running worker{'s' if running != 1 else ''}")
+        if test_waiting:
+            parts.append(f"waiting for {test_waiting} task test run{'s' if test_waiting != 1 else ''}")
         if in_progress:
             parts.append(f"{in_progress} step{'s' if in_progress != 1 else ''} IN_PROGRESS")
         tb = [b for b in blocked if not b["id"].startswith("blocked:worker:")]
@@ -366,6 +555,10 @@ def compute_items(root: Path, store: Optional[StateStore], git: Optional[GitRunn
         elif blocked:
             parts.append(f"{len(blocked)} blocked item(s) need a human")
         idle = "; ".join(parts) or "no registered work: nothing is planned or waiting"
+        if proposals:
+            ready = [p["milestone_id"] for p in proposals if not p["needs_decision"]]
+            idle += (f"; {len(proposals)} milestone(s) could be proposed ({len(ready)} without an open decision"
+                     + (": " + ", ".join(ready[:5]) if ready else "") + ")")
     if store is not None and store.directory.is_dir():
         try:
             cands = authoritative_candidates(store)
@@ -376,9 +569,10 @@ def compute_items(root: Path, store: Optional[StateStore], git: Optional[GitRunn
     ids = [i["id"] for i in items]
     return {"evidence": Label.OBSERVED.value, "counts": {"items": len(items), "blocked": len(blocked),
                                                           "running_workers": running, "warnings": len(warnings),
-                                                          "others_waiting": len(others)},
+                                                          "others_waiting": len(others), "proposals": len(proposals)},
             "fingerprint": fingerprint(ids), "items": items, "blocked": blocked, "idle_reason": idle,
-            "others_waiting_review": others, "warnings": warnings}
+            "others_waiting_review": others, "warnings": warnings, "proposals": proposals,
+            "suppressed": suppressed}
 
 
 # ------------------------------------------------------------------ state helpers
@@ -458,8 +652,18 @@ def cmd_next(a: argparse.Namespace, out: TextIO, env, clock, git) -> int:
         out.write(f"idle: {res['idle_reason']}\n")
     for i in res["items"]:
         out.write(f"[{i['priority']:>2}] {i['kind']} {i['id']}\n     {i['reason']}\n     inspect: {i['inspect']}\n")
+        if i["kind"] == "start_task":
+            out.write("     dispatch: " + ("READY (record is complete; memory and a route probe are still checked at dispatch)"
+                                           if i.get("dispatch_ready") else "NOT READY - " + "; ".join(i.get("dispatch_problems") or ["unknown"])) + "\n")
     for b in res["blocked"]:
         out.write(f"blocked {b['task_id']}: {b['blocker']}\n")
+    if not res["items"]:
+        for p in res["proposals"]:
+            flag = " (needs a decision: " + "; ".join(p["open_questions"] + p["blockers"])[:160] + ")" \
+                if p["needs_decision"] else ""
+            out.write(f"PROPOSED {p['milestone_id']} [{p['phase']}] {p['title']}{flag}\n")
+    for sp in res["suppressed"]:
+        out.write(f"info (suppressed) {sp['task_id']}: {sp['reason']}\n")
     for o in res["others_waiting_review"]:
         out.write(f"info (not actionable) {o['task_id']}: {o['reason']}\n")
     for w in res["warnings"]:

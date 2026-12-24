@@ -133,6 +133,82 @@ class TestFingerprint(unittest.TestCase):
         self.assertFalse(au.overlaps("a/bc", "a/b/c.py"))
 
 
+def full_task(tid, **over):
+    t = task(tid, paths=["x/"])
+    t.update({"acceptance_criteria": ["it works"],
+              "test_requirements": ["cd orchestrator && python -B -I -m unittest discover -s tests -p test_x.py",
+                                    "independent review of the exact diff"]})
+    t.update(over)
+    return t
+
+
+class TestDispatchReadiness(Base):
+    """T-DEV-069: a start_task item says whether the record is complete enough to hand to a worker."""
+
+    def item(self, rec):
+        self.write_registry([rec])
+        res = self.items()
+        self.assertEqual(self.kinds(res), [("start_task", f"start_task:{rec['id']}")])    # kinds and ids are unchanged
+        return res["items"][0]
+
+    def test_a_complete_record_is_ready(self):
+        i = self.item(full_task("T-1"))
+        self.assertEqual((i["dispatch_ready"], i["dispatch_problems"]), (True, []))
+
+    def test_each_missing_piece_is_named(self):
+        cases = {
+            "no owned paths": (full_task("T-1", owned_paths=[]), "owned_paths is empty"),
+            "blank owned path": (full_task("T-1", owned_paths=["  "]), "owned_paths is empty"),
+            "no acceptance criteria": (full_task("T-1", acceptance_criteria=[]), "acceptance_criteria is empty"),
+            "acceptance criteria missing": ({k: v for k, v in full_task("T-1").items() if k != "acceptance_criteria"}, "acceptance_criteria is empty"),
+            "no test requirements": (full_task("T-1", test_requirements=[]), "missing or empty"),
+            "test requirements missing": ({k: v for k, v in full_task("T-1").items() if k != "test_requirements"}, "missing or empty"),
+            "test requirements not a list": (full_task("T-1", test_requirements="python -B -m governance validate"), "missing or empty"),
+            "prose requirement": (full_task("T-1", test_requirements=["full suite before merge"]), "test_requirements[0] is not machine-executable"),
+            "shell chain": (full_task("T-1", test_requirements=["cd orchestrator && python -B -m governance validate && rm x"]),
+                            "test_requirements[0] is not machine-executable"),
+        }
+        for name, (rec, expect) in cases.items():
+            with self.subTest(case=name):
+                i = self.item(rec)
+                self.assertFalse(i["dispatch_ready"])
+                self.assertTrue(any(expect in p for p in i["dispatch_problems"]), i["dispatch_problems"])
+
+    def test_every_cause_is_reported_and_only_the_manual_requirements(self):
+        rec = full_task("T-1", owned_paths=[], acceptance_criteria=[],
+                        test_requirements=["cd orchestrator && python -B -m governance validate", "make it good", "also this"])
+        probs = self.item(rec)["dispatch_problems"]
+        self.assertEqual(len(probs), 4)
+        self.assertIn("test_requirements[1]", probs[2])
+        self.assertIn("test_requirements[2]", probs[3])
+
+    def test_the_bare_records_of_older_tests_are_not_ready_but_still_offered(self):
+        i = self.item(task("T-1", paths=["x/"]))
+        self.assertFalse(i["dispatch_ready"])
+        self.assertEqual(i["reason"], "T-1 is PLANNED, its dependencies are done and no owned path is held")   # reason unchanged
+
+    def test_blocked_tasks_are_still_blocked_and_get_no_verdict(self):
+        self.write_registry([task("T-0", "ACTIVE", paths=["y/"]), full_task("T-1", depends_on=["T-0"])])
+        res = self.items()
+        self.assertEqual(res["items"], [])
+        self.assertEqual([b["task_id"] for b in res["blocked"]], ["T-1"])
+
+    def test_the_text_output_shows_the_verdict(self):
+        self.write_registry([full_task("T-1"), full_task("T-2", owned_paths=["z/"], test_requirements=["do it"])])
+        rc, out = self.run_cli(["next"])
+        self.assertEqual(rc, 0)
+        self.assertIn("dispatch: READY", out)
+        self.assertIn("dispatch: NOT READY - test_requirements[0] is not machine-executable", out)
+
+    def test_the_json_output_carries_the_fields_and_reading_writes_nothing(self):
+        self.write_registry([full_task("T-1")])
+        before = sorted(p.name for p in self.repo.rglob("*"))
+        rc, out = self.run_cli(["next", "--json"])
+        item = json.loads(out)["items"][0]
+        self.assertEqual((rc, item["dispatch_ready"], item["dispatch_problems"]), (0, True, []))
+        self.assertEqual(sorted(p.name for p in self.repo.rglob("*")), before)
+
+
 class TestTaskEligibility(Base):
     def test_planned_task_without_deps_is_eligible(self):
         self.write_registry([task("T-1", paths=["x/"])])
@@ -308,6 +384,69 @@ class TestWorkers(Base):
         self.add_worker("w1", "T-1", WorkerStatus.FAILED, assigned_at="2026-01-01T00:00:00+00:00")
         self.add_worker("w2", "T-1", WorkerStatus.EXITED, assigned_at="2026-01-02T00:00:00+00:00")
         self.assertEqual(self.items()["items"], [])
+
+    def _failed_for(self, status, wstatus=WorkerStatus.FAILED):
+        shutil.rmtree(self.state, ignore_errors=True)    # fresh worker registry for each sub-case
+        self.mkstore()
+        self.write_registry([task("T-1", status, paths=["a/"])])
+        self.add_worker("w1", "T-1", wstatus, restart_count=0)
+        return self.items()
+
+    def test_failed_worker_of_finished_task_is_suppressed_not_offered(self):
+        for tstatus in ("COMPLETED", "RELEASED"):
+            for wstatus in (WorkerStatus.FAILED, WorkerStatus.LOST):
+                with self.subTest(task=tstatus, worker=wstatus):
+                    res = self._failed_for(tstatus, wstatus)
+                    self.assertEqual(res["items"], [])
+                    self.assertEqual(res["blocked"], [])
+                    self.assertEqual([(x["task_id"], x["worker_id"]) for x in res["suppressed"]], [("T-1", "w1")])
+                    self.assertIn(f"task T-1 is {tstatus}", res["suppressed"][0]["reason"])
+                    self.assertEqual(res["fingerprint"], "")
+                    self.assertNotIn("retry", json.dumps(res["items"]))
+
+    def test_failed_worker_of_open_task_is_still_offered(self):
+        for tstatus in ("PLANNED", "ACTIVE", "UNDER_REVIEW"):
+            with self.subTest(task=tstatus):
+                res = self._failed_for(tstatus)
+                i = [x for x in res["items"] if x["kind"] == "worker_failed"]
+                self.assertEqual([x["id"] for x in i], ["worker_failed:w1:FAILED:0"])
+                self.assertTrue(i[0]["retry_eligible"])
+                self.assertIn("retry eligible (restart 0/3)", i[0]["reason"])
+                self.assertEqual(res["suppressed"], [])
+
+    def test_failed_worker_of_blocked_task_is_blocked_not_restartable(self):
+        res = self._failed_for("BLOCKED")
+        self.assertEqual([i for i in res["items"] if i["kind"] == "worker_failed"], [])
+        self.assertEqual(res["blocked"][0]["id"], "blocked:worker:failed:w1")
+        self.assertIn("BLOCKED", res["blocked"][0]["blocker"])
+        self.assertNotIn("no eligible task", res["idle_reason"])
+
+    def test_failed_worker_of_unknown_task_or_unreadable_registry_keeps_old_behaviour(self):
+        self.add_worker("w1", "T-9", WorkerStatus.FAILED)
+        self.assertEqual(self.items()["items"][0]["kind"], "worker_failed")        # task not in the registry
+        (self.repo / "ACTIVE_TASKS.json").write_text("{not json", encoding="utf-8")
+        res = self.items()
+        self.assertEqual(res["items"][0]["kind"], "worker_failed")
+        self.assertTrue(any("ACTIVE_TASKS.json unreadable" in w for w in res["warnings"]))
+        (self.repo / "ACTIVE_TASKS.json").unlink()
+        self.assertEqual(self.items()["items"][0]["kind"], "worker_failed")
+
+    def test_suppression_hides_nothing_from_the_worker_registry(self):
+        self._failed_for("COMPLETED")
+        reg = WorkerRegistry(self.store)
+        self.assertEqual(reg.workers["w1"].status, WorkerStatus.FAILED)
+
+    def test_text_output_lists_suppressed_failure_as_info(self):
+        self._failed_for("COMPLETED")
+        rc, out = self.run_cli(["next"])
+        self.assertEqual(rc, 0)
+        self.assertIn("info (suppressed) T-1: worker w1 is FAILED but task T-1 is COMPLETED", out)
+        self.assertNotIn("worker_failed", out)
+
+    def test_dispatch_candidate_is_not_hidden_by_a_suppressed_failure(self):
+        self.write_registry([task("T-1", "COMPLETED", paths=["a/"]), task("T-2", paths=["b/"])])
+        self.add_worker("w1", "T-1", WorkerStatus.FAILED)
+        self.assertEqual(self.kinds(self.items()), [("start_task", "start_task:T-2")])
 
     def test_idle_reason_waiting_for_running_workers(self):
         self.add_worker("w1", "T-1", WorkerStatus.RUNNING)
@@ -499,6 +638,262 @@ class TestNextCli(Base):
         self.assertEqual(rc, 2)
 
 
+def ms(mid, state="NOT_STARTED", deps=(), questions=(), blockers=(), phase="Phase 9", weight=3):
+    return {"id": mid, "title": "Title of " + mid, "phase": phase, "weight": weight, "depends_on": list(deps),
+            "implementation": {"state": state, "summary": "s"}, "open_questions": list(questions),
+            "blockers": list(blockers)}
+
+
+class TestMilestoneProposals(Base):
+    """T-DEV-039: read-only proposals from PROJECT_STATUS.json when nothing is registered."""
+
+    def write_status(self, milestones):
+        (self.repo / "PROJECT_STATUS.json").write_text(json.dumps({"milestones": milestones}), encoding="utf-8")
+
+    def props(self, res=None):
+        return [p["milestone_id"] for p in (res or self.items())["proposals"]]
+
+    def test_an_eligible_milestone_is_proposed_and_the_idle_reason_names_it(self):
+        self.write_registry([])
+        self.write_status([ms("M-A", "IMPLEMENTED"), ms("M-B", deps=["M-A"])])
+        res = self.items()
+        self.assertEqual(self.props(res), ["M-B"])
+        self.assertEqual(res["proposals"][0]["evidence"], "PROPOSED")
+        self.assertFalse(res["proposals"][0]["needs_decision"])
+        self.assertEqual(res["items"], [])
+        self.assertIn("1 milestone(s) could be proposed", res["idle_reason"])
+        self.assertIn("M-B", res["idle_reason"])
+        self.assertEqual(res["counts"]["proposals"], 1)
+
+    def test_ineligible_milestones_are_not_proposed(self):
+        self.write_registry([])
+        self.write_status([
+            ms("M-DONE", "IMPLEMENTED"), ms("M-WIP", "IN_PROGRESS"), ms("M-BLOCKED", "BLOCKED"),
+            ms("M-UNMET", deps=["M-WIP"]), ms("M-UNKNOWN", deps=["M-NOPE"]), ms("M-OK", deps=["M-DONE"])])
+        self.assertEqual(self.props(), ["M-OK"])
+
+    def test_a_malformed_dependency_list_is_ineligible_not_an_error(self):
+        self.write_registry([])
+        bad = ms("M-BAD")
+        bad["depends_on"] = "M-A"
+        self.write_status([bad, ms("M-GOOD")])
+        self.assertEqual(self.props(), ["M-GOOD"])
+
+    def test_an_open_task_that_mentions_the_milestone_suppresses_it_but_a_done_task_does_not(self):
+        t_open = task("T-OPEN", "ACTIVE")
+        t_open["title"] = "Work for M-X"
+        t_done = task("T-DONE", "COMPLETED")
+        t_done["title"] = "Finished M-Y"
+        self.write_registry([t_open, t_done])
+        self.write_status([ms("M-X"), ms("M-Y")])
+        self.assertEqual(self.props(), ["M-Y"])
+
+    def test_a_longer_id_in_a_task_does_not_suppress_a_shorter_milestone(self):
+        t = task("T-OPEN", "ACTIVE")
+        t["title"] = "Work for M-INT-020"
+        self.write_registry([t])
+        self.write_status([ms("M-INT-02")])
+        self.assertEqual(self.props(), ["M-INT-02"])
+
+    def test_an_id_embedded_in_a_longer_id_before_it_does_not_suppress_either(self):
+        t = task("T-OPEN", "ACTIVE")
+        t["title"] = "Work for T-M-X"
+        self.write_registry([t])
+        self.write_status([ms("M-X")])
+        self.assertEqual(self.props(), ["M-X"])
+
+    def test_an_unreadable_or_malformed_registry_proposes_nothing_and_warns(self):
+        self.write_status([ms("M-A")])
+        wrong = ("{", "[]", "null", "{}", '{"tasks": null}', '{"tasks": 5}', '{"tasks": "abc"}',
+                 '{"tasks": {"T-1": {"status": "ACTIVE", "title": "M-A"}}}', '{"tasks": [1, "M-A"]}',
+                 '{"tasks": [{"id": "T-1", "status": "ACTIVE", "title": "M-A"}, "junk"]}')
+        for text in (None,) + wrong:
+            with self.subTest(registry=text):
+                if text is None:
+                    (self.repo / "ACTIVE_TASKS.json").unlink(missing_ok=True)
+                else:
+                    (self.repo / "ACTIVE_TASKS.json").write_text(text, encoding="utf-8")
+                res = self.items()
+                self.assertEqual(res["proposals"], [], "a registry that cannot be checked must propose nothing")
+                self.assertTrue(any("ACTIVE_TASKS.json" in w and "proposals" in w for w in res["warnings"]),
+                                res["warnings"])
+        (self.repo / "ACTIVE_TASKS.json").write_text('{"tasks": []}', encoding="utf-8")
+        self.assertEqual(self.props(), ["M-A"])                              # an empty list is a valid registry
+
+    def test_malformed_question_or_blocker_fields_lean_towards_needs_decision(self):
+        self.write_registry([])
+        a, b, c = ms("M-A"), ms("M-B"), ms("M-C")
+        a["open_questions"] = "Q open"
+        b["blockers"] = {"x": 1}
+        c["open_questions"] = None            # absent or null means none
+        self.write_status([a, b, c])
+        res = self.items()
+        self.assertEqual({p["milestone_id"]: p["needs_decision"] for p in res["proposals"]},
+                         {"M-A": True, "M-B": True, "M-C": False})
+        self.assertEqual(self.props(res)[0], "M-C")
+
+    def test_milestones_with_questions_or_blockers_are_flagged_and_listed_after_ready_ones(self):
+        self.write_registry([])
+        self.write_status([ms("M-Q", questions=["Q1 is open"]), ms("M-R"), ms("M-B", blockers=["no engine"])])
+        res = self.items()
+        self.assertEqual(self.props(res), ["M-R", "M-Q", "M-B"])
+        self.assertEqual([p["needs_decision"] for p in res["proposals"]], [False, True, True])
+        self.assertEqual(res["proposals"][1]["open_questions"], ["Q1 is open"])
+        self.assertIn("(1 without an open decision: M-R)", res["idle_reason"])
+
+    def test_a_missing_status_file_is_silent_and_leaves_the_idle_reason_unchanged(self):
+        self.write_registry([])
+        res = self.items()
+        self.assertEqual(res["proposals"], [])
+        self.assertEqual([w for w in res["warnings"] if "PROJECT_STATUS" in w or "proposals" in w], [])
+        self.assertEqual(res["idle_reason"], "no registered work: nothing is planned or waiting")
+
+    def test_malformed_status_files_warn_and_propose_nothing(self):
+        self.write_registry([])
+        for text in ("{", "[]", '{"milestones": {"a": 1}}', '{"milestones": 5}', "null"):
+            with self.subTest(text=text):
+                (self.repo / "PROJECT_STATUS.json").write_text(text, encoding="utf-8")
+                res = self.items()
+                self.assertEqual(res["proposals"], [])
+                self.assertTrue(any("PROJECT_STATUS.json" in w for w in res["warnings"]), res["warnings"])
+
+    def test_junk_entries_inside_the_milestone_list_are_skipped(self):
+        self.write_registry([])
+        self.write_status(["junk", 5, None, {"id": 3}, {"title": "no id"}, ms("M-OK")])
+        self.assertEqual(self.props(), ["M-OK"])
+
+    def test_proposals_do_not_change_items_or_the_fingerprint(self):
+        self.write_registry([task("T-1", paths=["x/"])])
+        without = self.items()
+        self.write_status([ms("M-A")])
+        with_status = self.items()
+        self.assertEqual(without["fingerprint"], with_status["fingerprint"])
+        self.assertEqual(self.kinds(without), self.kinds(with_status))
+        self.assertEqual(self.props(with_status), ["M-A"])
+        self.assertNotIn("could be proposed", with_status["idle_reason"] or "")
+
+    def test_text_output_lists_proposals_only_when_nothing_else_is_actionable(self):
+        self.write_registry([])
+        self.write_status([ms("M-A", questions=["Q9 open"])])
+        rc, out = self.run_cli(["next"])
+        self.assertEqual(rc, 0)
+        self.assertIn("PROPOSED M-A [Phase 9] Title of M-A (needs a decision: Q9 open)", out)
+        self.write_registry([task("T-1", paths=["x/"])])
+        rc, out = self.run_cli(["next"])
+        self.assertNotIn("PROPOSED", out)
+        rc, out = self.run_cli(["next", "--json"])
+        self.assertEqual(json.loads(out)["proposals"][0]["milestone_id"], "M-A")
+
+    def test_next_with_proposals_writes_nothing_and_creates_no_state(self):
+        self.write_registry([])
+        self.write_status([ms("M-A")])
+        before = {p.name: p.read_bytes() for p in self.repo.iterdir()}
+        self.run_cli(["next"])
+        self.run_cli(["next", "--json"])
+        self.assertEqual(before, {p.name: p.read_bytes() for p in self.repo.iterdir()})
+        self.assertFalse(self.state.exists())
+
+
+class TaskTestGit(FakeGit):
+    """FakeGit that also knows which origin/<branch> refs exist."""
+
+    def __init__(self, pushed=()):
+        super().__init__()
+        self.pushed = set(pushed)
+
+    def __call__(self, args):
+        a = list(args)
+        if a[0] == "rev-parse" and "refs/remotes/origin/task/" in a[-1]:
+            return (0 if a[-1].split("refs/remotes/origin/", 1)[1] in self.pushed else 1), ""
+        return super().__call__(args)
+
+
+class TestWorkerTestItems(Base):
+    """T-DEV-074: the worker_tests document of the Supervisor shows up in next."""
+    HEAD = "a" * 40
+
+    def setUp(self):
+        super().setUp()
+        self.mkstore()
+        self.write_registry([task("T-1", "ACTIVE", paths=["a/"])])
+        self.heads = {}
+
+    def put(self, state, wid="w1", tid="T-1", head=None, detail="d", branch="task/one", worktree="C:/w/one"):
+        doc = self.store.read("worker_tests", default=None) or {"entries": {}}
+        doc["entries"][wid] = {"worker_id": wid, "task_id": tid, "state": state, "head": head or self.HEAD,
+                               "detail": detail, "branch": branch, "worktree": worktree}
+        self.store.write("worker_tests", doc)
+
+    def res(self, git=None):
+        return au.compute_items(self.repo, self.store, git or TaskTestGit(),
+                                head_of=lambda wt: self.heads.get(wt, self.HEAD))
+
+    def test_failed_and_blocked_entries_are_offered_with_their_detail_before_worker_failed(self):
+        self.put("FAILED", "w1", detail="requirement 1 failed: exit code 1 - details: testreq show")
+        self.put("BLOCKED", "w2", tid="T-2", detail="the worktree has uncommitted changes")
+        self.write_registry([task("T-1", "ACTIVE", paths=["a/"]), task("T-2", "ACTIVE", paths=["b/"])])
+        self.add_worker("w3", "T-3", WorkerStatus.FAILED)
+        res = self.res()
+        got = [(i["kind"], i["task_id"]) for i in res["items"]]
+        self.assertEqual(got[:2], [("worker_tests_failed", "T-1"), ("worker_tests_failed", "T-2")])
+        self.assertLess(got.index(("worker_tests_failed", "T-2")), got.index(("worker_failed", "T-3")))
+        self.assertIn("requirement 1 failed", res["items"][0]["reason"])
+        self.assertIn("uncommitted changes", res["items"][1]["reason"])
+
+    def test_a_passed_entry_names_intake_until_the_branch_is_pushed(self):
+        self.put("PASSED", "w1")
+        i = self.res()["items"][0]
+        self.assertEqual(i["kind"], "worker_tests_passed")
+        self.assertIn("dev_supervisor.intake w1", i["reason"])
+        self.assertEqual(self.res(TaskTestGit(pushed=["task/one"]))["items"], [])
+
+    def test_running_and_pending_entries_are_a_waiting_note_not_items(self):
+        self.put("RUNNING", "w1")
+        self.put("PENDING", "w2", tid="T-2")
+        res = self.res()
+        self.assertEqual([i for i in res["items"] if i["kind"].startswith("worker_tests")], [])
+        self.assertIn("waiting for 2 task test runs", res["idle_reason"] or "")
+
+    def test_entries_of_finished_tasks_are_never_offered(self):
+        for st in ("COMPLETED", "RELEASED"):
+            self.write_registry([task("T-1", st, paths=["a/"])])
+            for state in ("FAILED", "BLOCKED", "PASSED", "RUNNING"):
+                self.put(state)
+                res = self.res()
+                self.assertEqual(res["items"], [], (st, state))
+                self.assertNotIn("task test run", res["idle_reason"] or "")
+
+    def test_an_entry_for_a_head_the_worktree_has_left_is_not_offered(self):
+        self.put("FAILED")
+        self.heads["C:/w/one"] = "b" * 40
+        self.assertEqual(self.res()["items"], [])
+
+    def test_the_id_changes_with_state_and_head_so_the_fingerprint_changes(self):
+        self.put("FAILED")
+        one = self.res()
+        self.put("PASSED")
+        two = self.res()
+        self.put("PASSED", head="c" * 40)
+        self.heads["C:/w/one"] = "c" * 40
+        three = self.res()
+        self.assertEqual(len({one["fingerprint"], two["fingerprint"], three["fingerprint"]}), 3)
+
+    def test_no_document_or_a_malformed_one_changes_nothing(self):
+        def worker_test_kinds():
+            return [k for k, _ in self.kinds(self.res()) if k.startswith("worker_tests")]
+        self.assertEqual(worker_test_kinds(), [])
+        self.store.write("worker_tests", {"entries": "junk"})
+        self.assertEqual(worker_test_kinds(), [])
+        self.store.write("worker_tests", {"entries": {"w1": 5, "w2": {"state": "FAILED"}, "w3": {"task_id": "T-1", "state": "ODD"}}})
+        self.assertEqual(worker_test_kinds(), [])
+
+    def test_text_output_and_stop_hook_see_the_item(self):
+        self.put("FAILED", detail="requirement 1 failed")
+        rc, out = self.run_cli(["next"])
+        self.assertIn("worker_tests_failed", out)
+        self.assertIn("requirement 1 failed", out)
+
+
 class TestStopHook(Base):
     def setUp(self):
         super().setUp()
@@ -518,6 +913,11 @@ class TestStopHook(Base):
         self.assertEqual(len(out.strip().splitlines()), 1)
         self.assertIn("start_task:T-1", d["reason"])
         self.assertNotIn("\n", d["reason"])
+
+    def test_stop_hook_does_not_block_on_failure_of_finished_task(self):
+        self.write_registry([task("T-1", "COMPLETED", paths=["x/"])])
+        self.add_worker("w1", "T-1", WorkerStatus.FAILED)
+        self.assertEqual(self.hook(), (0, ""))
 
     def test_other_session_allowed_silently(self):
         self.assertEqual(self.hook({"session_id": "other", "stop_hook_active": False}), (0, ""))

@@ -10,6 +10,10 @@ under the lock, merges with ``gh pr merge <n> --merge --match-head-commit <evalu
 Gates: 1 pr_state, 2 checks, 3 merge_state, 4 scope, 5 review, 6 secrets, 7 forbidden_files, 8 reserved. A gate is PASS, FAIL or
 UNKNOWN; anything but PASS blocks the merge.
 
+A ninth, supervisor-side check named ``tests`` (T-DEV-065, see TEST_EVIDENCE.md) is appended by ``integrate()`` after the eight
+gates: a code pull request needs passing evidence of the task's own ``test_requirements`` for the exact head and diff
+(``dev_supervisor.testreq``). ``evaluate()`` and the eight gate functions are unchanged; protocol section 18 still lists eight.
+
 gh and git are injected runners (``gh(args, input) -> (rc, text)``, ``git(args) -> (rc, bytes)``) so unit tests never
 touch the network. Standard library only; the governance package is imported read-only.
 
@@ -34,8 +38,9 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from dev_supervisor import review as _review
+from dev_supervisor import testreq as _testreq
 
-__all__ = ["Gate", "Result", "IntegrationLock", "LockHeld", "evaluate", "integrate", "parse_review_marker",
+__all__ = ["Gate", "Result", "IntegrationLock", "LockHeld", "evaluate", "tests_gate", "preflight", "integrate", "parse_review_marker",
            "diff_hash", "render_table", "real_gh_runner", "real_git_runner", "main"]
 
 PASS, FAIL, UNKNOWN = "PASS", "FAIL", "UNKNOWN"
@@ -347,6 +352,11 @@ class _Ctx:
     head_oid: str = ""
     mb: str = ""
     reg_cache: Dict[Any, Tuple[str, str]] = field(default_factory=dict)
+    head_ref: str = ""   # the git ref of the head; "" means origin/<headRefName> (a pull request), "HEAD" is a preflight
+
+
+def _head_ref(c: "_Ctx") -> str:
+    return c.head_ref or f"origin/{c.pr.get('headRefName', '')}"
 
 
 def _collect_git(git: Callable, pr: Dict[str, Any], base: str, ctx: _Ctx) -> None:
@@ -355,32 +365,33 @@ def _collect_git(git: Callable, pr: Dict[str, Any], base: str, ctx: _Ctx) -> Non
     if rc != 0:
         ctx.git_error = "git fetch origin failed"
         return
-    rc, out = git(["rev-parse", f"origin/{head}"])
+    ref = _head_ref(ctx)
+    rc, out = git(["rev-parse", ref])
     sha = out.decode("utf-8", "replace").strip()
     if rc != 0 or sha != pr.get("headRefOid"):
         ctx.git_error = "origin/<head> does not match the PR head commit"
         return
-    rc, mb = git(["merge-base", f"origin/{base}", f"origin/{head}"])
+    rc, mb = git(["merge-base", f"origin/{base}", ref])
     mbs = mb.decode("utf-8", "replace").strip()
     if rc != 0 or not mbs:
         ctx.git_error = "no merge-base"
         return
     ctx.mb = mbs
-    ctx.diff_sha = diff_hash(git, f"origin/{base}", f"origin/{head}") or ""
+    ctx.diff_sha = diff_hash(git, f"origin/{base}", ref) or ""
     if not ctx.diff_sha:
         ctx.git_error = "diff hash failed"
         return
-    rc, out = git(["diff", "--name-only", "--no-renames", "-z", mbs, f"origin/{head}"])
+    rc, out = git(["diff", "--name-only", "--no-renames", "-z", mbs, ref])
     if rc != 0:
         ctx.git_error = "git diff --name-only failed"
         return
     ctx.files = [p for p in out.decode("utf-8", "replace").split("\0") if p]
-    rc, out = git(["diff", "--name-only", "--no-renames", "--diff-filter=AM", "-z", mbs, f"origin/{head}"])
+    rc, out = git(["diff", "--name-only", "--no-renames", "--diff-filter=AM", "-z", mbs, ref])
     if rc != 0:
         ctx.git_error = "git diff --diff-filter failed"
         return
     ctx.added_files = [p for p in out.decode("utf-8", "replace").split("\0") if p]
-    rc, out = git(["diff", "-U0", "--no-renames", mbs, f"origin/{head}"])
+    rc, out = git(["diff", "-U0", "--no-renames", mbs, ref])
     if rc != 0:
         ctx.git_error = "git diff -U0 failed"
         return
@@ -525,11 +536,12 @@ def _registry_check(c: _Ctx, git: Callable, wave_ids: Sequence[str] = ()) -> Tup
         return d
 
     try:
-        probs = registry_problems(load(c.mb, "ACTIVE_TASKS.json"), load(f"origin/{head}", "ACTIVE_TASKS.json"),
+        hr = _head_ref(c)
+        probs = registry_problems(load(c.mb, "ACTIVE_TASKS.json"), load(hr, "ACTIVE_TASKS.json"),
                                   load(c.mb, "DEVELOPMENT_TRACKER.json"),
-                                  load(f"origin/{head}", "DEVELOPMENT_TRACKER.json"), head, wave_ids)
+                                  load(hr, "DEVELOPMENT_TRACKER.json"), head, wave_ids)
         if "CHANGELOG.md" in c.files:
-            rc, out = git(["diff", "-U0", "--no-renames", c.mb, f"origin/{head}", "--", "CHANGELOG.md"])
+            rc, out = git(["diff", "-U0", "--no-renames", c.mb, hr, "--", "CHANGELOG.md"])
             if rc != 0:
                 raise ValueError("CHANGELOG.md diff failed")
             if any(l.startswith("-") and not l.startswith("---") for l in out.decode("utf-8", "replace").splitlines()):
@@ -547,7 +559,7 @@ def _wave_scope(c: _Ctx, git: Callable, head: str) -> Tuple[List[str], List[str]
     wid = head[len("wave/"):]
     doc = None
     refs = [f"origin/{c.base}"]
-    rc, out = git(["log", "--reverse", "--format=%H", f"{c.mb}..origin/{head}"])
+    rc, out = git(["log", "--reverse", "--format=%H", f"{c.mb}..{_head_ref(c)}"])
     first = out.decode("utf-8", "replace").split() if rc == 0 else []
     if first:
         refs.append(first[0])
@@ -710,7 +722,7 @@ def _gate_reserved(c: _Ctx, override: str) -> Gate:
 def evaluate(pr: int, gh: Callable, git: Callable, base: str = "main",
              lukas_word: str = "") -> Tuple[List[Gate], Dict[str, Any]]:
     """Evaluate all seven gates. Never raises: any failure turns the affected gate into UNKNOWN."""
-    info: Dict[str, Any] = {"head": "", "diff_sha": "", "comments": None}
+    info: Dict[str, Any] = {"head": "", "diff_sha": "", "comments": None, "tests": None}
     try:
         view = _pr_view(gh, pr)
     except Exception as e:
@@ -734,6 +746,9 @@ def evaluate(pr: int, gh: Callable, git: Callable, base: str = "main",
     except Exception as e:
         ctx.git_error = _clean(f"{type(e).__name__}: {e}")
     info["diff_sha"] = ctx.diff_sha
+    if not ctx.git_error:
+        info["tests"] = {"branch": str(view.get("headRefName") or ""), "wave": str(view.get("headRefName") or "").startswith("wave/"),
+                         "reg_only": _reg_only(ctx), "registry": ctx.registry}
     owners: List[str] = []
     if ctx.git_error:
         for num, name in ((4, "scope"), (5, "review"), (6, "secrets"), (7, "forbidden_files"),
@@ -751,6 +766,112 @@ def evaluate(pr: int, gh: Callable, git: Callable, base: str = "main",
     gates.append(safe(7, "forbidden_files", lambda: _gate_forbidden(ctx)))
     gates.append(safe(8, "reserved", lambda: _gate_reserved(ctx, lukas_word)))
     return gates, info
+
+
+def tests_gate(info: Dict[str, Any], state_dir: Optional[os.PathLike] = None,
+               pid_alive: Optional[Callable[[int], bool]] = None) -> Gate:
+    """The ninth check: the task's test_requirements must have passing evidence for exactly this head and diff.
+    Reads the evidence from the supervisor state directory without creating it. Never raises."""
+    try:
+        ev = _testreq.EvidenceStore(state_dir)
+        status, detail = _testreq.gate_verdict(info.get("tests"), str(info.get("head") or ""), str(info.get("diff_sha") or ""), ev,
+                                               **({"pid_alive": pid_alive} if pid_alive else {}))
+    except Exception as e:
+        return Gate(9, "tests", UNKNOWN, _clean(f"{type(e).__name__}: {e}"))
+    return Gate(9, "tests", status, _clean(detail, 400))
+
+
+def _evaluate_all(pr: int, gh: Callable, git: Callable, base: str, lukas_word: str, state_dir: Optional[os.PathLike],
+                  pid_alive: Optional[Callable[[int], bool]], tests_check: Optional[Callable[[Dict[str, Any]], Gate]]
+                  ) -> Tuple[List[Gate], Dict[str, Any]]:
+    gates, info = evaluate(pr, gh, git, base, lukas_word)
+    try:
+        gate = tests_check(info) if tests_check else tests_gate(info, state_dir, pid_alive)
+    except Exception as e:
+        gate = Gate(9, "tests", UNKNOWN, _clean(f"{type(e).__name__}: {e}"))
+    return gates + [gate], info
+
+
+def _gate_branch_name(branch: str) -> Gate:
+    """The offline part of the real pr_state gate: the head branch must start with one of BRANCH_PREFIXES."""
+    if str(branch).startswith(BRANCH_PREFIXES):
+        return Gate(1, "branch_name", PASS, "head branch prefix ok")
+    return Gate(1, "branch_name", FAIL, f"head branch prefix not in {list(BRANCH_PREFIXES)}")
+
+
+def _gate_handoff_current(git: Callable) -> Gate:
+    """What CI's ``governance handoff --check`` decides, from the committed HEAD: SESSION_HANDOFF.md must equal the
+    handoff rendered from PROJECT_STATUS.json and ACTIVE_TASKS.json. UNKNOWN when anything cannot be read or rendered."""
+    try:
+        from governance import handoff as handoff_mod
+    except Exception as e:
+        return Gate(2, "handoff_current", UNKNOWN, _clean(f"governance handoff not importable: {type(e).__name__}"))
+    blobs: Dict[str, str] = {}
+    for name in ("PROJECT_STATUS.json", "ACTIVE_TASKS.json", "SESSION_HANDOFF.md"):
+        rc, out = git(["show", f"HEAD:{name}"])
+        if rc != 0:
+            return Gate(2, "handoff_current", UNKNOWN, f"{name} is not readable at HEAD")
+        blobs[name] = out.decode("utf-8", "replace")
+    try:
+        rendered = handoff_mod.render(json.loads(blobs["PROJECT_STATUS.json"]), json.loads(blobs["ACTIVE_TASKS.json"]))
+    except Exception as e:
+        return Gate(2, "handoff_current", UNKNOWN, _clean(f"cannot render the handoff: {type(e).__name__}"))
+    crlf, lf = chr(13) + chr(10), chr(10)    # the same normalisation as governance/cli.py _norm: only CRLF becomes LF
+    if blobs["SESSION_HANDOFF.md"].replace(crlf, lf) != rendered.replace(crlf, lf):
+        return Gate(2, "handoff_current", FAIL, "SESSION_HANDOFF.md is stale; run: python -B -m governance handoff --write")
+    return Gate(2, "handoff_current", PASS, "SESSION_HANDOFF.md matches the registry and status files")
+
+
+PREFLIGHT_GATES = ((1, "branch_name"), (2, "handoff_current"), (4, "scope"), (6, "secrets"), (7, "forbidden_files"), (8, "reserved"))
+
+
+def preflight(git: Callable, base: str = "main", lukas_word: str = "") -> Tuple[List[Gate], Dict[str, Any]]:
+    """The offline gates (branch name, handoff currency, scope, secrets, forbidden files, reserved paths) on the LOCAL branch against origin/<base>.
+
+    Needs no pull request, no gh, no lock, and changes neither the working tree nor any branch (like a dry run it runs
+    ``git fetch``, which only updates remote-tracking refs). It uses the same gate functions as a real evaluation, on the
+    committed HEAD (uncommitted changes are reported in ``info['dirty']`` and are NOT evaluated). A PASS here means those
+    gates would pass on the pushed head. CI, merge state and review need the pull request and are not checked.
+    Never raises: a failure to read git state turns every gate into UNKNOWN."""
+    info: Dict[str, Any] = {"head": "", "diff_sha": "", "branch": "", "dirty": False}
+
+    def unknown(msg: str) -> Tuple[List[Gate], Dict[str, Any]]:
+        return [Gate(n, nm, UNKNOWN, _clean(msg)) for n, nm in PREFLIGHT_GATES], info
+
+    try:
+        rc, out = git(["rev-parse", "HEAD"])
+        sha = out.decode("utf-8", "replace").strip()
+        if rc != 0 or not sha:
+            return unknown("cannot read HEAD")
+        rc, out = git(["rev-parse", "--abbrev-ref", "HEAD"])
+        branch = out.decode("utf-8", "replace").strip()
+        if rc != 0 or not branch or branch == "HEAD":
+            return unknown("detached HEAD: preflight needs a named branch")
+        info["head"], info["branch"] = sha, branch
+        rc, out = git(["--no-optional-locks", "status", "--porcelain"])
+        info["dirty"] = not (rc == 0 and not out.strip())   # a failing status counts as dirty: warn, never assume clean
+        ctx = _Ctx(pr={"headRefName": branch, "headRefOid": sha}, base=base, head_ref="HEAD")
+        try:
+            _collect_git(git, ctx.pr, base, ctx)
+        except Exception as e:
+            ctx.git_error = _clean(f"{type(e).__name__}: {e}")
+        info["diff_sha"] = ctx.diff_sha
+        if ctx.git_error:
+            return unknown(ctx.git_error)
+        owners: List[str] = []
+        checks = ((1, "branch_name", lambda: _gate_branch_name(branch)), (2, "handoff_current", lambda: _gate_handoff_current(git)),
+                  (4, "scope", lambda: _gate_scope(ctx, git, owners)), (6, "secrets", lambda: _gate_secrets(ctx)),
+                  (7, "forbidden_files", lambda: _gate_forbidden(ctx)),
+                  (8, "reserved", lambda: _gate_reserved(ctx, lukas_word)))
+        gates: List[Gate] = []
+        for num, name, fn in checks:
+            try:
+                gates.append(fn())
+            except Exception as e:
+                gates.append(Gate(num, name, UNKNOWN, _clean(f"{type(e).__name__}: {e}")))
+        return gates, info
+    except Exception as e:
+        return unknown(f"{type(e).__name__}: {e}")
 
 
 def render_table(gates: Sequence[Gate]) -> str:
@@ -787,10 +908,11 @@ def _record_event(store: Any, res: Result) -> None:
 def integrate(pr: int, *, yes: bool = False, base: str = "main", gh: Callable, git: Callable,
               state_dir: Optional[os.PathLike] = None, lock_timeout: float = DEFAULT_LOCK_TIMEOUT,
               clock: Callable[[], float] = time.time, lukas_word: str = "",
-              pid_alive: Optional[Callable[[int], bool]] = None) -> Result:
+              pid_alive: Optional[Callable[[int], bool]] = None,
+              tests_check: Optional[Callable[[Dict[str, Any]], Gate]] = None) -> Result:
     if lukas_word and not _LUKAS_WORD_RE.match(lukas_word):
         raise ValueError("--lukas-direct-word must be a GitHub issue or pull request comment URL")
-    gates, info = evaluate(pr, gh, git, base, lukas_word)
+    gates, info = _evaluate_all(pr, gh, git, base, lukas_word, state_dir, pid_alive, tests_check)
     res = Result(pr=pr, head=info["head"], gates=gates, diff_sha=info["diff_sha"], override=lukas_word)
     if not yes:
         res.note = "dry run: nothing changed"
@@ -810,7 +932,7 @@ def integrate(pr: int, *, yes: bool = False, base: str = "main", gh: Callable, g
         return res
     try:
         # final gate evaluation under the lock
-        gates, info = evaluate(pr, gh, git, base, lukas_word)
+        gates, info = _evaluate_all(pr, gh, git, base, lukas_word, state_dir, pid_alive, tests_check)
         res.gates, res.diff_sha = gates, info["diff_sha"]
         try:
             lock.heartbeat()
@@ -886,7 +1008,11 @@ def _merge(pr: int, res: Result, gh: Callable, base: str, heartbeat: Callable[[]
 def main(argv: Optional[Sequence[str]] = None, *, gh: Optional[Callable] = None, git: Optional[Callable] = None,
          out: Any = None) -> int:
     ap = argparse.ArgumentParser(prog="dev_supervisor.integrate", description=__doc__.split("\n\n")[0])
-    ap.add_argument("pr", type=int)
+    ap.add_argument("pr", type=int, nargs="?", help="pull request number (not used with --preflight)")
+    ap.add_argument("--preflight", action="store_true",
+                    help="evaluate only the offline gates (scope, secrets, forbidden files, reserved) on the local "
+                         "branch against origin/<base>; no pull request, no gh, no merge; changes no branch or file "
+                         "(the fetch only updates remote-tracking refs)")
     ap.add_argument("--yes", action="store_true", help="merge when every gate passes (default: dry run)")
     ap.add_argument("--repo", default=".", help="repository root (default: current directory)")
     ap.add_argument("--base", default="main")
@@ -899,6 +1025,20 @@ def main(argv: Optional[Sequence[str]] = None, *, gh: Optional[Callable] = None,
         ap.error("--lukas-direct-word must be a GitHub issue or pull request comment URL")
     out = out or sys.stdout
     root = Path(a.repo)
+    if a.preflight:
+        if a.pr is not None or a.yes:
+            ap.error("--preflight takes no pull request number and no --yes")
+        gates, info = preflight(git or real_git_runner(root), a.base, a.lukas_direct_word)
+        print(f"preflight {info['head'][:12] or '?'} branch {info['branch'] or '?'} diff {info['diff_sha'] or '?'}", file=out)
+        print(render_table(gates), file=out)
+        if info["dirty"]:
+            print("warning: uncommitted changes are NOT evaluated; commit first", file=out)
+        ok = bool(gates) and all(g.status == PASS for g in gates)
+        print("result: " + ("PREFLIGHT_PASS" if ok else "PREFLIGHT_FAIL") +
+              " (offline gates only; CI, merge state and review need the pull request)", file=out)
+        return 0 if ok else 1
+    if a.pr is None:
+        ap.error("a pull request number is required (or use --preflight)")
     res = integrate(a.pr, yes=a.yes, base=a.base, gh=gh or real_gh_runner(root), git=git or real_git_runner(root),
                     state_dir=a.state_dir, lukas_word=a.lukas_direct_word)
     print(f"PR #{res.pr} head {res.head[:12] or '?'} diff {res.diff_sha or '?'}", file=out)
