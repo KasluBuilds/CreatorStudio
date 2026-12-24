@@ -76,8 +76,6 @@ class EditorConfig:
             raise ValueError("0 < broll_min_s <= broll_max_s is required")
         if not 0 < self.title_s <= TITLE_MAX_S or not 0 < self.caption_max_s <= TITLE_MAX_S:
             raise ValueError(f"title_s and caption_max_s must be in (0, {TITLE_MAX_S:g}]")
-        if self.caption_min_s > self.caption_max_s:
-            raise ValueError("caption_min_s must not be longer than caption_max_s")
         if self.caption_max_chars < 10:
             raise ValueError("caption_max_chars must be at least 10")
         if not -60 <= self.music_gain_db <= -12:
