@@ -5,6 +5,7 @@ store; the wording is the reviewed one where a named person reviewed it, otherwi
 """
 from __future__ import annotations
 
+import json
 import math
 from fractions import Fraction
 from pathlib import Path
@@ -17,6 +18,7 @@ from media_analysis import pipeline as analysis
 from .config import ProductionConfig
 from .errors import NeedsInput
 
+CHOICE = "analysis/chosen_transcripts.json"
 AUDIO_ONLY_RATE = Fraction(25)      # frame grid for a sound-only source when no video sets one
 
 
@@ -86,12 +88,11 @@ def inventory(project: Project, cfg: ProductionConfig, extra_sources: list[dict]
 
 
 def transcripts(project: Project, cfg: ProductionConfig) -> dict:
-    """media id -> reviewed view of the newest transcript."""
+    """media id -> the transcript the understand stage chose, with a person's corrections applied."""
+    choice = json.loads((project.dir / CHOICE).read_text(encoding="utf-8"))
     ids = [i["id"] for i in dialogue_items(project, cfg)[0]]
-    out = {}
-    for t in analysis._load_all(project, ids)[0]:
-        out[t.original.media_id] = t
-    return out
+    return {t.original.media_id: t for t in analysis._load_all(project, ids)[0]
+            if choice.get(t.original.media_id) == t.original.transcript_id}
 
 
 def speaker_of(store, media_id: str, start_s: float, end_s: float) -> str | None:

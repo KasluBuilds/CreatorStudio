@@ -96,26 +96,35 @@ def _transcriber(ctx: Context):
     return None
 
 
-def _transcribe(ctx: Context, item: dict) -> None:
+def _transcribe(ctx: Context, item: dict) -> str:
+    """The id of the transcript to use for this recording. A saved transcript of the same file, or of the same engine version
+    (which names model and settings), is used again: recognition is slow and its result is write-once."""
     from media_analysis.transcription import load_transcript, save_transcript
-    file = ctx.cfg.transcripts.get(item["name"])
     folder = analysis.workspace(ctx.project) / "transcripts"
+    saved = [load_transcript(p) for p in sorted(folder.glob(f"{item['id']}.*.transcript.json"))]
+    file = ctx.cfg.transcripts.get(item["name"])
     if file:
         from transcription_engines import import_transcript
         t = import_transcript(file, item["id"], duration_s=(item["container"] or {}).get("duration_seconds"),
                               language=ctx.cfg.language)
-        saved = folder / f"{t.transcript_id}.transcript.json"       # the id contains the file's hash
-        if saved.exists() and load_transcript(saved).segments == t.segments:
-            return              # imported by an earlier run; only the import time in the provenance differs
-        ctx.op(f"import-transcript:{t.transcript_id}", f"import a transcript for {item['name']}",
-               lambda: save_transcript(folder, t))
-        return
+        if not any(x.transcript_id == t.transcript_id and x.segments == t.segments for x in saved):
+            ctx.op(f"import-transcript:{t.transcript_id}", f"import a transcript for {item['name']}",
+                   lambda: save_transcript(folder, t))
+        return t.transcript_id
     provider = _transcriber(ctx)
-    if provider is not None:
-        analysis.transcribe(ctx.project, item["id"], provider, language=ctx.cfg.language)
-    elif not list(folder.glob(f"{item['id']}.*.transcript.json")):
+    if provider is None:
+        if saved:
+            return max(saved, key=lambda t: t.provenance.created_at).transcript_id
         raise NeedsInput("NO_TRANSCRIPT", f"{item['name']} has no transcript and no speech engine is configured",
                          "set whisper_model (a local model file) or transcripts (an SRT, VTT or JSON file) in production.json")
+    for t in saved:
+        p = t.provenance
+        if (p.engine, p.version, t.requested_language) == (provider.name, provider.version, ctx.cfg.language):
+            return t.transcript_id
+    t = analysis.transcribe(ctx.project, item["id"], provider, language=ctx.cfg.language)["transcript"]
+    for w in (getattr(provider, "last_run", None) or {}).get("warnings", ()):
+        ctx.warn(f"speech recognition of {item['name']}: {json.dumps(w, ensure_ascii=False)}")
+    return t.transcript_id
 
 
 def understand(ctx: Context) -> StageResult:
@@ -124,11 +133,13 @@ def understand(ctx: Context) -> StageResult:
     chosen, notes = M.dialogue_items(ctx.project, ctx.cfg)
     for n in notes:
         ctx.warn(n)
+    used = {}
     for item in chosen:
         analysis.analyze_audio(ctx.project, item["id"])
         if item["video"]:
             analysis.detect_scenes(ctx.project, item["id"], FfmpegSceneDetector())
-        _transcribe(ctx, item)
+        used[item["id"]] = _transcribe(ctx, item)
+    ctx.write_json(M.CHOICE, used)
     segs = M.segments(ctx.project, ctx.cfg)
     if not segs:
         raise NeedsInput("NO_SPEECH_FOUND", "the transcript is empty", "check the recording's sound and the language setting")
@@ -147,7 +158,7 @@ def understand(ctx: Context) -> StageResult:
     analysis.prepare_dna_handoff(ctx.project, media_ids=ids)
     ctx.write_json("analysis/content_map.json", {
         "segments": segs, "notes": ctx.notes, "sources": [{"id": i["id"], "name": i["name"]} for i in chosen]})
-    return StageResult((*analysis.outputs(ctx.project), "analysis/content_map.json"),
+    return StageResult((*analysis.outputs(ctx.project), "analysis/content_map.json", M.CHOICE),
                        f"{len(chosen)} recording(s), {len(segs)} transcript segments, {len(segs) - unknown} with a known speaker, "
                        f"{len(segs) - raw} reviewed")
 
