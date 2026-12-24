@@ -1,4 +1,4 @@
-"""Command line: `python -B -m transcription_engines transcribe|import|evaluate ...` (run from `orchestrator/`)."""
+"""Command line: `python -B -m transcription_engines transcribe|engines|import|evaluate ...` (run from `orchestrator/`)."""
 from __future__ import annotations
 
 import argparse
@@ -10,6 +10,7 @@ from media_analysis.models import MediaAnalysisError, atomic_write_json, read_js
 from media_analysis.transcription import Transcript, load_transcript, save_transcript
 
 from .errors import EngineError
+from .external import ExternalProvider, discover, load_engine_file
 from .evaluate import evaluate, format_table
 from .ffmpeg_whisper import FfmpegWhisperProvider, transcribe_wav
 from .subtitles import export_transcript, import_transcript, to_srt, to_vtt
@@ -41,16 +42,35 @@ def _store(transcript: Transcript, out: Path, run: dict | None = None) -> None:
 
 def _transcribe(args) -> int:
     wav = Path(args.wav)
-    provider = FfmpegWhisperProvider(args.model, args.language, use_gpu=args.gpu)
-    transcript = transcribe_wav(provider, wav, _media_id(args, wav))
+    if args.engine:
+        if args.gpu:
+            raise EngineError("BAD_SETTING", "--gpu belongs to --model; an engine file has its own options")
+        provider = ExternalProvider(load_engine_file(args.engine))
+        language = None if args.language == "auto" else args.language
+    else:
+        provider, language = FfmpegWhisperProvider(args.model, args.language, use_gpu=args.gpu), None
+    transcript = transcribe_wav(provider, wav, _media_id(args, wav), language=language)
     run = provider.last_run
     _store(transcript, Path(args.out), run)
     memory = f", peak memory {run['peak_memory_bytes'] / 2**20:.0f} MB" if run["peak_memory_bytes"] else ""
     print(f"{len(transcript.segments)} segments, unverified. {run['audio_s']:.1f} s of audio in {run['runtime_s']:.1f} s "
           f"(real-time factor {run['real_time_factor']:.3f}){memory}")
     for w in run["warnings"]:
-        print(f"  check {w['start_s']:.1f} s {w['code']}: {w['message']}" + (f": {w['text']!r}" if w["text"] else ""))
+        at = f"{w['start_s']:.1f} s " if type(w.get("start_s")) in (int, float) else ""
+        print(f"  check {at}{w.get('code', '')}: {w.get('message', '')}" + (f": {w['text']!r}" if w.get("text") else ""))
     return 0
+
+
+def _engines(args) -> int:
+    rows = discover([ExternalProvider(load_engine_file(f)) for f in args.engine_file])
+    for r in rows:
+        if not r["available"]:
+            print(f"{r['name']}: NOT AVAILABLE - {r['reason']}")
+            continue
+        extras = [t for t, on in (("word times", r["word_timestamps"]), ("speakers", r["speaker_labels"])) if on]
+        print(f"{r['name']} {r['version']}: {', '.join(r['languages']) or 'no language listed'}"
+              + (f" (varieties: {', '.join(r['varieties'])})" if r["varieties"] else "") + f"; {', '.join(extras) or 'segments only'}")
+    return 0 if all(r["available"] for r in rows) else 1
 
 
 def _import(args) -> int:
@@ -111,9 +131,13 @@ def main(argv: list[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     t = commands.add_parser("transcribe", help="recognise the speech in a PCM WAV file with a local whisper.cpp model")
     t.add_argument("wav")
-    t.add_argument("--model", required=True, help="a whisper.cpp model file (ggml-*.bin)")
+    source = t.add_mutually_exclusive_group(required=True)
+    source.add_argument("--model", help="a whisper.cpp model file (ggml-*.bin)")
+    source.add_argument("--engine", help="the engine file of an engine from another project (ENGINE_PROTOCOL.md)")
     t.add_argument("--language", default="auto", help="for example hr or en; default: detected for every chunk")
     t.add_argument("--gpu", action="store_true", help="let whisper.cpp use the graphics card")
+    e = commands.add_parser("engines", help="ask engines of other projects what they can do now")
+    e.add_argument("engine_file", nargs="+")
     i = commands.add_parser("import", help="take over an SRT, WebVTT or whisper JSON file")
     i.add_argument("file")
     i.add_argument("--duration", type=float, help="length of the recording in seconds, to check the times")
@@ -132,7 +156,7 @@ def main(argv: list[str] | None = None) -> int:
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
     try:
-        return {"transcribe": _transcribe, "import": _import, "evaluate": _evaluate}[args.command](args)
+        return {"transcribe": _transcribe, "engines": _engines, "import": _import, "evaluate": _evaluate}[args.command](args)
     except MediaAnalysisError as exc:
         print(f"error: {exc}", file=sys.stderr)
     except OSError as exc:

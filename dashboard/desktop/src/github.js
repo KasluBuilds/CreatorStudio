@@ -127,4 +127,36 @@ async function fetchLatestRelease(fetchFn) {
   }
 }
 
-module.exports = { REPO, REPO_URL, GitHubError, parseInfoRefs, fetchRefs, fetchRefsViaGit, fetchRefsViaApi, fetchFile, fetchLatestRelease, safePath, request };
+const MAX_PULLS = 30;
+
+/** Newest open pull requests { list: [{ number, title, url, sha }], more }, or null when GitHub does not answer: it is an extra, not a need. */
+async function fetchOpenPulls(fetchFn, limit = MAX_PULLS) {
+  try {
+    const { res, status } = await request(fetchFn, `https://api.github.com/repos/${REPO.owner}/${REPO.name}/pulls?state=open&per_page=${limit}`,
+      { headers: { Accept: 'application/vnd.github+json' }, retries: 0 });
+    if (status === 404) return null;
+    const list = await res.json();
+    if (!Array.isArray(list)) return null;
+    const own = list.filter((p) => p && Number.isInteger(p.number) && p.head && /^[0-9a-f]{40}$/.test(p.head.sha || '')
+      && p.head.repo && p.head.repo.full_name === `${REPO.owner}/${REPO.name}`)
+      .map((p) => ({ number: p.number, title: String(p.title || ''), url: `${REPO_URL}/pull/${p.number}`, sha: p.head.sha }));
+    return { list: own, more: list.length >= limit };
+  } catch (err) {
+    return null;
+  }
+}
+
+/** The commit a pull request's branch started from (its merge base with main), or null when GitHub does not say. */
+async function fetchMergeBase(fetchFn, main, sha) {
+  try {
+    const { res, status } = await request(fetchFn, `https://api.github.com/repos/${REPO.owner}/${REPO.name}/compare/${main}...${sha}?per_page=1`,
+      { headers: { Accept: 'application/vnd.github+json' }, retries: 0 });
+    if (status === 404) return null;
+    const j = await res.json();
+    return j && j.merge_base_commit && /^[0-9a-f]{40}$/.test(j.merge_base_commit.sha || '') ? j.merge_base_commit.sha : null;
+  } catch (err) {
+    return null;
+  }
+}
+
+module.exports = { fetchOpenPulls, fetchMergeBase, REPO, REPO_URL, GitHubError, parseInfoRefs, fetchRefs, fetchRefsViaGit, fetchRefsViaApi, fetchFile, fetchLatestRelease, safePath, request };
