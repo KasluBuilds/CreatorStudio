@@ -114,6 +114,8 @@ def _transcribe(ctx: Context, item: dict) -> str:
         from transcription_engines import import_transcript
         t = import_transcript(file, item["id"], duration_s=(item["container"] or {}).get("duration_seconds"),
                               language=ctx.cfg.language)
+        if "warning(s)" in t.provenance.notes:
+            ctx.warn(f"transcript of {item['name']}: {t.provenance.notes}")
         if not any(x.transcript_id == t.transcript_id and x.segments == t.segments for x in saved):
             ctx.op(f"import-transcript:{t.transcript_id}", f"import a transcript for {item['name']}",
                    lambda: save_transcript(folder, t))
