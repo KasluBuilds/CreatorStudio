@@ -15,7 +15,7 @@ from .errors import ConfigError
 USED = "production_used.json"
 SUPERSEDED = "superseded"
 # The settings each stage reads. Together they name every setting (test_production checks that).
-READS = {"understand": ("language", "whisper_model", "transcripts", "dialogue_sources"),
+READS = {"understand": ("language", "speech_engines", "whisper_model", "transcripts", "dialogue_sources"),
          "research": ("research_topic", "research_questions", "audience"),
          "creative_plan": ("central_idea", "audience_promise", "judged_by", "annotations", "dna_store", "width", "height"),
          "asset_acquisition": ("asset_library", "asset_attestations", "external_assets", "private_terms"),
@@ -23,7 +23,7 @@ READS = {"understand": ("language", "whisper_model", "transcripts", "dialogue_so
          "resolve_assembly": ("resolve_project", "resolve_create_project", "resolve_output_dir"),
          "review_iteration": ("max_qc_rounds",),
          "short_form": ("shorts",)}
-FILES = ("transcripts", "annotations", "asset_attestations")
+FILES = ("speech_engines", "transcripts", "annotations", "asset_attestations")
 DELIVERIES = (("long_form_delivery", ("final_exports/long_form.mp4", "final_exports/delivery.json")),
               ("short_form", ("short_form",)), ("completion", ("REPORT.md",)))
 
@@ -35,7 +35,7 @@ def _print_of(cfg: ProductionConfig, stage: str) -> dict:
     for name in READS[stage]:
         value = data[name]
         if name in FILES and value:
-            paths = value.values() if isinstance(value, dict) else [value]
+            paths = value.values() if isinstance(value, dict) else value if isinstance(value, list) else [value]
             value = [value, [hashlib.sha256(Path(p).read_bytes()).hexdigest() if Path(p).is_file() else None for p in paths]]
         out[name] = value
     return json.loads(json.dumps(out))

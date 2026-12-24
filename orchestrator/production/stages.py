@@ -9,6 +9,7 @@ import hashlib
 import json
 import shutil
 from dataclasses import replace
+from functools import lru_cache
 from pathlib import Path
 
 from creator_state import ingest
@@ -98,13 +99,25 @@ def ingest_stage(ctx: Context) -> StageResult:
 def _transcriber(ctx: Context):
     if ctx.services.transcriber is not None:
         return ctx.services.transcriber
-    if ctx.cfg.whisper_model:
-        from transcription_engines import FfmpegWhisperProvider
-        return FfmpegWhisperProvider(ctx.cfg.whisper_model, language=ctx.cfg.language or "auto")
-    return None
+    from transcription_engines import EngineError, ExternalProvider, FfmpegWhisperProvider, choose, load_engine_file
+    try:
+        engines = [ExternalProvider(load_engine_file(f)) for f in ctx.cfg.speech_engines]
+        if ctx.cfg.whisper_model:
+            engines.append(FfmpegWhisperProvider(ctx.cfg.whisper_model, language=ctx.cfg.language or "auto"))
+        if not engines:
+            return None
+        engine, passed = choose(engines, ctx.cfg.language)
+    except EngineError as exc:
+        raise NeedsInput("NO_SPEECH_ENGINE", str(exc), "correct speech_engines or whisper_model in production.json, "
+                         "or give a finished transcript in transcripts") from exc
+    for why in passed:
+        ctx.warn(f"speech engine passed over, {engine.name} is used instead: {why}")
+    if engine.kind != "ml":
+        ctx.warn(f"speech engine {engine.name} is a stand-in: its words were not recognised from the recording")
+    return engine
 
 
-def _transcribe(ctx: Context, item: dict) -> str:
+def _transcribe(ctx: Context, item: dict, engine) -> str:
     """The id of the transcript to use for this recording. A saved transcript of the same file, or of the same engine version
     (which names model and settings), is used again: recognition is slow and its result is write-once."""
     from media_analysis.transcription import load_transcript, save_transcript
@@ -121,12 +134,12 @@ def _transcribe(ctx: Context, item: dict) -> str:
             ctx.op(f"import-transcript:{t.transcript_id}", f"import a transcript for {item['name']}",
                    lambda: save_transcript(folder, t))
         return t.transcript_id
-    provider = _transcriber(ctx)
+    provider = engine()
     if provider is None:
         if saved:
             return max(saved, key=lambda t: t.provenance.created_at).transcript_id
         raise NeedsInput("NO_TRANSCRIPT", f"{item['name']} has no transcript and no speech engine is configured",
-                         "set whisper_model (a local model file) or transcripts (an SRT, VTT or JSON file) in production.json")
+                         "set speech_engines (engine files), whisper_model (a local model file) or transcripts (an SRT, VTT or JSON file) in production.json")
     for t in saved:
         p = t.provenance
         if (p.engine, p.version, t.requested_language) == (provider.name, provider.version, ctx.cfg.language):
@@ -147,12 +160,12 @@ def understand(ctx: Context) -> StageResult:
                          "use the exact file names of the recordings in transcripts")
     for n in notes:
         ctx.warn(n)
-    used = {}
+    used, engine = {}, lru_cache(None)(lambda: _transcriber(ctx))      # chosen once, and only when a recording needs it
     for item in chosen:
         analysis.analyze_audio(ctx.project, item["id"])
         if item["video"]:
             analysis.detect_scenes(ctx.project, item["id"], FfmpegSceneDetector())
-        used[item["id"]] = _transcribe(ctx, item)
+        used[item["id"]] = _transcribe(ctx, item, engine)
     ctx.write_json(M.CHOICE, used)
     segs = M.segments(ctx.project, ctx.cfg)
     if not segs:

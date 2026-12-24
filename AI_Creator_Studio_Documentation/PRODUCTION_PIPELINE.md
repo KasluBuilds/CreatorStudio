@@ -29,7 +29,8 @@ python -B -m production status <slug>
 
 | Code | Question |
 |---|---|
-| `NO_TRANSCRIPT` | Set `whisper_model=<local model file>`, or `transcripts={"clip.mp4": "clip.srt"}`. Which engine the project should use is still open (Q11). |
+| `NO_SPEECH_ENGINE` | A configured engine cannot run; the message names the reason of each. |
+| `NO_TRANSCRIPT` | Set `speech_engines=["jarvis.engine.json"]` for an engine of another project (`orchestrator/transcription_engines/ENGINE_PROTOCOL.md`), `whisper_model=<local model file>`, or `transcripts={"clip.mp4": "clip.srt"}`. Croatian recognition is to come from the J.A.R.V.I.S. project; it does not exist yet. The first engine that can run is used, and the report names those passed over. |
 | `SPEAKER_UNKNOWN` | Who speaks? Only a person may say so, and nothing counts as the creator's words before that. |
 | `STORY_NOT_PLANNABLE` | The planner found no moment to build on. Fill in a copy of `analysis/moments-to-mark.json` and set `annotations=<file>`. A Claude session may propose the marks with `annotator` set to `model:<name>`; the pipeline itself calls no language model. |
 | `RESOLVE_UNCERTAIN` | A Resolve step may or may not have happened. Look, record the answer, then continue. It is never repeated blindly. |

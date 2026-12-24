@@ -23,7 +23,8 @@ BACKENDS = ("local", "resolve")
 class ProductionConfig:
     backend: str = "local"                      # "local" = ffmpeg render, no Resolve timeline; "resolve" = Resolve timeline
     language: str | None = None                 # spoken language ("hr", "en"); None lets the engine detect it
-    whisper_model: str | None = None            # path of a local ggml model file
+    speech_engines: tuple[str, ...] = ()        # engine files of outside engines (ENGINE_PROTOCOL.md), first choice first
+    whisper_model: str | None = None            # path of a local ggml model file; used when no engine above can run
     transcripts: Mapping[str, str] = field(default_factory=dict)   # media file name -> SRT/VTT/JSON to import instead
     dialogue_sources: tuple[str, ...] = ()      # media file names that carry the story; empty = every video with sound
     width: int | None = None                    # long-form frame; None = the first dialogue video's size
@@ -64,7 +65,7 @@ class ProductionConfig:
         if not isinstance(self.transcripts, Mapping) or not all(
                 isinstance(k, str) and isinstance(v, str) for k, v in self.transcripts.items()):
             raise ConfigError("transcripts must map a media file name to a transcript file")
-        for n in ("dialogue_sources", "research_questions", "private_terms"):
+        for n in ("speech_engines", "dialogue_sources", "research_questions", "private_terms"):
             v = getattr(self, n)
             if isinstance(v, str) or not all(isinstance(x, str) for x in v):
                 raise ConfigError(f"{n} must be a list of texts")

@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from creator_state.project import Project
 from creator_state.schema import STAGE_IDS
 from production import ConfigError, NeedsInput, ProductionConfig, StageFailed, changes, cli, config, run, runner, stages
-from production.context import StageResult
+from production.context import Context, Services, StageResult
 from production.material import speech_span
 
 
@@ -293,6 +293,39 @@ class CliTests(RunnerCase):
 
     def test_only_a_person_can_say_who_speaks(self):
         self.assertEqual(self.cli("attribute", "synthetic", "--all", "--by", "model:claude")[0], 1)
+
+
+class SpeechEngineTests(RunnerCase):
+    """Engines are real child processes that only answer what they can do."""
+
+    def engine(self, name, **caps):
+        script = self.root / "engine.py"
+        script.write_text("import sys; print(sys.argv[1])", encoding="utf-8")
+        answer = {"protocol": "creatorstudio-transcription/1", "version": "1", "available": True, "languages": ["hr"], **caps}
+        f = self.root / f"{name}.engine.json"
+        f.write_text(json.dumps({"protocol": "creatorstudio-transcription/1", "name": name,
+                                 "command": [sys.executable, "-I", str(script), json.dumps(answer)]}), encoding="utf-8")
+        return str(f)
+
+    def choose(self, *files, **settings):
+        ctx = Context(self.project, ProductionConfig(speech_engines=files, language="hr", **settings), Services(), "understand")
+        return stages._transcriber(ctx), ctx.notes
+
+    def test_the_first_engine_that_can_run_is_used_and_the_fallback_is_named(self):
+        engine, notes = self.choose(self.engine("jarvis", available=False, reason="not built yet"), self.engine("second"))
+        self.assertEqual((engine.name, len(notes)), ("second", 1))
+        self.assertIn("jarvis", notes[0])
+        self.assertIn("not built yet", notes[0])
+        self.assertEqual(self.choose(self.engine("jarvis"))[1], [])
+        self.assertIn("stand-in", self.choose(self.engine("fake", synthetic=True))[1][0])
+
+    def test_no_usable_engine_is_a_question(self):
+        for files, settings in (([self.engine("english", languages=["en"])], {}), ([str(self.root / "missing.json")], {}),
+                                ([], {"whisper_model": str(self.root / "missing.bin")})):
+            with self.subTest(files=files), self.assertRaises(NeedsInput) as cm:
+                self.choose(*files, **settings)
+            self.assertEqual(cm.exception.code, "NO_SPEECH_ENGINE")
+        self.assertIsNone(self.choose()[0])
 
 
 if __name__ == "__main__":
