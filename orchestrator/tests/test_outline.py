@@ -68,6 +68,8 @@ class BuildTests(unittest.TestCase):
         o, _ = build_outline("x", [Q1], reading=many, language="en", checked={"s-1": "human:Ana"})
         self.assertEqual(set(o.sections[1].facts), {f"s-{i}" for i in range(1, 11)})
         self.assertEqual({f.id for f in o.facts}, set(o.sections[1].facts))
+        twice = {**many, "differences": [{"first": "s-1", "second": "s-10"}, {"first": "s-1", "second": "s-10"}]}      # an amount and a denial
+        self.assertEqual(build_outline("x", [Q1], reading=twice, language="en")[0].sections[1].facts.count("s-10"), 1)
 
     def test_a_reading_about_the_topic_only(self):
         only = {"questions": [], "statements": [statement(1, "Oyster mushrooms grow on straw.", [0])], "differences": []}
@@ -101,7 +103,8 @@ class CheckTests(unittest.TestCase):
             self.assertTrue(reads_like_a_line(text), text)
             o = Outline("t", "", (Section("a", "hook", text),))
             self.assertIn("WRITES_DIALOGUE", codes(check(o), "error"))
-        for text in (Q1, "The first harvest you had, and what went wrong", "Show the word \"mycelium\" on the bucket", "Reci gledatelju što je micelij", "What will we see after a week?", "What people today think we eat"):
+        for text in (Q1, "The first harvest you had, and what went wrong", "Show the word \"mycelium\" on the bucket", "Reci gledatelju što je micelij", "What will we see after a week?", "What people today think we eat",
+                     "Today we measured 20 °C in the cellar", "Show it: How do I start so that I'll see mushrooms in a week", "Danas je bilo 20 °C, a sutra ćemo mjeriti opet"):
             self.assertFalse(reads_like_a_line(text), text)
         for lang in ("en", "hr"):
             o, findings = build_outline("gljive", [Q1], reading=None, language=lang)
