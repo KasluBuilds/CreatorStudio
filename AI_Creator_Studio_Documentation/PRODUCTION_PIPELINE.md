@@ -62,6 +62,10 @@ python -B -m production status <slug>
 - Without them everything the creator said is kept in recording order, and only measured dead air and exact restarts are removed. Word heuristics alone may not throw speech away.
 - Words are never written or reordered inside a sentence. Captions quote the transcript, and the report says how many lines nobody has reviewed.
 
+## Pictures from outside
+
+`external_assets=true` lets the asset stage search Wikimedia Commons with the topic words of a need; put names that must not leave the computer into `private_terms`. A downloaded file stays in quarantine and out of the video. `assets/need_outcomes.json` holds a form for it: a named person confirms the licence, the file is given as `asset_attestations=<file>`, and the asset stage is reopened. Without this setting nothing is searched outside. A `research_topic` is sent to the research services; without a topic nothing is.
+
 ## Settings
 
 `Projects/<slug>/production.json`, changed with `production set <slug> key=value`. Unknown keys and wrong types are refused. The full list with defaults is `ProductionConfig` in `orchestrator/production/config.py`.

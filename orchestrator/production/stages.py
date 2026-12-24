@@ -223,10 +223,14 @@ def asset_acquisition(ctx: Context) -> StageResult:
     needs = ctx.read_json(NEEDS)
     c = ctx.cfg
     tl = ctx.read_json(DRAFT)["timeline"]
+    providers = ctx.services.asset_providers
+    if c.external_assets and not providers:
+        from asset_sources import HttpsTransport, WikimediaCommonsProvider
+        providers = (WikimediaCommonsProvider(HttpsTransport()),)
     size = (1920, 1080) if tl["width"] >= tl["height"] else (1080, 1920)     # graphics are drawn large and fitted
     res = ctx.op("resolve-needs", f"find or make {len(needs)} asset(s)",
                  lambda: resolve_needs(needs, workdir=ctx.path("assets/files/x").parent, library=c.asset_library,
-                                       providers=ctx.services.asset_providers, attestations=c.asset_attestations,
+                                       providers=providers, attestations=c.asset_attestations, private_terms=c.private_terms,
                                        allow_external=c.external_assets, size=size,
                                        frame_rate=(tl["frame_rate"]["num"], tl["frame_rate"]["den"])))
     ctx.write_json(MANIFEST, res.manifest)

@@ -40,7 +40,8 @@ class ProductionConfig:
     dna_store: str | None = None                # Creator DNA store directory (read only)
     asset_library: str | None = None            # folder with the creator's own reusable media
     asset_attestations: str | None = None       # JSON file with human rights attestations
-    external_assets: bool = False               # allow downloading candidates into quarantine
+    external_assets: bool = False               # search Wikimedia Commons and download candidates into quarantine
+    private_terms: tuple[str, ...] = ()         # names that must never appear in an outside asset search
     max_qc_rounds: int = 3                      # review renders at most, the first one included
     resolve_project: str | None = None          # backend "resolve": the Resolve project to build in
     resolve_create_project: bool = False        # allow creating that project when it does not exist
@@ -63,7 +64,7 @@ class ProductionConfig:
         if not isinstance(self.transcripts, Mapping) or not all(
                 isinstance(k, str) and isinstance(v, str) for k, v in self.transcripts.items()):
             raise ConfigError("transcripts must map a media file name to a transcript file")
-        for n in ("dialogue_sources", "research_questions"):
+        for n in ("dialogue_sources", "research_questions", "private_terms"):
             v = getattr(self, n)
             if isinstance(v, str) or not all(isinstance(x, str) for x in v):
                 raise ConfigError(f"{n} must be a list of texts")
