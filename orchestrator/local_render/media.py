@@ -17,7 +17,7 @@ from .model import RenderError
 # runner(argv, timeout_s, cwd) -> (return code, stdout, stderr); may raise subprocess.TimeoutExpired or OSError
 Runner = Callable[[list, float, "str | None"], tuple]
 PROBE_TIMEOUT_S = 300
-RATE_TOLERANCE = Fraction(1, 1000)
+RATE_TOLERANCE = Fraction(1, 2500)            # tells 29.97 from 30 (1/1001 apart)
 # Formats that are really scripts naming other files. Only the hashed source itself may be read.
 SCRIPT_FORMATS = {"hls", "concat", "dash", "imf", "sdp", "webm_dash_manifest"}
 _ALPHA = re.compile(r"^(yuva|gbrap|rgba|bgra|argb|abgr|ya\d|pal8|ayuv|vuya)")
@@ -77,8 +77,9 @@ class Tools:
 
 @dataclass(frozen=True)
 class SourceMedia:
-    """What the file itself says. Times are seconds after the start of the container."""
+    """What the file itself says. Stream starts are seconds after `container_start`, the file's lowest timestamp."""
     path: str
+    container_start: Fraction = Fraction(0)
     video: int | None = None                 # stream indices
     audio: int | None = None
     video_start: Fraction = Fraction(0)
@@ -124,7 +125,9 @@ def probe_source(tools: Tools, sid: str, path: str, *, rate: Fraction, still: bo
         if need and stream is None:
             raise RenderError("SOURCE_STREAM_MISSING", f"{what} has no {kind} stream, the plan uses one")
     base = _frac(fmt.get("start_time"))
-    media = dict(path=path, seek_margin=0 if names & {"mov", "mp4", "matroska", "webm", "avi"} else 3)
+    # Formats without an index are entered at the next keyframe AFTER the position asked for, so ask much earlier.
+    media = dict(path=path, container_start=base,
+                 seek_margin=0 if names & {"mov", "mp4", "matroska", "webm", "avi"} else 12)
     if a is not None:
         media.update(audio=a["index"], audio_start=_frac(a.get("start_time"), base) - base,
                      channels=int(a.get("channels") or 2))
