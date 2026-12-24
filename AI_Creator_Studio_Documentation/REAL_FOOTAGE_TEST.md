@@ -1,6 +1,7 @@
 # First controlled test on real footage
 
-**Status: NOT RUN.** Everything so far ran on generated media. This is a small step before `FIRST_REAL_VIDEO_CHECKLIST.md` and does not
+**Status: NOT RUN.** The production pipeline has only run on generated media. (Ingestion and shot detection ran once on one
+real file in November 2026; that result has not been reviewed.) This is a small step before `FIRST_REAL_VIDEO_CHECKLIST.md` and does not
 replace it. It needs one recording made for this test and Lukas's clear permission for exactly that file. Older recordings
 (`MVI_0879.MOV`, `MVI_0890.MOV`) are not used.
 
@@ -59,5 +60,5 @@ Stop and report at any `VARIABLE_FRAME_RATE`, changed original or blocked stage.
 
 ## Known weak spots to look at
 
-Croatian recognition; one speaker is assumed unless stated; shorts are framed around the middle or a given position, not a detected face, or around the moving place when the camera stands still;
+Croatian recognition; `attribute --all` makes every line yours, so somebody else's words must be marked first; shorts are framed around the middle or a given position, not a detected face, or around the moving place when the camera stands still;
 a restart in the middle of a line is only suggested; quality control of a 10-minute 1080p video takes minutes.

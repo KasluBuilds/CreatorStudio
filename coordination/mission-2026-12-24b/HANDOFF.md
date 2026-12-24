@@ -1,26 +1,30 @@
 # Handoff of the continuation mission, 2026-12-24
 
 Labels: **implemented** (code with unit tests), **integrated** (runs inside the pipeline on generated media), **live** (used with the real service or
-tool), **simulated** (a stand-in took part), **blocked** or **waiting** (needs Lukas). Nothing is VERIFIED and nothing has seen real footage.
+tool), **simulated** (a stand-in took part), **blocked** or **waiting** (needs Lukas). Nothing of this mission is VERIFIED,
+and the pipeline has not run on real footage. (Ingestion and shot detection ran once on one real file in November 2026; Lukas has not reviewed that yet.)
 
 ## In one paragraph
 
-One command turns a folder of footage into a checked long video and shorts, and a named person only has to say who speaks. That works on generated
-recordings from 12 seconds to 10 minutes. How good the result is on a real recording is unknown, because none was used.
+One command turns a folder of footage into a checked long video, and into shorts when an idea has a hook and a payoff (the 10-minute run made none). It needs
+a speech engine or a transcript, a named person who says who speaks, and marks for the important moments when the words do not show them; then it stops
+and asks. That works on generated recordings from 12 seconds to 10 minutes. How good the result is on a real recording is unknown, because none was used.
 
 ## The twenty points
 
-1. **Head of `main`:** see `git log -1 origin/main`. The tested state is `1b98ef1`; after it came #286, #287, status records and this record.
-2. **Merged:** #266, #273 to #288 (see the log in `MISSION.md`) and the pull request of this record.
-3. **Open:** #34 (another session's Creator DNA core) and #31 (rules for ChatGPT). Neither was touched.
+1. **Head of `main`:** see `git log -1 origin/main`. The tested state is `1b98ef1`; after it came #286 and #287. The status records are #288, merged after this record.
+2. **Merged:** #266, #273 to #287 (see the log in `MISSION.md`) and #289, this record. After it, if their gates pass: #288 (status records), #290 and #291 (one README
+   sentence each) and small pull requests that close finished tasks. `gh pr list` shows what is still open.
+3. **Open and not of this mission:** #34 (another session's Creator DNA core) and #31 (rules for ChatGPT). Neither was touched.
 4. **Branches and worktrees:** 169 worktrees and about 200 remote branches, nearly all from earlier missions. None was deleted, the 14 older ones with
    uncommitted files are unchanged. This mission's worktrees: `t-prd-001-*`, `t-prd-002-*`, `t-prd-003-*`, `t-dev-079-*`, `t-dsh-003-*`,
    `t-rsr-003-*`, `t-scr-001-*`, `t-dna-003-*`, `t-sfe-001-*`, `t-qc-001-*`, `t-edt-003-*`, `t-trn-001-*`; all clean and pushed.
 5. **43.0 % against 58.5 %:** the same calculation on an old and on an updated record. Orbit was right about the record; the record was old (`MISSION.md`).
-6. **Progress now:** recorded 67.1 % implementation and 26.4 % verification. The rule counts every started milestone as one half, which is generous. The
+6. **Progress now:** 67.1 % implementation and 26.4 % verification as soon as #288 is merged; until then `main` records 58.5 % and 20.9 %. The rule counts every started milestone as one half, which is generous. The
    independent review with a finer scale gives **55.7 %** (`PROGRESS_REVIEW.md`). Operational: 0 of 29 milestones.
 7. **Pipeline:** integrated, on `main` (#285, #286). Eleven stages, resuming after a crash, redoing what a changed setting affects, precise questions to a
-   person, report with every omitted sentence. Guide: `AI_Creator_Studio_Documentation/PRODUCTION_PIPELINE.md`. Backend `resolve`: simulated only.
+   person, a report that names the creator's sentences that were left out (a removed first take by its place only; of other people's lines up to 40, the rest in
+   `content_map.json`). After a crash `.production.lock` may have to be deleted by hand; the message says so. Recordings with sound only are refused. Guide: `AI_Creator_Studio_Documentation/PRODUCTION_PIPELINE.md`. Backend `resolve`: simulated only.
 8. **Captions and quality control:** short caption fragments are joined (#274); false alarms on long videos are gone (#266). The 10-minute recording that was
    refused before passed in the first round, with 19 minor remarks.
 9. **Supervisor:** `dev_supervisor orchestrate` (#281) takes several tasks through selection, worktree, worker, tests, review, merge and closing, with bounded
@@ -41,7 +45,7 @@ recordings from 12 seconds to 10 minutes. How good the result is on a real recor
     One further run used everything at once (local recognition of a synthetic voice, live research, outline, preferences, shorts): 4 min 18 s, quality
     control passed, one long video and one short.
 17. **Live and simulated:** live were ffmpeg, the local recogniser, Wikipedia, Crossref and Europe PMC, and GitHub. Simulated: Resolve in the pipeline,
-    provider errors, workers of the Supervisor test. Not used: real footage, paid services, Croatian speech.
+    provider errors, workers of the Supervisor test. Not used in this mission: real footage, paid services, Croatian speech.
 18. **Waiting for Lukas:** see below.
 19. **Remaining work:** see below.
 20. **Commands to continue:** see below.
@@ -79,6 +83,6 @@ A new Claude session: "Read `SESSION_HANDOFF.md` and `coordination/mission-2026-
 
 ## How close is it to a genuinely good video from one request?
 
-The way from footage to a clean, captioned, technically checked video is complete for simple talking videos. The judgement is not: which moments matter
+The way from footage to a clean, captioned, technically checked video works for simple generated talking videos. The judgement is weak: which moments matter
 is decided by simple word rules or by a person's marks, and nobody has judged a result. Expect a usable first cut of a talking video that needs a person's eye,
 not a finished video from a single request. B-roll, humour, pacing by feeling and Croatian speech are the largest gaps.

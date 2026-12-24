@@ -84,4 +84,4 @@ the question and continue.
 
 ## 5. Stop at once when
 
-the open project is not a new `CS_...` project; a media path outside `$out` appears; Resolve shows a dialogue; or a check of part A fails.
+after `CS_LIVE_...` was created, the open project is another one (before that, and after part A, `MCP_COMPATIBILITY_TEST` is open, which is right); a media path outside `$out` appears; Resolve shows a dialogue; or a check of part A fails.

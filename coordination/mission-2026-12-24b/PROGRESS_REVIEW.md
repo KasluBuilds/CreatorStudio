@@ -63,7 +63,7 @@ worked with the real tool or service in its real place. Operational: real footag
 | Real tool | 0.9 | 4 | 21 | 12.8 % |
 | Operational | 1 | 0 | 0 | 0.0 % |
 
-With these credits and the present weights the result is **55.7 %**. The present rule gives 67.1 % for the same state (58.5 % before the records of this
+With these credits and the present weights the result is **55.7 %**. The present rule gives 67.1 % for the same state, as proposed in #288 (58.5 % before the records of this
 mission), because four milestones that were begun now count one half each. Nothing is operational: no part of the product has made a video from real
 footage that a person judged. That one line says more than any percentage.
 
