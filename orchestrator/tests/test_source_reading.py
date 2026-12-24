@@ -319,6 +319,12 @@ class StatementTests(Case):
         for text, language in (("pH 6.5 and 25 °C", "en"), ("pH 6,5 i 25 °C", "hr"), ("pH 6.5, 25 °C", "en")):
             self.assertEqual(sorted(one(text, language)), [("pH", 6.5, 6.5), ("temperature", 25, 25)])
         self.assertEqual(one("pH between 6 and 7.5"), [("pH", 6, 7.5)])
+        self.assertEqual(one("pH 6.5 ± 0.5"), [("pH", 6, 7)])
+        for text, want in (("pH 5.5 to 6.5 and 25 °C", [("pH", 5.5, 6.5), ("temperature", 25, 25)]), ("pH 6.5 and 20 to 25 °C", [("pH", 6.5, 6.5), ("temperature", 20, 25)]),
+                           ("pH 5.5-6.5 and 20-25 °C", [("pH", 5.5, 6.5), ("temperature", 20, 25)]), ("pH between 6 and 7 and 25 °C", [("pH", 6, 7), ("temperature", 25, 25)]),
+                           ("25 °C and pH 6.5", [("pH", 6.5, 6.5), ("temperature", 25, 25)])):
+            with self.subTest(text):
+                self.assertEqual(sorted(one(text)), want)
 
     def pair(self, a, b, urls=("https://a.org/1", "https://b.org/1")):
         got = [s for u, t in zip(urls, (a, b)) for s in find_statements(u, t, Q, topic="oyster mushrooms", language="en")[0]]
