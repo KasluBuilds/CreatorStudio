@@ -61,3 +61,7 @@ uncommitted work. The latest log entry below says what comes next.
   found real errors in the first three; merging one after another. #281 went back to its builder: three recovery errors after a crash.
   The pipeline branch passed all seven end-to-end tests with real ffmpeg on generated media. A live research run inside the pipeline found 28 sources,
   read 6 and took 14 quotes, which nobody has checked. Pipeline and outline are in review.
+- 19:45 #278, #279, #280, #282 and #283 (outline) merged. The independent review of the pipeline found eight blocking errors: speech after the last
+  picture and a last line running over the file's end were lost without a word, a line that was partly somebody else's stayed the creator's, equal file
+  names shared one transcript, warnings disappeared on the second run, and others. All are fixed, each with a test; the reviewer checks the fixes.
+  #281 has one finding left (a task could be called merged although its work was not on `main`).
