@@ -58,7 +58,8 @@ result.stats         # seconds: speech chosen / kept / removed / left out, silen
 * **Music**: one cleared piece, local backend only, fixed -26 dB, once from the start, no loop or fade.
 * **Captions**: exact slices of the transcript, one line of at most 42 characters, 1 s (aimed at) to 4 s. A line that is one word
   too long becomes two balanced captions. A line spoken in under 1 s is split together with a neighbour that follows at once;
-  a short caption stays into the pause after it, or the next one starts up to 0.25 s later. Estimated times are recorded.
+  a short caption stays into the pause after it, also over a cut, or the next one of the same section starts up to 0.25 s later. At about 5 words per second a caption can
+  still be under 0.4 s. Estimated times are recorded.
 * The numbers are implementer defaults in `EditorConfig`, not creator decisions. `confidence` is a rule of thumb, not calibrated.
 
 ## Refusals and warnings
@@ -81,7 +82,7 @@ with full coverage `EDITOR_SOURCE_LEFT_OUT`.
 * Dialogue sources need picture and sound. Only plain cuts; no transforms, dissolves, ducking or loudness measurement.
 
 ## Observed
-`cd orchestrator && python -B -I -m unittest discover -s tests -p test_editor.py`: 62 tests passed in about 15 s on Windows 11,
+`cd orchestrator && python -B -I -m unittest discover -s tests -p test_editor.py`: 63 tests passed in about 25 s on Windows 11,
 Python 3.14. They build briefs with the real `CreativeDirector` and validate every plan again with
 `edit_plan.validate_plan`; one test checks cut and picture placement rules on 60 random transcripts. Separately, 2,500
 random single-value corruptions of the inputs raised no exception (one-off script, not in the repository).

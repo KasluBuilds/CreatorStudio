@@ -650,6 +650,21 @@ class CaptionTests(Base):
                 flashes = [(x.text, x.duration_frames) for x in caps if x.duration_frames < 0.4 * FPS]
                 self.assertEqual(flashes, [], (rate, chars))
 
+    def test_joined_lines_keep_their_records(self):
+        """A short line with word times and the next one without: the estimate and both sources must still be named."""
+        c = Case([(0, 0.6, "Evo ga."), (0.7, 3.6, "Prvo stavimo mokru slamu u kantu, pa onda micelij.")],
+                 [note(0, 0.6, "central_statement"), note(0.7, 3.6, "opinion")])
+        row = c.transcript["v1"][0]
+        row["words"] = [{"start_frame": 0, "end_frame": 7, "text": "Evo"}, {"start_frame": 7, "end_frame": 15, "text": "ga."}]
+        res = self.ok(c.build(config=EditorConfig(captions=True, coverage="full")), transcript=c.transcript)
+        caps, second = res.plan.captions, c.transcript["v1"][1]
+        self.assertTrue(caps[0].text.startswith("Evo ga. Prvo"), caps[0].text)
+        self.assertIn("entry 0 and 1", caps[0].rationale.text)
+        self.assertIn("entry 1 of", caps[1].rationale.text)
+        self.assertEqual((caps[1].transcript_ref.start_frame, caps[1].transcript_ref.end_frame), (second["start_frame"], second["end_frame"]))
+        self.assertIn("caption_timing", [d.kind for d in res.decisions])
+        EditorConfig(captions=True, caption_max_s=0.8)              # shorter than the wished minimum: allowed
+
     def test_very_short_line_becomes_one_caption(self):
         lines = [(0, 4, "Danas testiram."), (4.3, 4.38, "jedan dva tri četiri pet šest sedam osam"), (4.7, 9, "Gotovo.")]
         c = Case(lines, [note(0, 4, "opinion"), note(4.7, 9, "opinion")])
