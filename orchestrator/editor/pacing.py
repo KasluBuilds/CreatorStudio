@@ -147,6 +147,8 @@ def _judge_repeat(ctx, entries, i, j, found, start, cfg, texts):
         no = "the two lines have different speaker labels"
     elif ctx.seconds(gap) > Fraction(repr(cfg.repeat_max_gap_s)):
         no = "the lines are too far apart to be one restarted sentence"
+    elif ctx.quiet is not None and any(2 * ctx.quiet_in(e.start, e.end)[1] < e.end - e.start for e in (first, second)):
+        no = "the audio is mostly quiet where the transcript puts these words; speech engines sometimes invent repeats"
     if no is None:
         hit = ctx.protection(first.start, second.start + 1) or next(
             (m for m in ctx.moments if m.touches(first.start, first.end)), None) or ctx.named(first.end, second.start)

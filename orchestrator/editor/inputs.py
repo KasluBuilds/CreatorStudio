@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 from typing import Any, Mapping, Sequence
 
-from edit_plan import frames
+from edit_plan import frames, paths
 from edit_plan.fidelity import GENERATED_ORIGINS
 from edit_plan.schema import ORIGINS, RIGHTS, Rate, SourceEntry
 
@@ -158,18 +158,23 @@ def parse_audio(audio: Any, sources: Mapping[str, SourceEntry]) -> dict[str, lis
     return out
 
 
-def parse_assets(assets: Any, taken: set[str], log) -> list[Asset]:
+def parse_assets(assets: Any, sources: Mapping[str, SourceEntry], log) -> list[Asset]:
     """Usable, rights-cleared assets in id order. Every refused asset leaves a record with the reason."""
     if not isinstance(assets, Sequence) or isinstance(assets, (str, bytes)):
         raise Refusal(("EDITOR_ASSETS_INVALID", "assets must be a list"))
     out: list[Asset] = []
-    taken = set(taken)
+    taken = set(sources)
     seen: set[str] = set()
+    origins = {paths.parts_of(s.path): s.origin for s in sources.values()}
     for i, d in sorted(enumerate(assets), key=lambda x: (str(x[1].get("asset_id")) if isinstance(x[1], Mapping) else "", x[0])):
         name = str(d.get("asset_id") or f"assets[{i}]")[:80] if isinstance(d, Mapping) else f"assets[{i}]"
         problem = _asset_problem(d)
         if problem is None and name in seen:
             problem = "the asset id is used twice"
+        if problem is None:
+            origin = d.get("origin") or _DEFAULT_ORIGIN.get(d["kind"], "graphic")
+            if origins.setdefault(paths.parts_of(d["path"]), origin) != origin:
+                problem = "the same file is already listed with another origin"
         if problem:
             log.add("asset", "skipped", f"asset {name!r} refused: {problem}", (f"assets[{i}]",), 1.0)
             continue
@@ -178,9 +183,10 @@ def parse_assets(assets: Any, taken: set[str], log) -> list[Asset]:
             f"asset{n}" for n in range(1, len(assets) + len(taken) + 2) if f"asset{n}" not in taken)
         taken.add(sid)
         kind = d["kind"]
-        out.append(Asset(name, kind, source_entry(d, sid, origin=d.get("origin") or _DEFAULT_ORIGIN.get(kind, "graphic"),
+        still = d.get("is_still", False)
+        out.append(Asset(name, kind, source_entry(d, sid, origin=origin,
                                                   has_video=d.get("has_video", kind not in ("music", "sfx")),
-                                                  has_audio=d.get("has_audio", kind in ("music", "sfx"))),
+                                                  has_audio=not still and d.get("has_audio", kind in ("music", "sfx"))),
                          tuple(d.get("keywords") or ()), d.get("need_id")))
     return out
 
@@ -206,12 +212,16 @@ def _asset_problem(d: Any) -> str | None:
     if not isinstance(r, Mapping) or not is_int(r.get("num")) or not is_int(r.get("den", 1)) \
             or r["num"] < 1 or r.get("den", 1) < 1:
         return "frame_rate must be {num, den} with positive integers"
+    try:
+        frames.to_rate(Rate(r["num"], r.get("den", 1)))
+    except frames.TimebaseError as exc:
+        return str(exc)
     if not is_int(d.get("duration_frames")) or d["duration_frames"] < 1:
         return "duration_frames must be a positive integer"
     if not isinstance(d.get("content_hash"), str) or not _SHA.match(d["content_hash"]):
         return "content_hash must be the file's sha256"
-    if not isinstance(d.get("path"), str) or not d["path"]:
-        return "it has no path"
+    if not isinstance(d.get("path"), str) or paths.parts_of(d["path"]) is None:
+        return "its path is not an absolute plain Windows path"
     kw = d.get("keywords") or ()
     if not isinstance(kw, (list, tuple)) or not all(isinstance(k, str) for k in kw):
         return "keywords must be a list of text"

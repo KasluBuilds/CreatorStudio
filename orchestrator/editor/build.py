@@ -13,7 +13,7 @@ from typing import Any, Mapping, Sequence
 
 from creative_director import CreativeDirector
 from creative_director.schema import to_plain
-from edit_plan import frames
+from edit_plan import PlanSchemaError, frames
 from edit_plan.issues import ValidationReport, error, warning
 from edit_plan.planner import brief_hash
 from edit_plan.schema import (SCHEMA_VERSION, EditPlan, Marker, PlanMeta, QCExpectation, Rate, Rationale, Segment,
@@ -134,7 +134,7 @@ def _build(brief, inventory, transcript, audio, assets, cfg, backend, plan_id, p
 
     # ---- overlays, each on its own track; a track is declared only when something is on it
     zones = ov.protected_zones(placed, cursor)
-    usable = parse_assets(assets, set(sources), decisions)
+    usable = parse_assets(assets, sources, decisions)
     for a in usable:
         if a.kind in ("title_card", "label", "sfx"):
             decisions.add("asset", "skipped", f"{a.asset_id}: a {a.kind} is not placed automatically; its timing needs a "
@@ -170,6 +170,10 @@ def _build(brief, inventory, transcript, audio, assets, cfg, backend, plan_id, p
                     markers=tuple(Marker(f"mk{i + 1}", s.start, Rationale(f"start of section {s.section_id!r}", s.section_id),
                                          " ".join(s.title.split())[:60]) for i, s in enumerate(spans)),
                     captions=tuple(captions), qc_expectations=tuple(qc))
+    try:
+        EditPlan.from_dict(plan.to_dict())
+    except PlanSchemaError as exc:              # only values passed through from the inventory or the ids can cause this
+        raise Refusal(("EDITOR_INVENTORY_INVALID", f"{exc.path}: {exc.message}")) from None
     quoted = {sid: [{"start_frame": e.start, "end_frame": e.end, "text": e.text} for e in es] for sid, es in spoken.items()}
     report = validate_plan(plan, transcript=quoted, backend=backend)
     report = replace(report, issues=report.issues + tuple(warning(c, "/", m) for c, m in warnings))
@@ -212,6 +216,9 @@ def _contexts(b, arc, sources, spoken, quiet) -> dict[str, SourceContext]:
     for sid in sorted({u["ref"]["source_id"] for s in arc["sections"] for u in s["ranges"]}):
         if sid not in sources:
             raise Refusal(("EDITOR_UNKNOWN_SOURCE", f"the brief uses source {sid!r}, which is not in the inventory"))
+        if not (sources[sid].has_video and sources[sid].has_audio):
+            raise Refusal(("EDITOR_SOURCE_NOT_AV", f"source {sid!r} has no {'sound' if sources[sid].has_video else 'picture'}; "
+                           "the spoken edit needs recordings with picture and sound"))
         rate = frames.to_rate(sources[sid].frame_rate)
         entries = spoken.get(sid, [])
 

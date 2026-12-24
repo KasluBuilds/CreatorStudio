@@ -244,6 +244,14 @@ class RepeatTests(Base):
         res = self.ok(c.build(audio=c.quiet((8.1, 8.8))))              # a laugh or a remark nobody transcribed
         self.assertEqual(picked(res.decisions, "repeat", "cut"), [])
 
+    def test_invented_repeat_does_not_remove_the_real_words(self):
+        line = "Ventilator stalno puše suhi zrak ravno na gljive."
+        lines = [(1, 5, "Danas testiram."), (5.8, 10, line), (10.8, 14, line), (14.4, 17, "To je sve.")]
+        c = Case(lines, [note(1, 5, "opinion"), note(14.4, 17, "opinion")])
+        self.assertEqual(len(picked(c.build().decisions, "repeat", "cut")), 1)
+        res = self.ok(c.build(audio={"v1": [{"start_s": 5, "end_s": 5.8, "kind": "quiet"}, {"start_s": 10, "end_s": 14.4, "kind": "quiet"}]}))
+        self.assertEqual(picked(res.decisions, "repeat", "cut"), [])
+
     def test_callback_survives(self):
         line = "Ventilator nikad nije kriv za sve probleme."
         lines = [(0, 4, line), (4.8, 9, line), (9.3, 14, "Danas mjerim vlagu."), (50, 54, "Ipak je bio kriv.")]
@@ -318,7 +326,8 @@ class OverlayTests(Base):
         c = Case(HR, WHOLE)
         bad = [asset("a1", rights=None), asset("a2", rights="unknown"), asset("a3", rights="generated_local"),
                asset("a4", content_hash="x"), asset("a5", origin="generated_speech"), asset(None), "nonsense",
-               asset("a6", frame_rate={"num": 0}), asset("a7", keywords=[3]), asset("a8", kind="video")]
+               asset("a6", frame_rate={"num": 0}), asset("a7", keywords=[3]), asset("a8", kind="video"),
+               asset("a9", path="C:\\Synth\\Media\\a.mp4"), asset("b1", path="fan.mp4"), asset("b2", frame_rate={"num": 5000})]
         res = self.ok(c.build(assets=bad))
         self.assertEqual(len(res.plan.sources), 1)
         self.assertEqual(len(picked(res.decisions, "asset", "skipped")), len(bad))
@@ -451,6 +460,12 @@ class RefusalTests(Base):
                     {"start_frame": 1, "end_frame": 3}, {"start_frame": 10 ** 6, "end_frame": 10 ** 6 + 1, "text": "a"}):
             t = {"v1": c.transcript["v1"] + [row]}
             self.refused(build_edit(c.brief, c.inventory, t), "EDITOR_TRANSCRIPT_INVALID")
+        odd = copy.deepcopy(c.inventory)
+        odd["timeline"] = {"width": float("inf")}
+        self.refused(build_edit(c.brief, odd, c.transcript), "EDITOR_INVENTORY_INVALID")
+        silent = copy.deepcopy(c.inventory)
+        silent["sources"][0]["has_video"] = False
+        self.refused(build_edit(c.brief, silent, c.transcript), "EDITOR_SOURCE_NOT_AV")
         other = copy.deepcopy(c.inventory)
         other["sources"][0]["source_id"] = "v2"
         self.refused(build_edit(c.brief, other, c.transcript), "EDITOR_UNKNOWN_SOURCE")
