@@ -147,7 +147,7 @@ Unresolved ownership: `creator_state`, `media_analysis`, `speaker_attribution`, 
 1. Main: finish T-QC-001 (#266) and T-PRD-001, then merge them; first fix the editor's too short captions, which block long captioned videos (coordination/mission-2026-12-24/MISSION.md, Remaining work).
 2. Lukas: start the in-app Resolve bridge once so that timeline_assembly can be tested live on a disposable project; this is the next step towards M-LFE-03.
 3. Lukas reviews the milestone weights and confirms or changes package owners.
-4. Decide Q11 (transcription engine) so M-MED-02 can start; it unblocks real-input work for Creator DNA and Creative Director.
+4. Decide Q11 (transcription engine) so M-MED-02 can be finished; it unblocks real-input work for Creator DNA and Creative Director.
 5. Lukas decides whether to approve the milestone weights (weights_status) and who owns the UNRESOLVED packages.
 6. Lukas to confirm, in ChatGPT, that the weekly "Phase 6 Readiness Check" automation can read the repository (public since 2026-11-17) and to report the result of its first completed run; until then its successful access is NOT VERIFIED.
 7. Deferred from wave w01 (waves/w01-acquisition-providers-review/DEFERRED.md): Research providers (M-RSR-02, offline and transport-injected) to be scheduled in a future wave after PR #32 lands or is withdrawn, and the Creator review workflow (M-DNA-03) after PR #34 lands or is withdrawn; Q30 and Q39 (review workflow shape, how the creator is identified) remain decisions for Lukas.
