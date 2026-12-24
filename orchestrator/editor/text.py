@@ -6,7 +6,8 @@ import unicodedata
 from difflib import SequenceMatcher
 from typing import Sequence
 
-_TOKEN = re.compile(r"[^\W_]+(?:['\u2019-][^\W_]+)*")
+# Signs and units change what is said ("-5" is not "5"), so they count as part of the words.
+_TOKEN = re.compile(r"(?:(?<![\w)])[-\u2212\u2013+](?=\d))?[^\W_]+(?:['\u2019-][^\W_]+)*|[%\u2030\u00b0\u20ac$\u00a3<>=\u00d7\u00f7]")
 _FILLERS = frozenset("um umm uh uhm erm hm hmm mhm eee ovaj znači".split())
 _VOWEL_ENDINGS = ("ima", "ama", "om", "em", "og", "a", "e", "i", "o", "u")
 

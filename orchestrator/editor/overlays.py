@@ -120,6 +120,7 @@ class _Slot:
 def _slot(p: Placed, first_word: int | None, sections, zones, tl, cfg) -> _Slot:
     start = p.at(p.entry.words[first_word][0]) if first_word is not None and p.entry.words \
         and first_word < len(p.entry.words) else p.start
+    start = min(start, p.end - 1)               # a word without length at the end of a line still belongs to it
     limit = next(s.end for s in sections if s.start <= start < s.end)
     limit = min([limit] + [a for a, _ in zones if a >= start])
     shortest, longest = frames_of(cfg.broll_min_s, tl), frames_of(cfg.broll_max_s, tl)
