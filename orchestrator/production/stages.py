@@ -434,7 +434,9 @@ def short_form(ctx: Context) -> StageResult:
         return StageResult(summary="shorts are switched off for this project", skipped=True)
     from short_form import derive_shorts
     inv = M.inventory(ctx.project, ctx.cfg)
-    res = derive_shorts(_brief(ctx), inv, _transcript(ctx), backend="local", project_slug=ctx.dir.name)
+    quiet = {k: [(g["start_s"], g["end_s"]) for g in v] for k, v in M.quiet_gaps(ctx.project, ctx.cfg).items()}
+    res = derive_shorts(_brief(ctx), inv, _transcript(ctx), backend="local", project_slug=ctx.dir.name, quiet=quiet,
+                        material=_material(ctx))
     made, failed = [], []
     for s in res.shorts:
         rel = f"short_form/{s.concept_id}"
