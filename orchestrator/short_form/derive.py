@@ -14,7 +14,7 @@ from creative_director.safety import validate_brief_dict
 from creative_director.schema import to_plain
 from edit_plan import (SCHEMA_VERSION, Caption, EditPlan, ExportTarget, Marker, PlanMeta, QCExpectation, Rationale,
                        Segment, SourceEntry, TimelineSettings, Track, TranscriptRange, validate_plan)
-from edit_plan.capability import CAPTION_SIZE, TITLE_CENTERS, caption_center
+from edit_plan.capability import TITLE_CENTERS, caption_center, caption_size
 from edit_plan.frames import TimebaseError
 from edit_plan.planner import brief_hash
 
@@ -29,7 +29,7 @@ BAD_INPUT = (KeyError, TypeError, ValueError, AttributeError, OverflowError, Zer
 BACKENDS = ("local", "resolve")
 TITLE_POSITION = "upper_third"
 # Estimates for the safe-area check only, the same ones local_render/text.py uses to fit its text.
-TITLE_SIZE = 0.08           # letter height as part of the frame height, as edit_plan.capability.CAPTION_SIZE
+TITLE_SIZE = 0.08           # letter height as part of the frame's shorter side
 LETTER_WIDTH, LINE_HEIGHT, SIDE_MARGIN = 0.56, 1.15, 0.07
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,25}$")      # leaves room for the "short-" prefix within 32 characters
 
@@ -361,9 +361,10 @@ class _Builder:
         insets: Insets = p.safe_insets.value
         items = []
         if caps:
-            items.append(("captions", caption_center(*self.frame), CAPTION_SIZE, max(len(c.text) for c in caps)))
+            items.append(("captions", caption_center(*self.frame), caption_size(*self.frame), max(len(c.text) for c in caps)))
         if title:
-            items.append(("title", TITLE_CENTERS[TITLE_POSITION], TITLE_SIZE, len(title)))
+            items.append(("title", TITLE_CENTERS[TITLE_POSITION],
+                          TITLE_SIZE * min(self.frame) / self.frame[1], len(title)))
         out = []
         w, h = self.frame
         for name, (cx, cy), size, chars in items:

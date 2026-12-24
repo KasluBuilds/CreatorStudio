@@ -322,6 +322,11 @@ class Platforms(unittest.TestCase):
         self.assertEqual(list(s.checks["safe_area"]["reels"][0]["overlap_px"]), ["bottom"])
         self.assertIn("SAFE_AREA", s.flags())
 
+    def test_default_captions_stay_inside_all_platforms(self):
+        for s in run().shorts:
+            self.assertTrue(all(v.safe_area_ok for v in s.platforms), s.checks["safe_area"])
+            self.assertNotIn("SAFE_AREA", s.flags())
+
     def test_bad_config(self):
         for bad in ({"max_promotional_share": 0.5}, {"platforms": ()}, {"platforms": (TIKTOK, TIKTOK)}, {"width": 1920, "height": 1080}):
             with self.assertRaises(ValueError):
