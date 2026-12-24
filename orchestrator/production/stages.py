@@ -208,13 +208,13 @@ def understand(ctx: Context) -> StageResult:
     if not any(s["speaker"] == "creator" for s in segs):
         raise NeedsInput("SPEAKER_UNKNOWN", "nobody has said who speaks in this footage, so nothing may be used as the creator's words",
                          f"python -B -m production attribute {ctx.dir.name} --all --by human:<name>")
-    lost, called = [s for s in segs if s["speaker"] is None], {i["id"]: M.label(i) for i in chosen}
-    unknown = len(lost)
-    if unknown:
-        ctx.warn(f"{unknown} of {len(segs)} transcript segments will not be used as dialogue"
-                 + (f"; the first {NAMED} are named here, all are in analysis/content_map.json" if unknown > NAMED else ""))
+    lost, called = [s for s in segs if s["speaker"] != "creator"], {i["id"]: M.label(i) for i in chosen}
+    unknown = sum(s["speaker"] is None for s in segs)
+    if lost:
+        ctx.warn(f"{len(lost)} of {len(segs)} transcript segments will not be used as dialogue"
+                 + (f"; the first {NAMED} are named here, all are in analysis/content_map.json" if len(lost) > NAMED else ""))
     for s in lost[:NAMED]:
-        ctx.warn(f"not used, {called[s['source_id']]} {s['start_s']:.1f}-{s['end_s']:.1f} s, \"{s['text']}\": {s['not_used_because']}")
+        ctx.warn(f"not used, {called[s['source_id']]} {s['start_s']:.1f}-{s['end_s']:.1f} s, \"{s['text']}\": {s.get('not_used_because', 'somebody else speaks here, as a person has stated')}")
     for s in segs:
         if "cut_off_s" in s:
             ctx.warn(f"{called[s['source_id']]}: the last {s['cut_off_s']:.2f} s of \"{s['text']}\" are not in the video, because the picture ends first")
@@ -351,7 +351,7 @@ def plan_validation(ctx: Context) -> StageResult:
     res = _build_edit(ctx, _asset_sources(ctx), "plan-v1")
     ctx.write_json(PLAN, res.plan.to_dict())
     for i in res.report.issues:
-        if i.severity == "warning" and i.code != "EDITOR_SPEECH_NOT_ATTRIBUTED":      # understand named every such line with its reason
+        if i.severity == "warning" and i.code != "EDITOR_SPEECH_NOT_ATTRIBUTED":      # understand names every unused line with its reason
             ctx.warn(f"edit plan: {i.code}: {i.message}")
     ctx.write_json("edit_plans/edit_decisions.json", {k: v for k, v in res.to_dict().items() if k != "plan"})
     from edit_plan import plan_hash
@@ -444,7 +444,8 @@ def _room(ctx: Context, plan, copies: float = 1) -> None:
     free = shutil.disk_usage(ctx.dir).free
     if free < need:
         raise NeedsInput("DISK_SPACE", f"about {need / 1e9:.1f} GB are needed for rendering and {free / 1e9:.1f} GB are free",
-                         "free some space on the drive of the project folder (review_renders/ and superseded/ hold only copies), then run again")
+                         "free some space on the drive of the project folder, then run again. Do not delete files inside the project: "
+                         "superseded/ holds the only copy of earlier videos, and later stages still read review_renders/")
 
 
 def _render_local(ctx: Context, plan, rel: str, profile: str) -> Path:

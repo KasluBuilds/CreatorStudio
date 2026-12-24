@@ -313,6 +313,9 @@ class EndToEndTests(unittest.TestCase):
         code, notes, kept = self.small("guest", {"talk.mp4": ([a, b, c], 12)}, everything, ("attribute", "--all", "--other", "--from", "5", "--to", "7"))
         self.assertEqual((code, kept), (0, [a[2], c[2]]), notes)
         self.assertIn(f'"{b[2]}": the statements name two different speakers', notes)
+        code, notes, kept = self.small("other", {"talk.mp4": ([a, b, c], 12)}, everything, ("attribute", "--all", "--other", "--from", "3.8", "--to", "7"))
+        self.assertEqual((code, kept), (0, [a[2], c[2]]), notes)
+        self.assertIn(f'"{b[2]}": somebody else speaks here', notes)
 
     def test_a_removed_first_take_is_not_called_missing(self):
         from production import config, report

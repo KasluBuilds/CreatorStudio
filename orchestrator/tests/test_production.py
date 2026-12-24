@@ -193,6 +193,7 @@ class NameTests(unittest.TestCase):
         self.assertEqual(material.pick(pool[:1], "clip.mp4", "x")["id"], "m0")
         self.assertEqual(material.pick(pool, "phone\\clip.mp4", "x")["id"], "m1")
         self.assertIsNone(material.pick(pool, "other.mp4", "x"))
+        self.assertIsNone(material.pick(pool, 7, "x"))
 
 
 class HardeningTests(RunnerCase):
@@ -206,6 +207,7 @@ class HardeningTests(RunnerCase):
                     with self.assertRaises(NeedsInput) as cm:
                         stages._room(ctx, plan)
                     self.assertEqual(cm.exception.code, "DISK_SPACE")
+                    self.assertIn("Do not delete files inside the project", cm.exception.how)
                 else:
                     stages._room(ctx, plan)
                 stages._room(ctx, plan, 0.3)
@@ -216,6 +218,7 @@ class HardeningTests(RunnerCase):
         rows = [e("started", "00:00"), e("completed", "10:00"), e("completed", "11:00", "understand"), e("started", "20:00"), e("resumed", "30:00"), e("completed", "32:30"),
                 {"kind": "stage.started"}, {"kind": "x", "ts": None}]
         self.assertEqual(report._durations(rows), {"research": 150.0})
+        self.assertEqual(report._durations([*rows, e("skipped", "40:00")]), {})
         self.assertEqual([report._took(x) for x in (None, 12.2, 150.0)], ["", ", 12 s", ", 2 min"])
 
 

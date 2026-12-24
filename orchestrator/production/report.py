@@ -101,6 +101,8 @@ def _durations(events: list[dict]) -> dict[str, float]:
             begun[e.get("stage")] = at
         elif e.get("kind") == "stage.completed" and e.get("stage") in begun:
             out[e["stage"]] = (at - begun[e["stage"]]).total_seconds()
+        elif e.get("kind") == "stage.skipped":
+            out.pop(e.get("stage"), None)
     return out
 
 

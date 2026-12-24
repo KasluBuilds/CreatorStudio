@@ -40,7 +40,7 @@ def label(item: dict) -> str:
 
 def pick(pool: list[dict], key: str, setting: str) -> dict | None:
     """The recording a person named: by its place in the footage folder, its id, or its bare name when only one has it."""
-    key = key.replace("\\", "/")
+    key = str(key).replace("\\", "/")
     hits = [i for i in pool if key in (i["id"], i.get("relative_to_source"))] or [i for i in pool if i["name"] == key]
     if len(hits) > 1:
         raise NeedsInput("FILE_NAME_AMBIGUOUS", f"{setting}: {key!r} fits {', '.join(f'{label(i)} ({i['id']})' for i in hits)}",
