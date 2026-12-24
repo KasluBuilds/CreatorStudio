@@ -58,5 +58,6 @@ files. Continue there; the task's acceptance criteria are the definition of done
 - The November approval of #113 is bound to diff `967fdd465aca7649`. Version 0.2 changed the diff, so it needs a new review.
 - 03:05 to 04:10: the account's usage limit stopped Main and all subagents. Their uncommitted files stayed in the worktrees and work resumed there.
 - T-PRD-002 was split from T-PRD-001 (#263), because the ownership entries must be on `main` before the pipeline's own tests can exist.
-- The independent review of edit plan 0.2 found nine blocking defects (for example: a revised plan was reported as already executed). All were
-  fixed with regression tests before the lanes built on it.
+- The independent review of edit plan 0.2 (#113) found nine blocking defects, for example: a revised plan was reported as already executed.
+  Main's fixes, with regression tests, are in `bc9e425`; the re-review was still open when this was written. Five lanes had merged the
+  unfixed version before that, so each of them must merge the fixed one and pass its own review against it.
