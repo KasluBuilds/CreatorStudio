@@ -117,9 +117,10 @@ def segments(project: Project, cfg: ProductionConfig) -> list[dict]:
 
 
 def frame_transcript(project: Project, cfg: ProductionConfig, inv: dict) -> dict:
-    """{source_id: [{start_frame, end_frame, text, words?}]}: source frames, half-open, start rounded down and end up."""
+    """{source_id: [{start_frame, end_frame, text, speaker, words?}]}: source frames, half-open, start rounded down and end up."""
     out: dict[str, list] = {}
     loaded = transcripts(project, cfg)
+    store = analysis.attribution_store(project)
     for src in inv["sources"]:
         t = loaded.get(src["source_id"])
         if t is None:
@@ -133,14 +134,14 @@ def frame_transcript(project: Project, cfg: ProductionConfig, inv: dict) -> dict
         rows = []
         for s in t.segments:
             a, b = span(s.original.start_s, s.original.end_s)
-            row = {"start_frame": a, "end_frame": b, "text": s.text}
+            row = {"start_frame": a, "end_frame": b, "text": s.text,
+                   "speaker": speaker_of(store, src["source_id"], s.original.start_s, s.original.end_s)}
             if s.original.words and s.text == s.original.text:      # a corrected wording has no word times
                 row["words"] = [dict(zip(("start_frame", "end_frame"), span(w.start_s, w.end_s)), text=w.text)
                                 for w in s.original.words]
             rows.append(row)
         out[src["source_id"]] = rows
     return out
-
 
 
 def quiet_gaps(project: Project, cfg: ProductionConfig) -> dict:

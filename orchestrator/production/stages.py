@@ -64,9 +64,10 @@ def _asset_sources(ctx: Context) -> list:
 def _build_edit(ctx: Context, assets, plan_id: str):
     from editor import EditorConfig, build_edit
     inv = M.inventory(ctx.project, ctx.cfg)
+    # Word heuristics alone may not decide what the creator said is worth keeping: without marked moments everything stays.
+    config = EditorConfig(captions=ctx.cfg.captions, coverage="brief" if ctx.cfg.annotations else "full")
     res = build_edit(_brief(ctx), inv, M.frame_transcript(ctx.project, ctx.cfg, inv), audio=M.quiet_gaps(ctx.project, ctx.cfg),
-                     assets=assets, config=EditorConfig(captions=ctx.cfg.captions), backend=ctx.cfg.backend, plan_id=plan_id,
-                     project_slug=ctx.dir.name)
+                     assets=assets, config=config, backend=ctx.cfg.backend, plan_id=plan_id, project_slug=ctx.dir.name)
     if res.plan is None or not res.report.ok:
         raise StageFailed("EDIT_PLAN_INVALID", "the editor could not make a valid plan",
                           [f"{i.code} {i.path}: {i.message}" for i in res.report.issues if i.severity == "error"])

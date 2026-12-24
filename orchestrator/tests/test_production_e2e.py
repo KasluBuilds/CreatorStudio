@@ -14,7 +14,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from creator_state.project import Project
-from production import cli
+from production import cli, run
+from production.context import Services
+from resolve_executor.fake import FakeResolve
 
 FFMPEG = shutil.which("ffmpeg") and shutil.which("ffprobe")
 
@@ -54,6 +56,21 @@ def digest(p: Path) -> str:
     return hashlib.sha256(p.read_bytes()).hexdigest()
 
 
+class RenderingFake(FakeResolve):
+    """The in-memory Resolve, except that a finished render job is a real file made by local_render from the project's plan.
+    It proves the hand-over between the packages; it proves nothing about the real Resolve."""
+    def __init__(self, plan_file, **kw):
+        super().__init__(**kw)
+        self.plan_file = plan_file
+
+    def _write_output(self, j):
+        from edit_plan import EditPlan
+        from local_render import render_plan
+        res = render_plan(EditPlan.from_dict(json.loads(self.plan_file.read_text(encoding="utf-8"))),
+                          str(Path(j["TargetDir"]) / j["OutputFilename"]), profile="final", allowed_output_roots=[j["TargetDir"]])
+        assert res.ok, res.problems
+
+
 @unittest.skipUnless(FFMPEG, "needs ffmpeg and ffprobe")
 class EndToEndTests(unittest.TestCase):
     @classmethod
@@ -91,7 +108,7 @@ class EndToEndTests(unittest.TestCase):
         project = Project(self.root / "Projects" / "demo")
         rows = json.loads((project.dir / "analysis/moments-to-mark.json").read_text(encoding="utf-8"))
         self.assertEqual([r["text"] for r in rows], [t for _, _, t in LINES])
-        for n, kind in ((0, "central_statement"), (3, "demonstration"), (5, "reveal")):
+        for n, kind in ((0, "central_statement"), (1, "question"), (2, "demonstration"), (5, "reveal")):
             rows[n].update(kind=kind, annotator="human:tester", rationale="marked for the test")
         marked = self.root / "moments.json"
         marked.write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
@@ -114,6 +131,47 @@ class EndToEndTests(unittest.TestCase):
             f.write(b"x")
         code, text = self.cli("run", "demo")
         self.assertEqual((code, "OUTPUT_CHANGED" in text), (2, True), text)
+
+    def test_without_marked_moments_nothing_the_creator_said_is_dropped(self):
+        words = self.question_srt()
+        code, text = self.cli("start", str(self.video.parent), "--project", "plain", "--title", "Plain", "--set",
+                              "transcripts=" + json.dumps({self.video.name: str(words)}))
+        self.assertEqual(code, 2, text)
+        self.assertEqual(self.cli("attribute", "plain", "--all", "--by", "human:tester")[0], 0)
+        code, text = self.cli("run", "plain", "--until", "plan_validation")
+        self.assertEqual(code, 0, text)
+        plan = json.loads((self.root / "Projects/plain/edit_plans/plan-v1.json").read_text(encoding="utf-8"))
+        kept = [(x["source_in"] / 25, x["source_out"] / 25) for x in plan["segments"] if x["purpose"] == "dialogue"]
+        for a, b, line in LINES:
+            self.assertEqual(sum(lo <= a + 0.05 and hi >= b - 0.05 for lo, hi in kept), 1, (line, kept))
+        self.assertLess(sum(hi - lo for lo, hi in kept), LENGTH - 2)
+
+    def test_resolve_backend_hands_over_to_the_assembler_and_back(self):
+        exports = self.root / "exports"
+        exports.mkdir()
+        code, text = self.cli("start", str(self.video.parent), "--project", "res", "--title", "Res", "--set", "backend=resolve",
+                              "resolve_project=Synthetic", f"resolve_output_dir={exports}", "shorts=false",
+                              "transcripts=" + json.dumps({self.video.name: str(self.question_srt())}))
+        self.assertEqual((code, "SPEAKER_UNKNOWN" in text), (2, True), text)
+        self.assertEqual(self.cli("attribute", "res", "--all", "--by", "human:tester")[0], 0)
+        project = Project(self.root / "Projects" / "res")
+        fake = RenderingFake(project.dir / "edit_plans/plan-v1.json",
+                             media_files={str(self.video): {"frames": LENGTH * 25, "fps": "25", "width": 320, "height": 180}})
+        fake.projects = {"Synthetic": fake._new_project()}
+        fake.current = "Synthetic"
+        res = run(project, services=Services(resolve_adapter=lambda: fake))
+        self.assertEqual(res.status, "completed", (res, "\n".join(project.log.tail(15))))
+        self.assertEqual(list(fake.projects["Synthetic"]["timelines"]), ["res long form r1"])
+        self.assertEqual([p.name for p in exports.iterdir()], ["res-r1.mp4"])
+        self.assertEqual(digest(exports / "res-r1.mp4"), digest(project.dir / "final_exports/long_form.mp4"))
+        self.assertEqual(json.loads((project.dir / "qc/final_qc.json").read_text(encoding="utf-8"))["verdict"], "pass")
+        self.assertEqual(project.load_state()["stages"]["resolve_assembly"]["status"], "completed")
+        self.assertEqual(digest(self.video), self.before)
+
+    def question_srt(self):
+        words = self.root / "question.srt"
+        words.write_text(self.srt.read_text(encoding="utf-8").replace("koristiti opet.", "koristiti opet?"), encoding="utf-8")
+        return words
 
     def check_state(self, project):
         st = project.load_state()["stages"]
