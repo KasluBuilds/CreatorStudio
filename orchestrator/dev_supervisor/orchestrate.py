@@ -230,17 +230,26 @@ class Orchestrator:
             self._txt(self.git(["fetch", "--quiet", "origin"]))
             self._fetched = True
 
+    def _tip(self, e: Mapping[str, Any]) -> str:
+        rc, out = self.git(["rev-parse", "--verify", "--quiet", "refs/heads/" + e["branch"]])
+        return out.decode("utf-8", "replace").strip() if rc == 0 else ""
+
     def _found_merged(self, e: Dict[str, Any]) -> str:
         """Main may already contain the task's work: merged by a person, or by this driver right before it died. Asked before
         every stage that would otherwise start a worker, publish, review or merge; "" when it is not merged."""
         self._fetch()
-        there = os.path.isdir(e["worktree"])
-        head = self._txt(self._wt(e)(["rev-parse", "HEAD"])) if there else e.get("head")
+        head = self._tip(e) or e.get("head")
         if not head or self.git(["merge-base", "--is-ancestor", head, self.origin])[0] != 0:
             return ""
-        # A branch without a commit of its own is contained in main too; its head is then on main's own line.
-        if head != e.get("head") and head in self._txt(self.git(["rev-list", "--first-parent", self.origin])).split():
-            return ""
+        if head != e.get("head"):                                       # CHECK has not seen this head: is there any work in it?
+            if head in self._txt(self.git(["rev-list", "--first-parent", self.origin])).split():
+                return ""                                               # main's own line: no commit of the branch
+            if not e.get("start"):                                      # an entry of an older driver
+                e["start"] = head
+                return self._block(e, f"{self.origin} contains the branch, but the state does not say where the task started on it: "
+                                      "check whether the task's work is merged; --unblock works on the task again")
+            if int(self._txt(self.git(["rev-list", "--count", "--first-parent", "--no-merges", f"{e['start']}..{head}"]))) < 1:
+                return ""                                               # only an earlier pull request of this branch is merged
         self._kept(e)
         return self._closing(e, head, f"found merged in {self.origin}")
 
@@ -303,9 +312,10 @@ class Orchestrator:
         if w is not None and w.status == WorkerStatus.LOST and not self.sup.pid_probe(w.pid):
             self.sup.retire(w.worker_id, reason)
 
-    def _block(self, e: Dict[str, Any], reason: str) -> str:
+    def _block(self, e: Dict[str, Any], reason: str, *, hold_slot: bool = False) -> str:
         self._kept(e)
-        self._retire(self.registry.workers.get(e.get("worker_id") or ""), "task blocked: " + reason[:100])
+        if not hold_slot:
+            self._retire(self.registry.workers.get(e.get("worker_id") or ""), "task blocked: " + reason[:100])
         self._record(e, "blocked", "blocked", reason)
         return self._go(e, "BLOCKED", reason, blocked_reason=str(scrub(reason))[:500], blocked_at_stage=e["stage"])
 
@@ -314,6 +324,7 @@ class Orchestrator:
         e = self.doc["tasks"].get(task_id)
         if e is None or e["stage"] != "BLOCKED" or not reason.strip():
             raise RuntimeError("only a BLOCKED task can be unblocked, with a reason")
+        self._retire(self.registry.workers.get(e.get("worker_id") or ""), "unblocked: " + reason.strip()[:100])
         self._record(e, "blocked", "unblocked", reason.strip())
         back = e.get("blocked_at_stage")
         stage = back if back in ("CHECK", "TEST", "PUBLISH", "REVIEW", "MERGE", "CLOSING", "ACTIVATING") else "LAUNCH"
@@ -340,8 +351,7 @@ class Orchestrator:
                 continue
             try:
                 done.append(getattr(self, "_do_" + e["stage"].lower())(e))
-                if done[-1]:
-                    e["attempts"].pop("driver_error", None)
+                e["attempts"].pop("driver_error", None)                 # only errors in a row count
             except Exception as exc:                                    # noqa: BLE001 - recorded, bounded, never raised
                 done.append(self._error(e, exc))
         if any(done) or self.clock() - self._selected >= SELECT_EVERY_S:   # nothing moved a moment ago: the queue is the same
@@ -369,7 +379,9 @@ class Orchestrator:
         prio = lambda t: t.get("priority") if isinstance(t.get("priority"), int) else 0      # noqa: E731
         needs = lambda t: tasks.get(t, {}).get("exclusive_resources") or []                   # noqa: E731
         held = [t for t, e in self.doc["tasks"].items() if e["stage"] != "DONE"]       # a BLOCKED task keeps its unmerged work
-        used = sum(1 for e in self.doc["tasks"].values() if e["stage"] in WORKER_STAGES)
+        used = sum(1 for e in self.doc["tasks"].values() if e["stage"] in WORKER_STAGES or (
+            e["stage"] == "BLOCKED" and getattr(self.registry.workers.get(e["worker_id"] or ""), "status", "")
+            in WorkerStatus.ACTIVE + (WorkerStatus.LOST,)))              # its process may still run
         owner = {r: t for t in [i for i, t in tasks.items() if t.get("status") in gov_tasks.ACTIVE_STATUSES] + held for r in needs(t)}
         start, waiting = [], []
         for v in sorted(rec["verdicts"], key=lambda v: -prio(tasks[v["task_id"]])):     # stable: registry order within a priority
@@ -406,7 +418,7 @@ class Orchestrator:
                 "task_id": t["id"], "stage": "ACTIVATING", "branch": t["branch"], "owned_paths": list(t["owned_paths"]),
                 "worktree": os.path.abspath(os.path.join(str(self.root), t["worktree"])), "worker_id": None, "route": None,
                 "tried_routes": [], "attempts": {}, "new_worker": True, "not_before": None, "findings": "", "waiting": "",
-                "selected_at": utc_iso(self.clock())}
+                "start": "", "selected_at": utc_iso(self.clock())}
             out.append(self._go(e, "ACTIVATING", "selected: eligible, no path conflict, a worker slot is free"))
         return out
 
@@ -435,6 +447,11 @@ class Orchestrator:
         mine = self._unjudged(e)
         if mine is not None and mine.branch != e["branch"]:
             return self._block(e, f"duplicate assignment: {mine.worker_id} works for this task on {mine.branch}")
+        if e.get("start") == "" or (mine is None and not e["worker_id"]):
+            # What main already has of the branch before a worker of this task starts: saved first, it is never the task's work.
+            self._fetch()
+            e["start"] = self._txt(self.git(["merge-base", self.origin, self._tip(e) or self.origin]))
+            self._save()
         if mine is not None:
             e["route"] = e["route"] or dict(mine.allocation) or {"provider": mine.provider, "model": mine.model, "capability": 5}
             if mine.status != WorkerStatus.ASSIGNED:                     # it was started: RUNNING watches it or judges how it ended
@@ -451,8 +468,7 @@ class Orchestrator:
         if task.get("status") in cycle.DONE_STATUSES:
             return self._block(e, f"the registry says {task['status']}, but {self.origin} does not contain the task's branch")
         if not os.path.isdir(e["worktree"]):
-            known = self.git(["rev-parse", "--verify", "--quiet", "refs/heads/" + e["branch"]])[0] == 0
-            self._txt(self.git(["worktree", "add", e["worktree"], e["branch"]] if known else
+            self._txt(self.git(["worktree", "add", e["worktree"], e["branch"]] if self._tip(e) else
                                ["worktree", "add", "-b", e["branch"], e["worktree"], self.origin]))
         old = self.registry.workers.get(e.get("worker_id") or "")
         restart = old is not None and not e["new_worker"] and mine is None
@@ -522,7 +538,8 @@ class Orchestrator:
         if w.status == WorkerStatus.STOPPED and stopped_for:
             kind, detail = stopped_for, "no sign of life within the stale window; the worker was stopped"
         if kind == "launch_unknown":
-            return self._block(e, "the driver stopped during a launch: check for a running worker session before unblocking")
+            return self._block(e, "the driver stopped during a launch: check for a running worker session before unblocking",
+                               hold_slot=True)
         # EXITED cannot be restarted by the lifecycle: it gets a new worker record in the same worktree.
         return self._again(e, kind, detail, new_worker=w.status == WorkerStatus.EXITED, retry_after=facts["retry_after"])
 

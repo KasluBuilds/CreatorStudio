@@ -562,8 +562,11 @@ class _DriverCases(unittest.TestCase):
 
     def merge_outside(self, tid="T-CYC-001"):
         """Someone merges the task's branch with a merge commit; main moves on afterwards."""
-        wt, o = self.box.document()["tasks"][tid]["worktree"], self.box.origin
-        git(wt, "push", "-q", "-f", "origin", "HEAD:refs/heads/outside")
+        git(self.box.document()["tasks"][tid]["worktree"], "push", "-q", "-f", "origin", "HEAD:refs/heads/outside")
+        return self.merge_pushed()
+
+    def merge_pushed(self):
+        o = self.box.origin
         new = git(o, *IDENTITY, "commit-tree", git(o, "merge-tree", "--write-tree", "main", "outside"), "-p", "main", "-p", "outside", "-m", "outside merge")
         git(o, "update-ref", "refs/heads/main", new)
         self.box.server_commit("NOTES.txt", "later\n", "later change")
@@ -634,10 +637,71 @@ class _DriverCases(unittest.TestCase):
                     self.orch.step()
                 self.assertEqual(len(self.launcher.models), nth)
                 w, = self.orch.registry.for_task("T-CYC-001")
-                self.assertEqual(w.status, WorkerStatus.STOPPED)                 # it no longer holds a slot
+                self.assertEqual(w.status, WorkerStatus.LOST)
                 self.orch.unblock("T-CYC-001", "no worker session is running")
+                self.assertEqual(self.orch.registry.workers[w.worker_id].status, WorkerStatus.STOPPED)
                 self.run_to("DONE")
                 self.assertEqual(len(self.launcher.models), nth + 1)
+
+    def test_a_crash_inside_a_launch_keeps_the_slot_until_unblock(self):
+        two = [task(1, ["alpha/"], "alpha_mod", priority=2), task(2, ["beta/"], "beta_mod", priority=1)]
+        self.make(lambda cwd, run, model: (None, ""), tasks=two, limits=(1, 1))
+        self.launcher.cut_at = 1
+        self.cut(self.orch.step)
+        self.run_to("BLOCKED")
+        for _ in range(4):
+            self.orch.step()
+        doc = self.box.document()
+        self.assertEqual((len(self.launcher.models), list(doc["tasks"])), (1, ["T-CYC-001"]))
+        self.assertEqual(doc["queue"][0]["reasons"], ["waiting for a worker slot (1 of 1 in use)"])
+        self.orch.unblock("T-CYC-001", "no worker session is running")
+        self.run_to("RUNNING")
+        self.assertEqual(len(self.launcher.models), 2)
+
+    def merged_earlier(self, play):
+        """The task's branch exists and an earlier pull request of it, one note, is merged with a merge commit."""
+        self.make(play)
+        wt = self.box.tmp / "earlier"
+        git(self.box.repo, "worktree", "add", "-q", "-b", "task/t-cyc-001", str(wt), "origin/main")
+        write(wt, "note\n", "alpha/NOTE.txt")
+        git(self.box.repo, "worktree", "remove", "--force", str(wt))
+        self.merge_branch()
+
+    def merge_branch(self):
+        git(self.box.repo, "push", "-q", "-f", "origin", "task/t-cyc-001:refs/heads/outside")
+        return self.merge_pushed()
+
+    def test_an_earlier_merge_of_the_same_branch_is_not_the_tasks_work(self):
+        def draft(cwd, run, model):
+            write(cwd, "half\n", commit=False)
+            return 0, OK_LOG
+        first = {"draft": draft, "429": lambda *a: (1, err_log("API Error: 429")), "nothing": lambda *a: (0, OK_LOG)}
+        for name, end in first.items():
+            with self.subTest(name):
+                self.merged_earlier(lambda cwd, run, model: end(cwd, run, model) if run == 1 else good(cwd, run, model))
+                e = self.run_to("DONE", "BLOCKED")
+                self.assertEqual((e["stage"], len(self.launcher.models), self.box.merge_calls), ("DONE", 2, 1))
+                self.assertIn("alpha/mod.py", git(self.box.origin, "ls-tree", "-r", "--name-only", "main"))
+
+    def test_work_merged_by_someone_else_on_a_branch_merged_earlier_is_still_found(self):
+        def play(cwd, run, model):
+            good(cwd, run, model)
+            self.sha = self.merge_branch()                                       # before CHECK has seen the head
+            return 0, OK_LOG
+        self.merged_earlier(play)
+        e = self.run_to("DONE", "BLOCKED")
+        self.assertEqual((e["stage"], e["merge_commit"], len(self.launcher.models), self.box.merge_calls), ("DONE", self.sha, 1, 0))
+
+    def test_an_entry_without_a_recorded_start_is_a_question_never_done(self):
+        self.merged_earlier(lambda cwd, run, model: (0, OK_LOG) if run == 1 else good(cwd, run, model))
+        self.run_to("RUNNING")
+        self.orch.doc["tasks"]["T-CYC-001"].pop("start")
+        e = self.run_to("DONE", "BLOCKED")
+        self.assertEqual((e["stage"], len(self.launcher.models)), ("BLOCKED", 1))
+        self.assertIn("check whether the task's work is merged", e["blocked_reason"])
+        self.orch.unblock("T-CYC-001", "it is not merged")
+        self.run_to("DONE")
+        self.assertEqual((len(self.launcher.models), self.box.merge_calls), (2, 1))
 
     def test_a_worker_that_finished_around_a_crash_is_taken_over_not_repeated(self):
         for nth in (1, 2):
@@ -840,6 +904,17 @@ class _DriverCases(unittest.TestCase):
         self.assertIn("stage PUBLISH failed 4 times: OSError", self.run_to("BLOCKED")["blocked_reason"])
         self.assertTrue(any("BLOCKED" in p for p in printed))
         self.assertNotIn(token, "".join(printed))                                # what the command prints is scrubbed too
+
+    def test_single_errors_over_a_long_review_do_not_block(self):
+        polls = []
+
+        def flaky(w, e):
+            polls.append(1)
+            if len(polls) % 3 == 0:
+                raise OSError("no network")
+            return self.approve(w, e) if len(polls) > 20 else {"verdict": "PENDING", "findings": "asked"}
+        self.make(review=flaky)
+        self.assertEqual(self.run_to("DONE", "BLOCKED")["stage"], "DONE")
 
     def test_a_supervised_reviewer_of_the_task_is_not_its_author(self):
         def by_worker(w, e):

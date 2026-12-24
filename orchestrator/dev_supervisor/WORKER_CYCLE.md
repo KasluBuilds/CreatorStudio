@@ -23,7 +23,7 @@ A task is not started while an owned path overlaps a path of a task that is not 
 
 The state is the document `orchestrate` in the Supervisor's state directory, written before each next action. A new process continues from it: it marks vanished workers LOST, takes over the result of a worker that finished unobserved, and does not merge again what git shows as merged.
 
-Every launch has its own session id, saved in the worker registry before the process starts, and the state document lists the ones the driver has judged. A launch that is not in that list is judged first, whatever the driver was doing when it died, so a worker is not started a second time. Before LAUNCH, CHECK, PUBLISH, REVIEW and MERGE act, the driver asks git whether `origin/main` already contains the task's work; if someone else merged it, the task goes to CLOSING. A squash merge is not recognised (`integrate` makes merge commits).
+Every launch has its own session id, saved in the worker registry before the process starts, and the state document lists the ones the driver has judged. A launch that is not in that list is judged first, whatever the driver was doing when it died, so a worker is not started a second time. Before LAUNCH, CHECK, PUBLISH, REVIEW and MERGE act, the driver asks git whether `origin/main` already contains the task's work; if someone else merged it, the task goes to CLOSING. An earlier pull request of the same branch does not count: `start` in the state is what `origin/main` had of the branch before the first worker, and only a commit of the branch after it, or the head CHECK fixed, is the task's work. An entry without `start` (older driver) is BLOCKED with the question instead. A squash merge is not recognised (`integrate` makes merge commits).
 
 ## Limits
 
@@ -45,9 +45,10 @@ Each kind is counted per task (`RETRIES` in the code). Waits start at 15 s (60 s
 | timeout, context exhausted (new session, same worktree), no sign of life, missing worker record, other worker error | 1 each | BLOCKED |
 | incomplete commit, failed tests, rejected review | 2 each, with the findings in the prompt | BLOCKED |
 | files outside the owned paths, merge conflict with main | 1 each | BLOCKED |
+| error of the driver itself (network, git) | 3 in a row; a pass without an error resets the count | BLOCKED |
 | gate refusal | 3; 10 when only the base moved | BLOCKED |
 | duplicate assignment | the recorded worker of the same task is adopted | another task's worktree, or another branch: BLOCKED |
-| driver stopped during a launch | none: the launch may have happened. A run whose log ends with a result is judged by it | without a result BLOCKED |
+| driver stopped during a launch | none: the launch may have happened. A run whose log ends with a result is judged by it | without a result BLOCKED; the worker slot stays taken until `--unblock` |
 
 The lifecycle's own restart budget (3) also applies. Uncommitted work is never stashed, reset or deleted: it stays in the task's worktree and `kept_work` in the state document names the folder and files. A process that another driver process started is never signalled.
 
