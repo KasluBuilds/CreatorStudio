@@ -1,7 +1,8 @@
 # outline
 
 What a recording should cover, before it is filmed: the viewer's questions, facts with their source, things to show, and what only the
-creator can add. Status: **implemented, unit-tested; not connected to `production` and not tried on a real video.**
+creator can add. Status: **implemented, unit-tested; not tried on a real video.**
+The pipeline (`production`, T-PRD-001) runs `compare` when its setting `outline` names a file; building the outline stays a separate step.
 
 **It never writes what the creator says.** `check()` refuses text that reads like a line to speak (`WRITES_DIALOGUE`). That is a
 heuristic and can miss one.
