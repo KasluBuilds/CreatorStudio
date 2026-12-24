@@ -14,7 +14,12 @@ from edit_plan import (SCHEMA_VERSION, Caption, EditPlan, ExportTarget, Marker, 
                        PlanSchemaError, QCExpectation, Rate, Rationale, Segment, SourceEntry, TimelineSettings, Track,
                        TranscriptRange, Transform, Transition, canonical_json, json_schema, plan_from_brief, plan_hash,
                        to_executor_requests, validate_plan, validate_plan_dict)
+from edit_plan.fidelity import quotes
 from resolve_executor import operations as ops
+from resolve_executor.executor import Executor
+from resolve_executor.journal import MemoryJournal
+from resolve_executor.validation import Policy
+from resolve_executor.fake import FakeResolve, fake_probe
 
 H = "a" * 64
 MEDIA = "C:\\Synth\\Media\\a.mp4"
@@ -345,7 +350,7 @@ class CapabilityTests(unittest.TestCase):
                     transitions=(Transition("t1", "cut", "s1", "s2", 0, RAT),), captions=(cap,))
         r = report(plan, transcript={"S1": [{"start_frame": 0, "end_frame": 50, "text": "Hello there"}]})
         self.assertTrue(r.ok, r.to_dict())
-        reqs = to_executor_requests(plan, export_allowlist=())
+        reqs = to_executor_requests(plan, transcript={"S1": [{"start_frame": 0, "end_frame": 50, "text": "Hello there"}]})
         self.assertIn("place_title", [o.KIND for o in reqs])
         self.assertNotIn("add_transition", [o.KIND for o in reqs])
 
@@ -521,12 +526,12 @@ class PlannerTests(unittest.TestCase):
         self.assertEqual(plan_hash(a.plan), plan_hash(b.plan))
 
     def test_captions_quote_transcript(self):
-        res = plan_from_brief(_brief(), _inventory(), TRANSCRIPT, captions=True)
+        res = plan_from_brief(_brief(second_start=5.0), _inventory(), TRANSCRIPT, captions=True)
         self.assertTrue(res.report.ok, res.report.to_dict())
         self.assertEqual([c.text for c in res.plan.captions], ["This is the first thing.", "And the second."])
         self.assertTrue(all(c.transcript_ref is not None for c in res.plan.captions))
         self.assertIn("v2", [t.track_id for t in res.plan.tracks])
-        self.assertEqual([r.KIND for r in to_executor_requests(res.plan)].count("place_title"), 2)
+        self.assertEqual([r.KIND for r in to_executor_requests(res.plan, transcript=TRANSCRIPT)].count("place_title"), 2)
         tampered = {"S1": [{"start_frame": 25, "end_frame": 75, "text": "Something else entirely."}]}
         again = validate_plan(res.plan, transcript=tampered)
         self.assertIn("CAPTION_NOT_QUOTED", again.codes("error"))
@@ -626,11 +631,14 @@ class Version02Tests(unittest.TestCase):
             EditPlan.from_dict({**base().to_dict(), "sources": [{**base().to_dict()["sources"][0], "rights": "probably"}]})
 
     def test_stills_are_refused_for_resolve_only(self):
-        pic = src("P", origin="graphic", is_still=True, has_audio=False, asset_id="as-1", rights="generated_local")
+        pic = src("P", path="C:\\Synth\\Media\\p.png", origin="graphic", is_still=True, has_audio=False, asset_id="as-1", rights="generated_local")
         s = seg("b1", 0, 0, 50, source_id="P", purpose="b_roll", media="video", audio_track_id=None, speaker="none")
         p = base(sources=(src(), pic), segments=(s,))
         self.assertEqual(self.codes(p, backend="local"), set())
         self.assertEqual(self.codes(p), {"CAP_UNSUPPORTED"})
+        for kw in ({"has_audio": True}, {"has_audio": False, "has_video": False}):
+            bad = base(sources=(src(), src("P", origin="creator_recording", is_still=True, **kw)))
+            self.assertIn("SOURCE_STILL_INVALID", self.codes(bad, backend="local"))
 
     def test_dissolve_needs_handles_on_both_sides(self):
         self.assertEqual(self.codes(self.two(), backend="local"), set())
@@ -642,16 +650,13 @@ class Version02Tests(unittest.TestCase):
         self.assertIn("TRANSITION_NO_HANDLES", self.codes(self.two(b=(5, 55)), backend="local"))
         self.assertEqual(self.codes(self.two(a=(950, 1000), b=(0, 50), kind="dip_to_black"), backend="local"), set())
 
-    def test_transitions_on_one_segment_must_not_overlap(self):
-        def plan(n):
-            segs = (seg("s1", 0, 100, 150), seg("s2", 50, 300, 320), seg("s3", 70, 500, 550))
-            return base(segments=segs, transitions=tuple(
-                Transition(f"t{i}", "dissolve", f"s{i}", f"s{i + 1}", n, RAT) for i in (1, 2)))
-        self.assertEqual(self.codes(plan(20), backend="local"), set())
-        broken = replace(plan(20), transitions=(Transition("t1", "dissolve", "s1", "s2", 20, RAT),
-                                                Transition("t2", "dissolve", "s2", "s3", 20, RAT),
-                                                Transition("t3", "dip_to_black", "s2", "s3", 4, RAT)))
-        self.assertIn("TRANSITION_OVERLAP", self.codes(broken, backend="local"))
+    def test_one_picture_transition_per_cut(self):
+        p = self.two()
+        dip = Transition("t2", "dip_to_black", "s1", "s2", 4, RAT)
+        self.assertIn("TRANSITION_DUPLICATE", self.codes(replace(p, transitions=(*p.transitions, dip)), backend="local"))
+        sound = tuple(seg(n, at, a, a + 50, media="audio", track_id="a1", audio_track_id=None)
+                      for n, at, a in (("s1", 0, 100), ("s2", 50, 300)))
+        self.assertIn("TRANSITION_NO_PICTURE", self.codes(replace(p, segments=sound), backend="local"))
 
     def test_local_backend_refuses_subtitle_tracks_and_unknown_backends_fail(self):
         p = base(tracks=(Track("v1", "video", 1), Track("a1", "audio", 1), Track("st", "subtitle", 1)))
@@ -668,10 +673,106 @@ class Version02Tests(unittest.TestCase):
         placed = [r for r in to_executor_requests(p, transcript=tr) if isinstance(r, ops.PlaceTitle)]
         self.assertEqual([r.center for r in placed], [(0.5, 0.82), (0.5, 0.12)])
         tall = replace(p, timeline=TimelineSettings("Tall", Rate(25), 1080, 1920))
-        self.assertEqual([r.center for r in to_executor_requests(tall) if isinstance(r, ops.PlaceTitle)][1], (0.5, 0.42))
+        self.assertEqual([r.center for r in to_executor_requests(tall, transcript=tr) if isinstance(r, ops.PlaceTitle)][1], (0.5, 0.42))
         self.assertIn("TITLE_FIELDS_INVALID", self.codes(replace(p, segments=(replace(t, title_position="left"),))))
+        self.assertIn("TITLE_FIELDS_INVALID", self.codes(replace(p, segments=(replace(t, speaker="creator"),))))
         self.assertIn("TITLE_FIELDS_ON_NON_TITLE", self.codes(base(segments=(seg("s1", 0, 0, 50, title_position="center"),
                                                                              seg("s2", 50, 50, 99, title_position="lower_third")))))
+
+
+class ReviewFindingTests(unittest.TestCase):
+    """Defects an independent review reproduced in 0.2, each with the input that showed it."""
+    codes = Version02Tests.codes
+
+    def run_plan(self, plan, journal, fake, **kw):
+        ex = Executor(fake, Policy(("C:\\Synth\\Media",), (), file_exists=lambda _p: True, dir_exists=lambda _p: True), journal,
+                      expected_project="Untitled Project", prober=fake_probe, sleep=lambda _s: None)
+        return {ex.execute(r).outcome.value for r in to_executor_requests(plan, **kw)}
+
+    def test_a_revised_plan_is_executed_not_already_done(self):
+        fake = FakeResolve(media_files={MEDIA: {"frames": 1000, "fps": "25", "video": True, "audio": True, "width": 1920,
+                                                "height": 1080}})
+        journal, plan = MemoryJournal(), base()
+        self.assertEqual(self.run_plan(plan, journal, fake), {"SUCCEEDED"})
+        self.assertEqual(self.run_plan(plan, journal, fake), {"ALREADY_DONE"})
+        revised = replace(plan, timeline=replace(plan.timeline, name="Synthetic Cut r2"),
+                          segments=(seg("s1", 0, 200, 250), seg("s2", 50, 50, 100)))
+        self.assertEqual(self.run_plan(revised, journal, fake), {"SUCCEEDED"})
+        self.assertEqual([i["source_start"] for i in fake.track_items("Synthetic Cut r2", "video", 1)][:1], [200])
+
+    def test_keys_stay_inside_the_executor_limit(self):
+        long = "x" * 32
+        p = base(meta=PlanMeta("proj", long, "tester"), tracks=(Track("v1", "video", 1), Track("a1", "audio", 1), Track("v2", "video", 2)),
+                 segments=(seg("s1", 0, 0, 500), Segment(segment_id=long, purpose="title", track_id="v2", record_in=0,
+                                                         rationale=RAT, title_text="T", title_duration_frames=500)))
+        self.assertTrue(report(p).ok, report(p).to_dict())
+        self.assertLessEqual(max(len(r.idempotency_key) for r in to_executor_requests(p)), 96)
+
+    def test_long_titles_become_consecutive_parts_the_executor_can_place(self):
+        t = Segment(segment_id="t1", purpose="title", track_id="v2", record_in=10, rationale=RAT, title_text="Dio 1",
+                    title_duration_frames=260)
+        p = base(tracks=(Track("v1", "video", 1), Track("a1", "audio", 1), Track("v2", "video", 2)),
+                 segments=(seg("s1", 0, 0, 300), t))
+        r = report(p)
+        self.assertTrue(r.ok and r.has("CAP_TITLE_SPLIT"), r.to_dict())
+        self.assertEqual([(o.record_frame - 90000, o.duration) for o in to_executor_requests(p) if o.KIND == "place_title"],
+                         [(10, 125), (135, 125), (260, 10)])
+
+    def test_plans_built_in_code_meet_the_loader_rules(self):
+        for p in (base(version="edit-plan/9"), base(sources=(src(), src("X", origin="ai_voice", asset_id="a", rights="attested"))),
+                  base(sources=(src(), src("X", origin="music", asset_id="a", rights="probably"))),
+                  base(segments=(seg("s1", 0, 0, 50, purpose="b_roll", speaker="clone"),)),
+                  base(transitions=(Transition("t1", "wipe", "s1", "s2", 10, RAT),)),
+                  base(qc_expectations=(QCExpectation("q", "nonsense", "d"),))):
+            for backend in ("resolve", "local"):
+                self.assertTrue({c for c in self.codes(p, backend=backend) if c.startswith("SCHEMA_")}, (backend, p))
+        self.assertFalse(validate_plan({"not": "a plan"}).ok)
+
+    def test_a_caption_never_shows_words_outside_the_cut(self):
+        tr = {"S1": [{"start_frame": 25, "end_frame": 76, "text": "This is the first thing."},
+                     {"start_frame": 75, "end_frame": 130, "text": "Never used."}]}
+        b = _brief(second_start=5.21)
+        res = plan_from_brief(b, _inventory(), tr, captions=True)
+        self.assertEqual([c.text for c in res.plan.captions], ["This is the first thing."])
+        cut = plan_from_brief(b, _inventory(), TRANSCRIPT, captions=True)       # 5.21 s is inside the second entry
+        self.assertEqual([c.text for c in cut.plan.captions], ["This is the first thing."])
+        self.assertTrue(any("only partly in the cut" in n for n in cut.notes))
+
+    def test_only_whole_words_are_a_quote(self):
+        said = "I dislike it, I can't stop. Nije ga ni\u0161ta pitala"
+        for text, ok in (("like it", False), ("I can", False), ("dislike it", True), ("i dislike it,", True), ("t stop", False),
+                         ("can\u2019t stop", False), ("can't stop", True), ("ta pitala", False), ("ni\u0161ta pitala", True)):
+            self.assertEqual(quotes(text, said), ok, text)
+
+    def test_an_unchecked_quote_is_never_sent_to_the_executor(self):
+        p = base(tracks=(Track("v1", "video", 1), Track("a1", "audio", 1), Track("v2", "video", 2)),
+                 captions=(Caption("c1", "I resign", "v2", 0, 25, RAT, TranscriptRange("S1", 0, 50)),))
+        self.assertTrue(report(p).ok)
+        for tr in (None, {"other": []}):
+            with self.assertRaises(PlanNotExecutable) as cm:
+                to_executor_requests(p, transcript=tr)
+            self.assertIn("CAPTION_UNVERIFIED_NO_TRANSCRIPT", cm.exception.report.codes("error"))
+
+    def test_empty_space_after_the_last_item_is_a_gap(self):
+        music = src("M", path="C:\\Synth\\Media\\m.wav", origin="music", has_video=False, asset_id="a", rights="attested")
+        p = base(sources=(src(), music), tracks=(Track("v1", "video", 1), Track("a1", "audio", 1), Track("a2", "audio", 2)),
+                 segments=(seg("s1", 0, 0, 50), seg("m1", 0, 0, 500, source_id="M", purpose="music", media="audio", track_id="a2",
+                                                    audio_track_id=None, speaker="none")),
+                 qc_expectations=(QCExpectation("q", "no_gaps_on_base_tracks", "d"),))
+        r = report(p)
+        self.assertEqual([(g["track_id"], g["start"], g["end"]) for g in r.gaps], [("v1", 50, 500), ("a1", 50, 500)])
+        self.assertIn("QC_EXPECTATION_UNMET", r.codes("error"))
+
+    def test_small_holes_are_closed(self):
+        self.assertIn("ID_INVALID", self.codes(base(segments=(seg("s1\n", 0, 0, 50),))))
+        self.assertIn("TRACK_INDEX_INVALID", self.codes(base(tracks=(Track("v1", "video", 33), Track("a1", "audio", 1)))))
+        self.assertIn("SOURCE_ORIGIN_CONFLICT", self.codes(base(sources=(src(), src("X", origin="generated_speech")))))
+        self.assertIn("QC_EXPECTATION_INVALID",
+                      self.codes(base(qc_expectations=(QCExpectation("q", "frame_rate", "d", {"num": 0, "den": 0}),))))
+        out = base(exports=(ExportTarget("e", OUT, "NUL", "mp4", "H264"),))
+        self.assertIn("EXPORT_NAME_INVALID", self.codes(out, export_allowlist=(OUT,)))
+        noted = report(base(qc_expectations=(QCExpectation("q", "sources_unmodified", "d"),)))
+        self.assertTrue(any("not evaluated" in n for n in noted.notes))
 
 
 if __name__ == "__main__":
