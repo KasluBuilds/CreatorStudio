@@ -1,0 +1,53 @@
+# Mission record: continuation of 2026-12-24 (16:00 to 21:30 Europe/Zagreb)
+
+Durable record of the second mission of the day. It continues `coordination/mission-2026-12-24/MISSION.md`, which stays as it was.
+Status of record is `PROJECT_STATUS.json` and `ACTIVE_TASKS.json`; where they disagree with this file, they win.
+
+## Objective (from Lukas)
+
+Make CreatorStudio more capable, integrated, reliable and autonomous, without making it look more finished than it is: explain the progress
+figure, finish the production pipeline, fix the known defects, let the Supervisor run several workers through a whole task cycle, and start
+source reading, outlines and learning from feedback. Croatian speech recognition is not built here: J.A.R.V.I.S. will supply it.
+
+## Start state (OBSERVED 16:05)
+
+- `main` at `5467e38006ce`; open pull requests #266, #273, #31, #34. Full suite on that head: 4158 tests, 0 failures, 5 skipped.
+- No Supervisor, worker gateway or Resolve process running. About 5 GB of memory free.
+
+## The progress figure: 43.0 % and 58.5 %
+
+Both came from the same calculation (`orchestrator/governance/status.py`): weight x credit, divided by the total weight of 164, with credit 0
+(not started, blocked), 1/2 (in progress) or 1 (implemented).
+
+- **43.0 %** (70.5 of 164) is what `PROJECT_STATUS.json` on `main` recorded. Orbit copies that file, so Orbit was right about the record. The
+  record was old: eleven pull requests had merged since, and merging code does not change it.
+- **58.5 %** (96 of 164) was the same calculation on the updated record in pull request #273, which was still open. The difference is 25.5
+  points: M-EDT-01 +8, M-EDT-02 +8, M-SFE-01 +4, M-MED-02 +3, M-RSR-02 +2.5.
+- #273 merged at about 16:35, and `main` records 58.5 % since then. Orbit now shows the parts, the age of the record and open pull requests that
+  would change it (T-DSH-003).
+
+What the figure hides: "in progress" counts one half whether little or nearly all is done, and the weights are still PROPOSED. Neither was
+changed; both are Lukas's decision.
+
+## Workstreams
+
+| Task | Subject |
+|---|---|
+| T-EDT-003, T-QC-001, T-TRN-001 | follow-ups: captions, quality control, engine boundary for J.A.R.V.I.S. |
+| T-PRD-001 | the production pipeline |
+| T-PRD-002 | status records |
+| T-DEV-079 | Supervisor: several workers and the whole cycle |
+| T-DSH-003 | Orbit explains its figure |
+| T-RSR-003, T-SCR-001, T-DNA-003 | source reading, outlines, preferences from feedback |
+
+Rules: at most three subagents, each with its own worktree; every change is reviewed by someone who did not write it; merges only through
+`dev_supervisor.integrate`.
+
+## How to continue after an interruption
+
+`gh pr list`, `git worktree list` and the ACTIVE tasks show the state. Run `git status` in a lane's worktree before anything else: it may hold
+uncommitted work. The latest log entry below says what comes next.
+
+## Log
+
+- 16:26 #276 merged: six tasks registered. 16:36 #273 merged: 58.5 % / 20.9 %.
