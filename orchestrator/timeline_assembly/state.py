@@ -1,7 +1,7 @@
 """The state directory of one assembly: which plan and project it belongs to, and the executor's journal.
 
-Idempotency keys contain the plan id, not its content, so a journal is only meaningful for the exact plan and project
-it was written for. `assembly_state.json` records both before the first change; any mismatch is refused.
+Request keys carry only a short prefix of the plan hash and nothing about the project, so a journal is only meaningful
+for the exact plan and project it was written for. `assembly_state.json` records both before the first change; any mismatch is refused.
 """
 from __future__ import annotations
 

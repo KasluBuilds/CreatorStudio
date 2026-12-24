@@ -7,10 +7,11 @@ first change instead of half way through. It never contacts Resolve and never wr
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass, replace
-from typing import Any, Iterable, Mapping, Optional, Sequence
+from dataclasses import dataclass
+from typing import Any, Mapping, Optional, Sequence
 
 from edit_plan import EditPlan, PlanNotExecutable, to_executor_requests, validate_plan
+from edit_plan.capability import TITLE_SECONDS, title_parts
 from edit_plan.frames import half_open, start_frame, timeline_duration, to_rate
 from resolve_executor import operations as ops
 from resolve_executor.timebase import FrameRate
@@ -21,11 +22,9 @@ GROUPS = ("project", "timeline", "tracks", "media", "segments", "transforms", "t
 _GROUP_OF = {ops.CreateTimeline: "timeline", ops.AddTrack: "tracks", ops.ImportMedia: "media",
              ops.AppendSegment: "segments", ops.SetTransform: "transforms", ops.PlaceTitle: "titles",
              ops.AddMarker: "markers"}
-# The middle part of an idempotency key ("<plan id>:seg:<item id>") -> where the item lives in the plan.
+# The kind in a request key ("<plan id>:<hash prefix>:seg:<item id>[:<part>]") -> where the item lives in the plan.
 _PLAN_PART = {"tl": "timeline", "trk": "tracks", "imp": "sources", "seg": "segments", "ttl": "segments",
               "xfm": "segments", "cap": "captions", "mrk": "markers", "rnd": "exports", "prj": "project", "sav": "save"}
-# A Text+ title is 5 s long by default and the executor cannot make it longer (RESOLVE_INTEGRATION.md).
-TITLE_SECONDS = 5
 
 
 @dataclass(frozen=True)
@@ -60,6 +59,7 @@ class ExpectedItem:
 class Prepared:
     plan: EditPlan
     plan_hash: str
+    prefix: str                  # "<plan id>:<hash prefix>", the start of every request key
     project_name: str
     rate: FrameRate
     base: int                    # absolute frame of the timeline start
@@ -76,24 +76,9 @@ def problem(code: str, message: str, item: Optional[str] = None) -> dict[str, An
 
 
 def item_of(key: str) -> str:
-    _, part, name = key.split(":")[:3]
-    where = _PLAN_PART.get(part, part)
+    kind, name = key.split(":")[2:4]
+    where = _PLAN_PART.get(kind, kind)
     return where if where in ("timeline", "sources", "project") else f"{where}/{name}"
-
-
-def title_parts(duration: int, longest: int) -> list[tuple[int, int]]:
-    """(offset, length) of the consecutive titles that together last `duration`, as equal as possible."""
-    n = max(1, -(-duration // longest))
-    out, at = [], 0
-    for i in range(n):
-        length = duration // n + (1 if i < duration % n else 0)
-        out.append((at, length))
-        at += length
-    return out
-
-
-def part_key(key: str, i: int, count: int) -> str:
-    return key if count == 1 else f"{key}:p{i + 1}"
 
 
 def _transform(segment: Any) -> tuple[float, float, float]:
@@ -101,56 +86,41 @@ def _transform(segment: Any) -> tuple[float, float, float]:
     return (1.0, 0.0, 0.0) if t is None else (t.zoom_permille / 1000, float(t.pan_px), float(t.tilt_px))
 
 
-def expected_items(plan: EditPlan) -> tuple[ExpectedItem, ...]:
+def expected_items(plan: EditPlan, prefix: str) -> tuple[ExpectedItem, ...]:
     rate = to_rate(plan.timeline.frame_rate)
     base = start_frame(plan.timeline.start_timecode, rate)
     index = {t.track_id: t.index for t in plan.tracks}
     sources = {s.source_id: s for s in plan.sources}
-    pid, longest = plan.meta.plan_id, TITLE_SECONDS * rate.nominal
+    longest = TITLE_SECONDS * rate.nominal
     out: list[ExpectedItem] = []
 
     def title(where: str, key: str, track_id: str, record_in: int, duration: int, text: str) -> None:
         parts = title_parts(duration, longest)
-        for i, (offset, length) in enumerate(parts):
+        for n, (offset, length) in enumerate(parts, 1):
             at = base + record_in + offset
-            out.append(ExpectedItem(where, part_key(key, i, len(parts)), "video", index[track_id], at, at + length,
-                                    text=text))
+            out.append(ExpectedItem(where, f"{key}:{n}" if len(parts) > 1 else key, "video", index[track_id], at,
+                                    at + length, text=text))
 
     for s in plan.segments:
         where = f"segments/{s.segment_id}"
         if s.purpose == "title":
-            title(where, f"{pid}:ttl:{s.segment_id}", s.track_id, s.record_in, s.title_duration_frames, s.title_text)
+            title(where, f"{prefix}:ttl:{s.segment_id}", s.track_id, s.record_in, s.title_duration_frames, s.title_text)
             continue
         src = sources[s.source_id]
         first, end = half_open(s)
         at = base + s.record_in
         stop = at + timeline_duration(end - first, to_rate(src.frame_rate), rate)
-        key = f"{pid}:seg:{s.segment_id}"
+        key = f"{prefix}:seg:{s.segment_id}"
         if s.media != "audio":
             out.append(ExpectedItem(where, key, "video", index[s.track_id], at, stop, src.path, first,
                                     transform=_transform(s),
-                                    transform_key=f"{pid}:xfm:{s.segment_id}" if s.transform is not None else None))
+                                    transform_key=f"{prefix}:xfm:{s.segment_id}" if s.transform is not None else None))
         if s.media != "video":
             track = s.track_id if s.media == "audio" else s.audio_track_id
             out.append(ExpectedItem(where, key, "audio", index[track], at, stop, src.path, first))
     for c in plan.captions:
-        title(f"captions/{c.caption_id}", f"{pid}:cap:{c.caption_id}", c.track_id, c.record_in, c.duration_frames, c.text)
+        title(f"captions/{c.caption_id}", f"{prefix}:cap:{c.caption_id}", c.track_id, c.record_in, c.duration_frames, c.text)
     return tuple(out)
-
-
-def _split_titles(op: ops.Operation, rate: FrameRate, digest: str) -> list[ops.Operation]:
-    """A title longer than Text+ allows becomes consecutive titles with the same text (no visible seam: Text+ is
-    static). The op_id carries the plan hash because the executor names the nested title timeline after it, and a
-    revised plan in the same project must not collide with the titles of the earlier one."""
-    if not isinstance(op, ops.PlaceTitle):
-        return [op]
-    parts = title_parts(op.duration, TITLE_SECONDS * rate.nominal)
-    out: list[ops.Operation] = []
-    for i, (offset, length) in enumerate(parts):
-        key = part_key(op.idempotency_key, i, len(parts))
-        out.append(replace(op, op_id=f"{digest[:8]}.{key}", idempotency_key=key,
-                           record_frame=op.record_frame + offset, duration=length))
-    return out
 
 
 def prepare(plan: Any, *, project_name: str, media_roots: Sequence[str], output_roots: Sequence[str] = (),
@@ -169,14 +139,17 @@ def prepare(plan: Any, *, project_name: str, media_roots: Sequence[str], output_
     try:
         requests = to_executor_requests(plan, export_allowlist=tuple(output_roots), transcript=transcript)
     except PlanNotExecutable as exc:
-        return None, [problem(i.code, i.message, i.path) for i in exc.report.errors]
+        return None, [problem(i.code, i.message + (". Pass the transcript (command line: --transcript FILE)"
+                                                   if i.code == "CAPTION_UNVERIFIED_NO_TRANSCRIPT" else ""), i.path)
+                      for i in exc.report.errors]
 
-    rate, digest, pid = to_rate(plan.timeline.frame_rate), report.plan_hash, plan.meta.plan_id
+    rate, digest = to_rate(plan.timeline.frame_rate), report.plan_hash
+    prefix = f"{plan.meta.plan_id}:{digest[:8]}"
     notices = [problem(i.code, i.message, i.path) for i in report.warnings]
     by_group: dict[str, list[Step]] = {g: [] for g in GROUPS}
     renders: list[Step] = []
     if create_project:
-        key = f"{pid}:prj:create"
+        key = f"{prefix}:prj:create"
         by_group["project"].append(Step("project", "project",
                                         ops.CreateProject(key, name=project_name, idempotency_key=key)))
     for op in requests:
@@ -186,23 +159,18 @@ def prepare(plan: Any, *, project_name: str, media_roots: Sequence[str], output_
         group = _GROUP_OF.get(type(op))
         if group is None:
             return None, [problem("OPERATION_NOT_HANDLED", f"assembly has no step for the request {op.KIND!r}")]
-        parts = _split_titles(op, rate, digest)
-        if len(parts) > 1:
-            notices.append(problem("TITLE_SPLIT", f"{op.duration} frames is longer than one Text+ title "
-                                   f"({TITLE_SECONDS} s); placed as {len(parts)} consecutive titles with the same text",
-                                   item_of(op.idempotency_key)))
-        by_group[group] += [Step(group, item_of(p.idempotency_key), p) for p in parts]
+        by_group[group].append(Step(group, item_of(op.idempotency_key), op))
     by_group["titles"].sort(key=lambda s: s.op.record_frame)
 
     # The readback compares what `expected_items` says. A request it does not know about would be built and never
     # checked, so the two views of the plan must name exactly the same work.
-    items = expected_items(plan)
+    items = expected_items(plan, prefix)
     known = {i.key for i in items} | {i.transform_key for i in items if i.transform_key}
-    known |= {f"{pid}:mrk:{m.marker_id}" for m in plan.markers} | {f"{pid}:tl:create"}
-    known |= {f"{pid}:trk:{k}{n}" for k in ("video", "audio")
+    known |= {f"{prefix}:mrk:{m.marker_id}" for m in plan.markers} | {f"{prefix}:tl:create"}
+    known |= {f"{prefix}:trk:{k}{n}" for k in ("video", "audio")
               for n in range(2, max([t.index for t in plan.tracks if t.kind == k], default=1) + 1)}
     if any(i.path for i in items):
-        known.add(f"{pid}:imp:media")
+        known.add(f"{prefix}:imp:media")
     mapped = {s.key for g, steps in by_group.items() if g != "project" for s in steps}
     if mapped != known:
         return None, [problem("MAPPING_MISMATCH", "requests and readback expectations differ: "
@@ -211,7 +179,7 @@ def prepare(plan: Any, *, project_name: str, media_roots: Sequence[str], output_
     steps: list[Step] = []
     for group in GROUPS:
         if by_group[group]:
-            key = f"{pid}:sav:{group}"
+            key = f"{prefix}:sav:{group}"
             steps += by_group[group] + [Step(group, f"save/{group}", ops.SaveProject(key, idempotency_key=key))]
     policy = Policy(allowed_media_roots=tuple(media_roots), allowed_output_roots=tuple(output_roots))
     problems = [problem("REQUEST_REFUSED", f"{s.op.KIND}: {p}", s.item) for s in steps for p in validate(s.op, policy)]
@@ -221,7 +189,7 @@ def prepare(plan: Any, *, project_name: str, media_roots: Sequence[str], output_
     if linked:
         notices.append(problem("AV_NOT_LINKED", "video and audio of these segments are placed in sync but are not "
                                "linked clips; moving one by hand does not move the other: " + ", ".join(linked)))
-    return Prepared(plan, digest, project_name, rate, start_frame(plan.timeline.start_timecode, rate), tuple(steps),
+    return Prepared(plan, digest, prefix, project_name, rate, start_frame(plan.timeline.start_timecode, rate), tuple(steps),
                     tuple(renders), items, report.total_duration_frames, policy, tuple(notices)), []
 
 

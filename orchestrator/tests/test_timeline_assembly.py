@@ -20,7 +20,6 @@ from resolve_executor.fake import FakeResolve, FakeTimeline, fake_probe
 from resolve_executor.journal import JOURNAL_FILE
 from timeline_assembly import StateError, assemble, prepare, render_timeline, resolve_uncertain
 from timeline_assembly.__main__ import main
-from timeline_assembly.prepare import title_parts
 from timeline_assembly.state import REPORT_FILE, STATE_FILE
 
 H = "a" * 64
@@ -139,7 +138,7 @@ class BuildTests(Case):
         spans = {k: [(i["start"] - BASE, i["end"] - BASE) for i in sorted(v, key=lambda i: i["start"])]
                  for k, v in t.items.items()}
         self.assertEqual(spans, {"video1": [(0, 100), (100, 300)], "audio1": [(0, 100), (100, 300)],
-                                 "video2": [(20, 70), (100, 150)], "video3": [(0, 87), (87, 174), (174, 260)]})
+                                 "video2": [(20, 70), (100, 150)], "video3": [(0, 125), (125, 250), (250, 260)]})
         self.assertEqual(t.tracks, {"video": 3, "audio": 2, "subtitle": 0})
         self.assertEqual(sorted(t.markers), [0, 100])
         props = next(i for i in t.items["video1"] if i["start"] == BASE + 100)["props"]
@@ -154,7 +153,7 @@ class BuildTests(Case):
         r = self.build()
         notices = {n["code"]: n for n in r.notices}
         self.assertIn("s1, s2", notices["AV_NOT_LINKED"]["message"])
-        self.assertEqual(notices["TITLE_SPLIT"]["item"], "captions/c1")
+        self.assertEqual(notices["CAP_TITLE_SPLIT"]["item"], "/captions/0")
         self.assertIn("size and position of titles", " ".join(r.to_dict()["readback_cannot_see"]))
 
     def test_second_call_sends_nothing(self):
@@ -165,13 +164,11 @@ class BuildTests(Case):
         self.assertEqual({o["outcome"] for o in r.operations}, {"ALREADY_DONE"})
         self.assertEqual(self.sent(), before)
 
-    def test_title_parts(self):
-        self.assertEqual(title_parts(125, 125), [(0, 125)])
-        self.assertEqual(title_parts(126, 125), [(0, 63), (63, 63)])
-        for n in range(1, 400):
-            parts = title_parts(n, 125)
-            self.assertEqual(sum(length for _, length in parts), n)
-            self.assertTrue(all(1 <= length <= 125 for _, length in parts))
+    def test_a_revised_plan_beside_the_first_one(self):
+        self.build()
+        revised = self.plan(timeline=TimelineSettings("Cut 2", Rate(25), 1920, 1080))
+        self.assertStatus(self.build(revised, state_dir=self.state + "-2"), "assembled")
+        self.assertStatus(self.build(), "assembled")
 
     def test_ntsc_timeline(self):
         plan = self.plan(timeline=TimelineSettings("Cut", Rate(30000, 1001), 1280, 720, "00:00:00:00"),
@@ -204,6 +201,9 @@ class GateTests(Case):
         dissolve = self.plan(transitions=(Transition("x1", "dissolve", "s1", "s2", 10, RAT),))
         self.assertStatus(self.build(dissolve), "refused", "CAP_UNSUPPORTED")
         self.assertStatus(self.build(transcript={"S1": []}), "refused", "CAPTION_NOT_QUOTED")
+        r = self.build(transcript=None)                                   # a quote nobody can check is not placed
+        self.assertStatus(r, "refused", "CAPTION_UNVERIFIED_NO_TRANSCRIPT")
+        self.assertIn("--transcript", r.problems[0]["message"])
         self.assertEqual(self.adapter.calls, [])
         self.assertFalse(os.path.exists(self.state))
 
@@ -299,7 +299,7 @@ class FaultTests(Case):
         self.assertStatus(r, "blocked_uncertain", "OPERATION_UNCERTAIN")
         self.assertEqual(r.operations[-1]["outcome"], "UNCERTAIN")
         entry = r.uncertain[0]
-        self.assertEqual((entry["kind"], entry["key"]), ("append_segment", "plan-1:seg:s3"))
+        self.assertEqual((entry["kind"], entry["key"]), ("append_segment", f"plan-1:{r.plan_hash[:8]}:seg:s3"))
         self.assertIn("resolve_uncertain(", entry["record_with"])
         self.assertTrue(entry["inspect"])
         self.adapter.blind = False
@@ -333,11 +333,11 @@ class FaultTests(Case):
     def test_resolve_uncertain_checks_its_input(self):
         with self.assertRaises(StateError):
             resolve_uncertain(self.state, "k", applied=True, note="x")
-        self.build()
+        key = self.build().operations[0]["key"]
         with self.assertRaises(ValueError):
-            resolve_uncertain(self.state, "plan-1:seg:s1", applied="no", note="x")
+            resolve_uncertain(self.state, key, applied="no", note="x")
         with self.assertRaises(ValueError):
-            resolve_uncertain(self.state, "plan-1:seg:s1", applied=True, note="x")     # not uncertain
+            resolve_uncertain(self.state, key, applied=True, note="x")                 # not uncertain
 
     def test_lost_transport_then_resume(self):
         for method, action in (("append", "unavailable"), ("add_marker", "raise_before"), ("append", "raise_after")):

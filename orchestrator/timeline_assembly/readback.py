@@ -61,7 +61,7 @@ def _place(kind: str, index: int, item: dict[str, Any]) -> dict[str, Any]:
 
 def read_back(ex: Executor, prep: Prepared, done: Collection[str]) -> list[Difference]:
     """Every difference between the finished requests in `done` and what Resolve reports."""
-    name, pid = prep.plan.timeline.name, prep.plan.meta.plan_id
+    name = prep.plan.timeline.name
     project = ex.execute(ops.InspectProject("readback:project"))
     if not project.ok:
         raise ReadbackError(project.message)
@@ -72,7 +72,7 @@ def read_back(ex: Executor, prep: Prepared, done: Collection[str]) -> list[Diffe
         raise ReadbackError(snap.message)
     media = project.evidence["media"]
     out: list[Difference] = []
-    if f"{pid}:imp:media" in done:
+    if f"{prep.prefix}:imp:media" in done:
         out += _media(prep, media)
     items = [i for i in prep.items if i.key in done]
     out += _timeline(prep, done, items, snap.evidence["timeline"])
@@ -101,7 +101,7 @@ def _media(prep: Prepared, pool: list[dict[str, Any]]) -> list[Difference]:
 
 
 def _timeline(prep: Prepared, done: Collection[str], items: list[ExpectedItem], info: dict[str, Any]) -> list[Difference]:
-    t, pid, out = prep.plan.timeline, prep.plan.meta.plan_id, []
+    t, out = prep.plan.timeline, []
     if not _rate_equal(info.get("frame_rate"), prep.rate):
         out.append(Difference("TIMELINE_RATE", "timeline", str(prep.rate), info.get("frame_rate")))
     wanted = [("width", t.width), ("height", t.height), ("start_frame", prep.base), ("start_timecode", t.start_timecode)]
@@ -109,7 +109,7 @@ def _timeline(prep: Prepared, done: Collection[str], items: list[ExpectedItem], 
         wanted.append(("end_frame", max(i.end for i in items)))
     out += [Difference(f"TIMELINE_{k.upper()}", "timeline", v, info.get(k)) for k, v in wanted if info.get(k) != v]
     for kind in ("video", "audio", "subtitle"):
-        want = 0 if kind == "subtitle" else 1 + sum(k.startswith(f"{pid}:trk:{kind}") for k in done)
+        want = 0 if kind == "subtitle" else 1 + sum(k.startswith(f"{prep.prefix}:trk:{kind}") for k in done)
         got = info["track_counts"].get(kind, 0)
         if got != want:
             out.append(Difference("TRACK_COUNT", f"tracks/{kind}", want, got))
@@ -160,7 +160,7 @@ def _items(ex: Executor, name: str, done: Collection[str], items: list[ExpectedI
 def _markers(prep: Prepared, done: Collection[str], found: dict[str, dict[str, Any]]) -> list[Difference]:
     out, left = [], dict(found)
     for m in prep.plan.markers:
-        if f"{prep.plan.meta.plan_id}:mrk:{m.marker_id}" not in done:
+        if f"{prep.prefix}:mrk:{m.marker_id}" not in done:
             continue
         want = {"color": m.color, "name": m.name, "note": m.note, "duration": m.duration_frames}
         got = left.pop(str(m.frame), None)

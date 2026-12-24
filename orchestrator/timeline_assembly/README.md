@@ -11,7 +11,7 @@ plan ─▶ prepare (validate_plan, to_executor_requests, executor validation wi
 
 | Module | Role |
 |---|---|
-| `prepare.py` | the gate, the ordered steps, splitting of long titles, what the timeline must hold (`expected_items`, derived from the plan and not from the requests, so the mapping is checked too) |
+| `prepare.py` | the gate, the ordered steps, what the timeline must hold (`expected_items`, derived from the plan and not from the requests, so the mapping is checked too) |
 | `state.py` | `assembly_state.json`, the journal, the list of uncertain operations, `resolve_uncertain` |
 | `readback.py` | reads the timeline and lists every difference |
 | `assembler.py` | `assemble`, `render_timeline` |
@@ -29,11 +29,13 @@ resolve_uncertain(d, key, applied=True, note="the clip is on V2 at 01:00:04:00")
 
 ```
 python -B -m timeline_assembly plan.json --state-dir D                      # dry run: prints the operations
-python -B -m timeline_assembly plan.json --state-dir D --live --yes --media-root M [--project P] [--output-root O]
+python -B -m timeline_assembly plan.json --state-dir D --live --yes --media-root M [--project P] [--output-root O] [--transcript T]
 ```
 
-`--live` uses `LiveResolveAdapter` and is **NOT TESTED**. Other options: `--create-project`, `--transcript FILE`. A plan
-with exports needs `--output-root` even for assembly, because an export outside the allowlist is a plan error.
+`--live` uses `LiveResolveAdapter` and is **NOT TESTED**. Other option: `--create-project`. A plan with captions is refused
+without the transcript (`CAPTION_UNVERIFIED_NO_TRANSCRIPT`; command line `--transcript FILE`): a quote nobody can check
+is not placed. A plan with exports needs `--output-root` even for assembly, because an export outside the allowlist is
+a plan error.
 
 | Status | Meaning | What to do |
 |---|---|---|
@@ -54,7 +56,8 @@ with exports needs `--output-root` even for assembly, because an export outside 
   state directory did not complete is refused. `create_project=True` is explicit and refused for an existing name.
 * **Order:** project, timeline, tracks, media, segments, transforms, titles and captions, markers. After each group the
   project is saved and a snapshot goes to `checkpoints/`. After the import the media rates are compared with the plan.
-* **Titles and captions over 5 s** (the Text+ limit) become consecutive titles with the same text; notice `TITLE_SPLIT`.
+* **Titles and captions over 5 s** (the Text+ limit) arrive from `edit_plan` as consecutive titles with the same text;
+  notice `CAP_TITLE_SPLIT`. Every part is read back.
 * **Renders** need a complete assembly and a fresh readback without differences. Destination and file rules are the
   executor's: nothing is overwritten. An export that finished before is only checked again.
 
@@ -83,8 +86,15 @@ It **cannot see** (`readback_cannot_see` in the result):
 * The executor journals the items of a track for every placement, so the journal grows with the square of the length.
   A live run also reads each item through the bridge; its speed is unknown.
 
+## Requests to `resolve_executor`
+1. A read request for title text, size and centre and for item properties. The readback calls the adapter's read methods
+   for title text and transforms itself, and cannot check title size and position at all.
+2. `Journal` reads its whole file again for every request. With 100 segments that took 14.5 s instead of 1.4 s; the
+   `CachedJournal` here would be better placed there.
+3. Every `append_segment` record holds all items of the track; a shorter record would stop the quadratic growth.
+
 ## Observed (offline)
-`cd orchestrator && python -B -I -m unittest discover -s tests -p test_timeline_assembly.py`: 37 tests, OK, about 11 to
-15 s. They include a crash before every single operation followed by a resume, with the number of each kind of mutation
-equal to an uninterrupted run. One ad hoc run with 300 segments against `FakeResolve`: 610 operations in 9 s, a 47 MB
-journal, 1.5 s for a repeated call.
+`cd orchestrator && python -B -I -m unittest discover -s tests -p test_timeline_assembly.py`: 37 tests, OK, 11 to
+23 s depending on what else the machine does. They include a crash before every single operation followed by a resume, with the number of each kind of mutation
+equal to an uninterrupted run. One ad hoc run with 300 segments against `FakeResolve`: 610 operations in 9 to 21 s, a
+47 MB journal, 1.5 to 5.6 s for a repeated call.

@@ -156,7 +156,7 @@ def assemble(plan: Any, adapter: ResolveAdapter, *, project_name: str, state_dir
 
 
 def _build(s: _Session, rows: list[dict[str, Any]]) -> None:
-    prep, pid, name = s.prep, s.prep.plan.meta.plan_id, s.prep.plan.timeline.name
+    prep, name = s.prep, s.prep.plan.timeline.name
     s.stop_if_uncertain()
 
     creates_project = any(x.group == "project" and x.key not in s.done for x in prep.steps)
@@ -165,7 +165,7 @@ def _build(s: _Session, rows: list[dict[str, Any]]) -> None:
         if not r.ok:
             code = "PROJECT_NOT_OPEN" if r.failure is FailureClass.IDENTITY_MISMATCH else "PREFLIGHT_READ_FAILED"
             raise _Stop("refused", [problem(code, f"{r.message}. {r.recovery}", "project")])
-        if f"{pid}:tl:create" in s.done:
+        if f"{prep.prefix}:tl:create" in s.done:
             s.compare(s.done, "RESUME_STATE_DIFFERS",
                       "the timeline is not what the finished operations left behind (edited by hand, or the project was "
                       "not saved); nothing was sent. Repair the listed items by hand and run again, or delete the "
