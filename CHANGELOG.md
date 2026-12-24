@@ -5,6 +5,13 @@ project's earlier history are in `AI_Creator_Studio_Documentation/DECISIONS_AND_
 before `51fcd85`, so nothing earlier is listed here and nothing is reconstructed. Every merged task adds an entry (see `PROJECT_OPERATING_PROTOCOL.md`).
 
 
+## 2026-12-24 — overnight mission: packages for a first pipeline from footage to a checked video (`T-PRD-002` and lanes)
+
+- On `main`: `edit_plan` 0.2 (`T-EDT-001`), `editor` (`T-EDT-003`), `local_render` (`T-REN-001`), `timeline_assembly` (`T-ASM-001`), `short_form` (`T-SFE-001`), `transcription_engines` (`T-TRN-001`), `research_providers` (`T-RSR-002`), `asset_sources` (`T-AST-005`).
+- NOT on `main` yet: `quality_control` (`T-QC-001`, #266, changes requested) and `production` (`T-PRD-001`, branch `task/t-prd-001-production-pipeline`), the command that runs all stages. Its guide is on that branch.
+- Tested on synthetic media only. Nothing was run on real footage or in a live Resolve, and nothing is VERIFIED. M-LFE-03 stays NOT_STARTED.
+- Every package on `main` was reviewed by an agent that did not write it; the findings and verdicts are in the pull requests.
+
 ## Unreleased — task `T-RSV-002` step `S-RSV-002-01`: offline takeover review (branch `takeover/t-rsv-002`, pending integration)
 
 - Main took the task over on 2026-11-20 (`AGR-RSV-TAKEOVER-01`). Offline audit of `orchestrator/resolve_executor/` against the seven acceptance criteria (table in the package README); no Resolve call, no live suite, no footage.

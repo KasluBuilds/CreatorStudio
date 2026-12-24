@@ -185,6 +185,30 @@
       ],
       "owner": "claude:repository-coordinator",
       "owner_status": "ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's mission of 2026-12-24, which authorizes implementing the missing roadmap subsystems; Lukas may reassign it"
+    },
+    "source_reading": {
+      "paths": [
+        "orchestrator/source_reading/",
+        "orchestrator/tests/test_source_reading.py"
+      ],
+      "owner": "claude:repository-coordinator",
+      "owner_status": "ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's continuation mission of 2026-12-24, which asks for this subsystem; Lukas may reassign it"
+    },
+    "outline": {
+      "paths": [
+        "orchestrator/outline/",
+        "orchestrator/tests/test_outline.py"
+      ],
+      "owner": "claude:repository-coordinator",
+      "owner_status": "ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's continuation mission of 2026-12-24, which asks for this subsystem; Lukas may reassign it"
+    },
+    "creator_preferences": {
+      "paths": [
+        "orchestrator/creator_preferences/",
+        "orchestrator/tests/test_creator_preferences.py"
+      ],
+      "owner": "claude:repository-coordinator",
+      "owner_status": "ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's continuation mission of 2026-12-24, which asks for this subsystem; Lukas may reassign it"
     }
   },
   "shared_files": {
@@ -939,6 +963,77 @@
         "coordination/mission-2026-12-24/",
         "AI_Creator_Studio_Documentation/ROADMAP.md",
         "AI_Creator_Studio_Documentation/DECISIONS_AND_OPEN_QUESTIONS.md"
+      ]
+    },
+    "AGR-DEV-079-01": {
+      "description": "Owner agreement for T-DEV-079: this task may edit only its owned paths.",
+      "task_ids": [
+        "T-DEV-079"
+      ],
+      "paths": [
+        "orchestrator/dev_supervisor/orchestrate.py",
+        "orchestrator/dev_supervisor/dispatch_routing.py",
+        "orchestrator/dev_supervisor/config.py",
+        "orchestrator/dev_supervisor/cli.py",
+        "orchestrator/dev_supervisor/snapshot.py",
+        "orchestrator/dev_supervisor/WORKER_CYCLE.md",
+        "orchestrator/dev_supervisor/WORKER_DISPATCH.md",
+        "orchestrator/tests/test_dev_orchestrate.py",
+        "orchestrator/tests/test_dev_dispatch_routing.py",
+        "orchestrator/tests/test_dev_cli.py",
+        "orchestrator/tests/test_dev_snapshot.py",
+        "orchestrator/tests/test_dev_docs.py"
+      ]
+    },
+    "AGR-PRD-003-01": {
+      "description": "Owner agreement for T-PRD-003: this task may edit only its owned paths.",
+      "task_ids": [
+        "T-PRD-003"
+      ],
+      "paths": [
+        "coordination/mission-2026-12-24b/",
+        "AI_Creator_Studio_Documentation/RESOLVE_LIVE_TEST.md",
+        "AI_Creator_Studio_Documentation/REAL_FOOTAGE_TEST.md"
+      ]
+    },
+    "AGR-DSH-003-01": {
+      "description": "Owner agreement for T-DSH-003: this task may edit only its owned paths.",
+      "task_ids": [
+        "T-DSH-003"
+      ],
+      "paths": [
+        "dashboard/desktop/",
+        "orchestrator/tests/test_dashboard_app.py"
+      ]
+    },
+    "AGR-RSR-003-01": {
+      "description": "Owner agreement for T-RSR-003: this task may edit only its owned paths.",
+      "task_ids": [
+        "T-RSR-003"
+      ],
+      "paths": [
+        "orchestrator/source_reading/",
+        "orchestrator/tests/test_source_reading.py"
+      ]
+    },
+    "AGR-SCR-001-01": {
+      "description": "Owner agreement for T-SCR-001: this task may edit only its owned paths.",
+      "task_ids": [
+        "T-SCR-001"
+      ],
+      "paths": [
+        "orchestrator/outline/",
+        "orchestrator/tests/test_outline.py"
+      ]
+    },
+    "AGR-DNA-003-01": {
+      "description": "Owner agreement for T-DNA-003: this task may edit only its owned paths.",
+      "task_ids": [
+        "T-DNA-003"
+      ],
+      "paths": [
+        "orchestrator/creator_preferences/",
+        "orchestrator/tests/test_creator_preferences.py"
       ]
     }
   },
@@ -4690,6 +4785,223 @@
       "lease": {
         "acquired": "2026-12-24T03:15:24+00:00",
         "expires": "2026-12-25T03:15:24+00:00"
+      }
+    },
+    {
+      "id": "T-DEV-079",
+      "title": "dev_supervisor: several workers at once and the whole task cycle, shown on a disposable repository",
+      "description": "The Supervisor starts at most one worker (a constant) and nothing drives a task from selection to merge. Add a bounded, configurable number of workers with checks for path conflicts, dependencies, memory and provider limits, and a driver that takes a planned task through dispatch, tests, independent review, correction, the merge gate and close-out, recovers from failures, and selects the next one.",
+      "owner": "claude:repository-coordinator",
+      "branch": "task/t-dev-079-worker-cycle",
+      "worktree": "../CreatorStudio-worktrees/t-dev-079-worker-cycle",
+      "status": "ACTIVE",
+      "depends_on": [],
+      "exclusive_resources": [],
+      "integration_agreements": [
+        "AGR-DEV-079-01"
+      ],
+      "owned_paths": [
+        "orchestrator/dev_supervisor/orchestrate.py",
+        "orchestrator/dev_supervisor/dispatch_routing.py",
+        "orchestrator/dev_supervisor/config.py",
+        "orchestrator/dev_supervisor/cli.py",
+        "orchestrator/dev_supervisor/snapshot.py",
+        "orchestrator/dev_supervisor/WORKER_CYCLE.md",
+        "orchestrator/dev_supervisor/WORKER_DISPATCH.md",
+        "orchestrator/tests/test_dev_orchestrate.py",
+        "orchestrator/tests/test_dev_dispatch_routing.py",
+        "orchestrator/tests/test_dev_cli.py",
+        "orchestrator/tests/test_dev_snapshot.py",
+        "orchestrator/tests/test_dev_docs.py"
+      ],
+      "acceptance_criteria": [
+        "The number of simultaneous workers is configurable with a safe default and a hard maximum; two tasks with overlapping owned paths never run together; every existing dispatch check still applies to every worker",
+        "Provider errors 429 and 503, timeouts and a dead process are told apart, retried a bounded number of times with waiting, and recorded; no retry loop is endless and no route is silently replaced by a weaker one",
+        "A finished worker is never a finished task: tests, scope and an independent review bound to the exact diff come first; a rejected review returns the task to a worker with the findings, a bounded number of times",
+        "An acceptance test in a disposable git repository with real worker processes shows two tasks at once, a crash with recovery, a rejected review with correction, a refused merge, the merge itself, and the selection of the next task; the workers are deterministic scripts and are named as such",
+        "Restarting the driver at any point neither loses nor repeats work"
+      ],
+      "test_requirements": [
+        "cd orchestrator && python -B -I -m unittest discover -s tests -p test_dev_orchestrate.py",
+        "cd orchestrator && python -B -I -m unittest discover -s tests -p test_dev_dispatch_routing.py",
+        "cd orchestrator && python -B -I -m unittest discover -s tests -p test_dev_cli.py",
+        "cd orchestrator && python -B -I -m unittest discover -s tests -p test_dev_snapshot.py",
+        "cd orchestrator && python -B -I -m unittest discover -s tests -p test_dev_docs.py",
+        "independent review of the exact diff"
+      ],
+      "integration_notes": "No reserved governance file changes. The merge step in production stays dev_supervisor.integrate. Live provider runs need the gateway that Lukas starts.",
+      "lease": {
+        "acquired": "2026-12-24T15:22:25+00:00",
+        "expires": "2026-12-25T15:22:25+00:00"
+      }
+    },
+    {
+      "id": "T-PRD-003",
+      "title": "Records of the continuation mission of 2026-12-24",
+      "description": "Keep the durable record of the continuation mission: state at the start, how the dashboard's progress figure came about, what each task delivered, decisions for Lukas and the exact way to continue. Write the procedures for the first live Resolve test and the first test on real footage.",
+      "owner": "claude:repository-coordinator",
+      "branch": "task/t-prd-003-continuation",
+      "worktree": "../CreatorStudio-worktrees/t-prd-003-continuation",
+      "status": "ACTIVE",
+      "depends_on": [],
+      "exclusive_resources": [],
+      "integration_agreements": [
+        "AGR-PRD-003-01"
+      ],
+      "owned_paths": [
+        "coordination/mission-2026-12-24b/",
+        "AI_Creator_Studio_Documentation/RESOLVE_LIVE_TEST.md",
+        "AI_Creator_Studio_Documentation/REAL_FOOTAGE_TEST.md"
+      ],
+      "acceptance_criteria": [
+        "The record separates implemented, integrated, tested on synthetic data, verified on real input, simulated and blocked",
+        "The first mission's record is not changed",
+        "Every percentage has its calculation beside it"
+      ],
+      "test_requirements": [
+        "cd orchestrator && python -B -I -m unittest discover -s tests -p test_development_tracker.py",
+        "independent review of the exact diff"
+      ],
+      "integration_notes": "Status file and roadmap changes stay with T-PRD-002, which owns those files.",
+      "lease": {
+        "acquired": "2026-12-24T15:22:25+00:00",
+        "expires": "2026-12-25T15:22:25+00:00"
+      }
+    },
+    {
+      "id": "T-DSH-003",
+      "title": "Orbit explains its progress figure",
+      "description": "The dashboard shows one percentage per project without saying what it is made of or how old it is. Show where it comes from, what each milestone adds, which milestones have only synthetic evidence, what is blocked, and which open pull requests change the status file.",
+      "owner": "claude:repository-coordinator",
+      "branch": "task/t-dsh-003-explain-progress",
+      "worktree": "../CreatorStudio-worktrees/t-dsh-003-explain-progress",
+      "status": "ACTIVE",
+      "depends_on": [],
+      "exclusive_resources": [],
+      "integration_agreements": [
+        "AGR-DSH-003-01"
+      ],
+      "owned_paths": [
+        "dashboard/desktop/",
+        "orchestrator/tests/test_dashboard_app.py"
+      ],
+      "acceptance_criteria": [
+        "The figure can be opened to show weight, state, credit and evidence per milestone; the parts add up to the figure",
+        "The age of the status record, the commit it comes from and the last recorded test run are shown; an old record is marked as old",
+        "Implemented, tested on synthetic data, verified on real input, blocked and not started are shown as different things",
+        "The dashboard never replaces the canonical figure; missing data is shown as missing"
+      ],
+      "test_requirements": [
+        "cd orchestrator && python -B -I -m unittest discover -s tests -p test_dashboard_app.py",
+        "independent review of the exact diff"
+      ],
+      "integration_notes": "The calculation in orchestrator/governance/ is reserved and stays as it is. No release is published by this task.",
+      "lease": {
+        "acquired": "2026-12-24T15:22:25+00:00",
+        "expires": "2026-12-25T15:22:25+00:00"
+      }
+    },
+    {
+      "id": "T-RSR-003",
+      "title": "Reading sources: retrieval, extraction, claims with evidence, contradictions",
+      "description": "Research finds and rates sources but nobody reads them. Fetch allowed pages, extract the readable text, keep it with its hash and time, take out statements that quote their exact place, and compare statements between sources.",
+      "owner": "claude:repository-coordinator",
+      "branch": "task/t-rsr-003-source-reading",
+      "worktree": "../CreatorStudio-worktrees/t-rsr-003-source-reading",
+      "status": "ACTIVE",
+      "depends_on": [],
+      "exclusive_resources": [],
+      "integration_agreements": [
+        "AGR-RSR-003-01"
+      ],
+      "owned_paths": [
+        "orchestrator/source_reading/",
+        "orchestrator/tests/test_source_reading.py"
+      ],
+      "acceptance_criteria": [
+        "Retrieval is bounded (https only, size, time, redirects, no private addresses), respects robots.txt and records what was refused and why",
+        "Every extracted statement quotes the stored text exactly, with position and content hash; nothing is stated that the text does not contain",
+        "Numbers and dates that differ between sources about the same thing are reported as contradictions for a person, not decided",
+        "A source that was only found, one that was fetched and one that was read are three different states",
+        "The result fits the existing research packet, so the Creative Director can use it"
+      ],
+      "test_requirements": [
+        "cd orchestrator && python -B -I -m unittest discover -s tests -p test_source_reading.py",
+        "independent review of the exact diff"
+      ],
+      "integration_notes": "Imports research and research_providers; changes neither.",
+      "lease": {
+        "acquired": "2026-12-24T15:22:25+00:00",
+        "expires": "2026-12-25T15:22:25+00:00"
+      }
+    },
+    {
+      "id": "T-SCR-001",
+      "title": "Outline for a recording from research and the creator's idea",
+      "description": "Nothing helps the creator before filming. Turn an idea, a research result and the creator's preferences into a structured outline: sections, the question each one answers, facts with sources, what to show, open questions and a shot list. It never writes words for the creator to say.",
+      "owner": "claude:repository-coordinator",
+      "branch": "task/t-scr-001-outline",
+      "worktree": "../CreatorStudio-worktrees/t-scr-001-outline",
+      "status": "ACTIVE",
+      "depends_on": [
+        "T-RSR-003"
+      ],
+      "exclusive_resources": [],
+      "integration_agreements": [
+        "AGR-SCR-001-01"
+      ],
+      "owned_paths": [
+        "orchestrator/outline/",
+        "orchestrator/tests/test_outline.py"
+      ],
+      "acceptance_criteria": [
+        "Every fact in the outline carries its source and its exact quote; an unsupported or disputed fact is marked and never presented as certain",
+        "No sentence is offered as dialogue (docs rule: the creator's words are the source material); the output says so",
+        "Structure is checked: hook question, promise, order of sections, payoff, no section without a purpose; problems are reported with a reason",
+        "After filming, the outline can be compared with the transcript to show what was covered and what is missing"
+      ],
+      "test_requirements": [
+        "cd orchestrator && python -B -I -m unittest discover -s tests -p test_outline.py",
+        "independent review of the exact diff"
+      ],
+      "integration_notes": "Imports source_reading and research results as plain data.",
+      "lease": {
+        "acquired": "2026-12-24T15:22:25+00:00",
+        "expires": "2026-12-25T15:22:25+00:00"
+      }
+    },
+    {
+      "id": "T-DNA-003",
+      "title": "Creator preferences learned from feedback on finished videos",
+      "description": "Creator DNA learns from recordings; nothing learns from what the creator says about a finished edit. Keep preferences (pace, captions, music, cold open, length of shorts) with their evidence, learn from accepted and rejected edits, explain each one, and hand them to the editor's settings.",
+      "owner": "claude:repository-coordinator",
+      "branch": "task/t-dna-003-preferences",
+      "worktree": "../CreatorStudio-worktrees/t-dna-003-preferences",
+      "status": "ACTIVE",
+      "depends_on": [],
+      "exclusive_resources": [],
+      "integration_agreements": [
+        "AGR-DNA-003-01"
+      ],
+      "owned_paths": [
+        "orchestrator/creator_preferences/",
+        "orchestrator/tests/test_creator_preferences.py"
+      ],
+      "acceptance_criteria": [
+        "A preference changes only through recorded feedback by a named person; every value shows the feedback behind it",
+        "One remark is not a rule: a general preference needs feedback from several projects, while an explicit instruction applies at once within its stated scope",
+        "Contradicting feedback lowers certainty and is shown, not averaged away; every change can be undone and nothing is deleted from the history",
+        "The result maps to real editor settings within their limits, and says which settings it changed and why",
+        "The creator can export, correct and erase the data"
+      ],
+      "test_requirements": [
+        "cd orchestrator && python -B -I -m unittest discover -s tests -p test_creator_preferences.py",
+        "independent review of the exact diff"
+      ],
+      "integration_notes": "Separate from orchestrator/creator_dna/ and from the open pull request of another stream that extends it.",
+      "lease": {
+        "acquired": "2026-12-24T15:22:25+00:00",
+        "expires": "2026-12-25T15:22:25+00:00"
       }
     }
   ]
