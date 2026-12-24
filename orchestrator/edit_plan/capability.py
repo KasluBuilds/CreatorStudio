@@ -9,12 +9,13 @@ reason that was already knowable.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Iterable
 
 from . import paths
+from .canonical import plan_hash
 from .frames import FrameRate, TimebaseError, half_open, start_frame, to_rate
-from .issues import PlanIssue, ValidationReport, error
+from .issues import ERROR, PlanIssue, ValidationReport, error, warning
 from .schema import EditPlan
 
 try:
@@ -34,7 +35,17 @@ except ImportError:  # pragma: no cover - same fallback as frames.py
 # Text+ placement (normalised, y up). Implementer defaults: captions sit low, but on a vertical frame above
 # the bottom 35 % that Meta's ads guide asks to keep free for its controls (as reported by the short_form research).
 TITLE_CENTERS = {"center": (0.5, 0.5), "lower_third": (0.5, 0.2), "upper_third": (0.5, 0.82)}
-CAPTION_SIZE = 0.05
+TITLE_SECONDS = 5          # a Text+ clip is 5 s long and the executor cannot make it longer
+
+
+def caption_size(width: int, height: int) -> float:
+    """Letter height as a part of the frame height: 5 % of the SHORTER side, so a line also fits a narrow vertical frame."""
+    return round(0.05 * min(width, height) / height, 6)
+
+
+def title_parts(duration: int, longest: int) -> list[tuple[int, int]]:
+    """[(offset, length)]: a title longer than one Text+ clip becomes equal titles in a row (static text shows no seam)."""
+    return [(o, min(longest, duration - o)) for o in range(0, max(duration, 1), longest)]
 
 
 def caption_center(width: int, height: int) -> tuple[float, float]:
@@ -70,9 +81,24 @@ def build_requests(plan: EditPlan) -> tuple[list[MappedRequest], list[PlanIssue]
     reqs: list[MappedRequest] = []
     issues: list[PlanIssue] = []
     pid, tl = plan.meta.plan_id, plan.timeline.name
+    # The key names the exact plan version. With the plan id alone, a revised plan would find its requests "already done"
+    # in the journal and the old cut would stay on the timeline.
+    try:
+        version = plan_hash(plan)[:8]
+    except (ValueError, TypeError) as exc:
+        return reqs, [error("CAP_UNMAPPABLE", "/", f"the plan cannot be hashed: {exc}")]
 
     def op_id(prefix: str, item_id: str) -> str:
-        return f"{pid}:{prefix}:{item_id}"
+        return f"{pid}:{version}:{prefix}:{item_id}"
+
+    def place_text(prefix: str, item_id: str, path: str, at: int, duration: int, **kw) -> None:
+        parts = title_parts(duration, TITLE_SECONDS * rate.nominal)
+        for n, (offset, length) in enumerate(parts, 1):
+            key = op_id(prefix, item_id) + (f":{n}" if len(parts) > 1 else "")
+            add(ops.PlaceTitle(key, timeline=tl, record_frame=at + offset, duration=length, idempotency_key=key, **kw), path)
+        if len(parts) > 1:
+            issues.append(warning("CAP_TITLE_SPLIT", path, f"longer than one Text+ clip ({TITLE_SECONDS} s): placed as "
+                                                           f"{len(parts)} equal titles in a row"))
 
     def add(op: ops.Operation, path: str) -> None:
         reqs.append(MappedRequest(op, path))
@@ -126,10 +152,8 @@ def build_requests(plan: EditPlan) -> tuple[list[MappedRequest], list[PlanIssue]
         def seg(s=s, p=p):
             at = base + s.record_in
             if s.purpose == "title":
-                key = op_id("ttl", s.segment_id)
-                add(ops.PlaceTitle(key, timeline=tl, text=s.title_text or "", track_index=_index(plan, s.track_id, "video"),
-                                   record_frame=at, duration=s.title_duration_frames or 0,
-                                   center=TITLE_CENTERS[s.title_position], idempotency_key=key), p)
+                place_text("ttl", s.segment_id, p, at, s.title_duration_frames or 0, text=s.title_text or "",
+                           track_index=_index(plan, s.track_id, "video"), center=TITLE_CENTERS[s.title_position])
                 return
             src = next(x for x in plan.sources if x.source_id == s.source_id)
             if src.is_still:
@@ -161,13 +185,12 @@ def build_requests(plan: EditPlan) -> tuple[list[MappedRequest], list[PlanIssue]
 
         def cap(c=c, p=p):
             at = base + c.record_in
-            key = op_id("cap", c.caption_id)
             if c.render == "burn_in":
-                add(ops.PlaceTitle(key, timeline=tl, text=c.text, track_index=_index(plan, c.track_id, "video"),
-                                   record_frame=at, duration=c.duration_frames, size=CAPTION_SIZE,
-                                   center=caption_center(plan.timeline.width, plan.timeline.height),
-                                   idempotency_key=key), p)
+                w, h = plan.timeline.width, plan.timeline.height
+                place_text("cap", c.caption_id, p, at, c.duration_frames, text=c.text,
+                           track_index=_index(plan, c.track_id, "video"), size=caption_size(w, h), center=caption_center(w, h))
             else:
+                key = op_id("cap", c.caption_id)
                 add(ops.AddSubtitle(key, timeline=tl, text=c.text, record_frame=at, duration=c.duration_frames,
                                     idempotency_key=key), p)
         guarded(p, cap)
@@ -248,12 +271,15 @@ def to_executor_requests(plan: EditPlan, *, export_allowlist: Iterable[str] = ()
                          transcript: Any = None) -> tuple[ops.Operation, ...]:
     """Build the executor requests for a VALID plan, in execution order. Executes nothing.
 
-    Pass the `transcript` whenever the plan has captions: without it their quotes are only warned about.
+    Pass the `transcript` whenever the plan has captions: a caption whose quote cannot be checked is refused.
 
     Raises PlanNotExecutable (carrying the full report) if the plan has any error, including any UNSUPPORTED item.
     """
     from .validate import validate_plan
     report = validate_plan(plan, export_allowlist=tuple(export_allowlist), transcript=transcript)
+    # Last gate before execution: a quote nobody could check is refused here, not warned about.
+    issues = tuple(replace(i, severity=ERROR) if i.code == "CAPTION_UNVERIFIED_NO_TRANSCRIPT" else i for i in report.issues)
+    report = replace(report, issues=issues)
     if not report.ok:
         raise PlanNotExecutable(report)
     reqs, _ = build_requests(plan)

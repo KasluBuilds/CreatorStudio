@@ -18,11 +18,24 @@ from .issues import PlanIssue, error, warning
 from .schema import EditPlan
 
 PROJECTS_SEQUENCE = ("creatorstudio", "projects")
-_FILE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$")
+_FILE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,119}")
+_DEVICE_NAME = re.compile(r"(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?", re.IGNORECASE)      # Windows opens a device, not a file
+_JOIN = "['\u2019\\-\u2010\u2011]"      # inside a word: can't, B-roll
 
 
 def _norm_text(text: str) -> str:
     return " ".join(unicodedata.normalize("NFC", text).casefold().split())
+
+
+def quotes(text: str, spoken: str) -> bool:
+    """True when `text` is a run of WHOLE words of `spoken` (case, spacing and Unicode form aside). Part of a word is not a
+    quote: "like it" is not what someone said who said "I dislike it"."""
+    t = _norm_text(text)
+    if not t:
+        return False
+    before = rf"(?<!\w)(?<!\w{_JOIN})" if re.match(r"\w", t[0]) else ""
+    after = rf"(?!\w)(?!{_JOIN}\w)" if re.match(r"\w", t[-1]) else ""
+    return re.search(before + re.escape(t) + after, _norm_text(spoken)) is not None
 
 
 def check_dialogue(plan: EditPlan) -> list[PlanIssue]:
@@ -49,6 +62,8 @@ def check_dialogue(plan: EditPlan) -> list[PlanIssue]:
             if seg.speaker != "creator":
                 out.append(error("FIDELITY_DIALOGUE_SPEAKER", f"{p}/speaker",
                                  f"dialogue speaker must be 'creator', got {seg.speaker!r}"))
+        elif seg.speaker == "other" and src is not None and src.rights == "generated_local":
+            out.append(error("FIDELITY_GENERATED_SPEECH", f"{p}/speaker", "a locally generated sound cannot contain a voice"))
         elif seg.speaker == "creator" and (src is None or src.origin != "creator_recording"):
             out.append(error("FIDELITY_SPEAKER_ORIGIN_MISMATCH", f"{p}/speaker",
                              "speaker 'creator' is only valid for a creator recording"))
@@ -110,9 +125,9 @@ def check_captions(plan: EditPlan, transcript: Mapping[str, Sequence[Mapping[str
             out.append(warning("CAPTION_UNVERIFIED_NO_TRANSCRIPT", f"{p}/text",
                                "no transcript was supplied for this source: the quote could not be checked"))
             continue
-        spoken = _norm_text(" ".join(str(e.get("text", "")) for e in transcript[ref.source_id]
-                                     if _overlaps(e, ref.start_frame, ref.end_frame)))
-        if _norm_text(cap.text) not in spoken or not spoken:
+        spoken = " ".join(str(e.get("text", "")) for e in transcript[ref.source_id]
+                          if _overlaps(e, ref.start_frame, ref.end_frame))
+        if not quotes(cap.text, spoken):
             out.append(error("CAPTION_NOT_QUOTED", f"{p}/text",
                              "caption text is not a verbatim quote of the referenced transcript range"))
     return out
@@ -136,8 +151,8 @@ def check_exports(plan: EditPlan, allowlist: Iterable[str]) -> list[PlanIssue]:
             out.append(error("EXPORT_PATH_INVALID", f"{p}/directory",
                              "the export directory must be an absolute, plain Windows path"))
             continue
-        if not isinstance(ex.file_name, str) or not _FILE_NAME.match(ex.file_name) or ".." in ex.file_name \
-                or ex.file_name.endswith("."):
+        if not isinstance(ex.file_name, str) or not _FILE_NAME.fullmatch(ex.file_name) or ".." in ex.file_name \
+                or _DEVICE_NAME.fullmatch(ex.file_name) or ex.file_name.endswith("."):
             out.append(error("EXPORT_NAME_INVALID", f"{p}/file_name",
                              "file name must be 1-120 characters of letters, digits, _ . - (no path, no '..')"))
         if paths.contains_sequence(parts, PROJECTS_SEQUENCE):
