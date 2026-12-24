@@ -1,0 +1,126 @@
+"""Command line: `python -B -m transcription_engines transcribe|import|evaluate ...` (run from `orchestrator/`)."""
+from __future__ import annotations
+
+import argparse
+import re
+import sys
+from pathlib import Path
+
+from media_analysis.models import MediaAnalysisError, atomic_write_json, read_json
+from media_analysis.transcription import Transcript, load_transcript, save_transcript
+
+from .errors import EngineError
+from .evaluate import evaluate, format_table
+from .ffmpeg_whisper import FfmpegWhisperProvider, transcribe_wav
+from .subtitles import export_transcript, import_transcript
+
+TRANSCRIPT_SUFFIX, RUN_SUFFIX = ".transcript.json", ".run.json"
+
+
+def _media_id(args, path: Path) -> str:
+    value = args.media_id or re.sub(r"[^A-Za-z0-9_-]+", "_", path.stem).strip("_")
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", value):
+        raise EngineError("BAD_SETTING", "give --media-id with letters, digits, '-' and '_' only")
+    return value
+
+
+def _store(transcript: Transcript, out: Path, run: dict | None = None) -> None:
+    out.mkdir(parents=True, exist_ok=True)
+    stem = out / transcript.transcript_id
+    names = [Path(f"{stem}{s}") for s in (TRANSCRIPT_SUFFIX, RUN_SUFFIX, ".srt", ".vtt")]
+    existing = [p.name for p in names if p.exists()]
+    if existing:
+        raise EngineError("OUTPUT_EXISTS", f"{existing[0]} already exists in the output folder and is not replaced")
+    print(f"wrote {save_transcript(out, transcript)}")
+    if run is not None:
+        atomic_write_json(names[1], run)
+    print(f"wrote {export_transcript(transcript, names[2])}\nwrote {export_transcript(transcript, names[3])}")
+
+
+def _transcribe(args) -> int:
+    wav = Path(args.wav)
+    provider = FfmpegWhisperProvider(args.model, args.language, use_gpu=args.gpu)
+    transcript = transcribe_wav(provider, wav, _media_id(args, wav))
+    run = provider.last_run
+    _store(transcript, Path(args.out), run)
+    memory = f", peak memory {run['peak_memory_bytes'] / 2**20:.0f} MB" if run["peak_memory_bytes"] else ""
+    print(f"{len(transcript.segments)} segments, unverified. {run['audio_s']:.1f} s of audio in {run['runtime_s']:.1f} s "
+          f"(real-time factor {run['real_time_factor']:.3f}){memory}")
+    for w in run["warnings"]:
+        print(f"  check {w['start_s']:.1f} s {w['code']}: {w['message']}" + (f": {w['text']!r}" if w["text"] else ""))
+    return 0
+
+
+def _import(args) -> int:
+    source = Path(args.file)
+    transcript = import_transcript(source, _media_id(args, source), args.duration, args.language)
+    _store(transcript, Path(args.out))
+    print(f"{len(transcript.segments)} segments. {transcript.provenance.notes}")
+    return 0
+
+
+def _load(path: str) -> Transcript:
+    """A saved transcript, or any file the importer reads."""
+    return load_transcript(path) if path.endswith(TRANSCRIPT_SUFFIX) else import_transcript(path, "evaluated")
+
+
+def _evaluate(args) -> int:
+    reference, results = _load(args.reference), []
+    for item in args.hypothesis:
+        name, sep, path = item.partition("=")
+        if not sep or not name:
+            raise EngineError("BAD_SETTING", f"--hypothesis needs name=file, got {item!r}")
+        run_file = Path(path[:-len(TRANSCRIPT_SUFFIX)] + RUN_SUFFIX) if path.endswith(TRANSCRIPT_SUFFIX) else None
+        run = read_json(run_file) if run_file and run_file.is_file() else {}
+        if not isinstance(run, dict):
+            raise EngineError("BAD_RUN_FILE", f"{run_file.name} is not a run report")
+        extra = {"fillers": [f.strip() for f in args.fillers.split(",") if f.strip()]} if args.fillers else {}
+        results.append(evaluate(reference, _load(path), name=name, audio_s=args.audio_duration or run.get("audio_s"),
+                                runtime_s=run.get("runtime_s"), peak_memory_bytes=run.get("peak_memory_bytes"), **extra))
+    print(format_table(results))
+    if args.json:
+        out = Path(args.json)
+        if out.exists():
+            raise EngineError("OUTPUT_EXISTS", f"{out.name} already exists and is not replaced")
+        atomic_write_json(out, {"schema": "transcription_engines.evaluation/1", "reference": Path(args.reference).name,
+                                "results": [r.to_dict() for r in results]})
+        print(f"\nwrote {out}")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="transcription_engines", description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    t = commands.add_parser("transcribe", help="recognise the speech in a PCM WAV file with a local whisper.cpp model")
+    t.add_argument("wav")
+    t.add_argument("--model", required=True, help="a whisper.cpp model file (ggml-*.bin)")
+    t.add_argument("--language", default="auto", help="for example hr or en; default: detected for every chunk")
+    t.add_argument("--gpu", action="store_true", help="let whisper.cpp use the graphics card")
+    i = commands.add_parser("import", help="take over an SRT, WebVTT or whisper JSON file")
+    i.add_argument("file")
+    i.add_argument("--duration", type=float, help="length of the recording in seconds, to check the times")
+    i.add_argument("--language")
+    for p in (t, i):
+        p.add_argument("--out", required=True, help="output folder; existing files are never replaced")
+        p.add_argument("--media-id", help="default: from the file name")
+    e = commands.add_parser("evaluate", help="measure transcripts against a known-correct one")
+    e.add_argument("--reference", required=True, help="what was really said (.srt, .vtt, .json or .transcript.json)")
+    e.add_argument("--hypothesis", required=True, action="append", metavar="NAME=FILE", help="repeat for each engine")
+    e.add_argument("--audio-duration", type=float, help="seconds; default: from the run report beside a transcript")
+    e.add_argument("--fillers", help="comma-separated hesitation words, instead of the built-in list")
+    e.add_argument("--json", help="also write all details to this new file")
+    args = parser.parse_args(argv)
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+    try:
+        return {"transcribe": _transcribe, "import": _import, "evaluate": _evaluate}[args.command](args)
+    except MediaAnalysisError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+    except (KeyError, TypeError) as exc:            # only from load_transcript on a damaged file
+        print(f"error: BAD_TRANSCRIPT_FILE: {type(exc).__name__} {exc}", file=sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
