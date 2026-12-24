@@ -236,6 +236,12 @@ class TestProvider(TempCase):
         self.assertEqual(len(t.segments), 3)
         self.assertLessEqual(t.segments[-1].end_s, 11.0)
 
+    def test_sound_labels_are_marked(self):
+        texts = iter(["[Music]", "(zvono)", "Rekao je [nešto] tiho."])
+        p, t = self.run_it(FakeFfmpeg(lambda s, d: [(0, 900, next(texts))]))
+        self.assertEqual([w["text"] for w in p.last_run["warnings"] if w["code"] == "SOUND_LABEL"], ["[Music]", "(zvono)"])
+        self.assertEqual(len(t.segments), 3)
+
     def test_settings_in_the_provenance_cannot_lie(self):
         p = self.provider()
         t = transcribe_wav(p, self.wav, "vid1")

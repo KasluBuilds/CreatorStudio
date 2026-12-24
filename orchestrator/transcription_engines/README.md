@@ -42,12 +42,12 @@ run says why in `capabilities().reason`, for example `MODEL_MISSING` or `FILTER_
   and each chunk is run alone: in the middle of the longest pause in the second half of the window, or at the quietest moment
   when there is no pause (reported as `CUT_WITHOUT_PAUSE`). Pauses of 3 s or more get their own chunk. The chunks cover the
   whole recording; quiet parts are recognised too, because a quiet aside is still speech.
-- **Checked because the filter hides it**: an unknown language is only logged by the filter and English is used, a failed
+- **Checked because the filter hides it**: an unknown language is only logged by the filter and it transcribes anyway, a failed
   recognition ends with exit code 0, and audio left in the queue can be lost. So the language is checked first, the log is
   searched for failures, and the amount of audio processed is compared with the chunk (`AUDIO_NOT_PROCESSED`).
 - **Language**: with `auto` each chunk's detected language and probability are stored. With a fixed language nothing is
   stored per segment, because the engine then reports nothing.
-- **Marked, never removed**: text where the level is quiet (`TEXT_IN_QUIET`), the same text three times in a row
+- **Marked, never removed**: a sound label such as `[Music]` (`SOUND_LABEL`), text where the level is quiet (`TEXT_IN_QUIET`), the same text three times in a row
   (`REPEATED_TEXT`), times beyond the audio (`TIME_CLAMPED`), text without duration (`ZERO_LENGTH`). See `last_run`.
 - **No word times.** The filter has none, and none are derived.
 
@@ -109,7 +109,21 @@ Why this way of cutting (base model, same sample):
 Every run costs one 30 s window however short the chunk is, so long chunks are cheaper. The VAD route needs a second model and
 was about ten times slower, so it is not offered.
 
-@@PROBES@@
+Sound without speech (20 s each, `transcribe_wav` with a fixed language; pink noise and tone only show what can happen):
+
+| input | base | small |
+|---|---|---|
+| digital silence, `hr` | **invents a Croatian-like sentence**, marked `TEXT_IN_QUIET` | **invents a Croatian-like sentence**, marked `TEXT_IN_QUIET` |
+| pink noise, `en` / `hr` | nothing (`EMPTY_OUTPUT`) / a bracketed label | bracketed labels |
+| pulsing tone, `en` / `hr` | bracketed labels | bracketed labels |
+
+English speech with the wrong hint `hr` (25 s): base wrote nearly the same English text, but small turned the first 12 s into
+**invented Croatian-like sentences**, with no warning. A wrong language is not detected, so sentences that switch between
+Croatian and English are a real risk. With `auto`, English was detected in every chunk of this sample.
+
+Through `media_analysis.pipeline.transcribe` (temporary project, 25 s of the sample, base, `auto`): 6 segments saved, unverified,
+model name and sha256 in the provenance. Repeating it a second later was refused by `save_transcript`, because its comparison
+includes the creation time; reuse the saved transcript instead of transcribing again.
 
 ## Limits and NOT TESTED
 
