@@ -12,7 +12,7 @@ from fractions import Fraction
 from edit_plan.frames import half_open, is_exact, timeline_duration, to_rate
 from edit_plan.schema import EditPlan, Segment, Transform
 
-from .model import SAMPLE_RATE, RenderError
+from .model import SAMPLE_RATE
 
 
 @dataclass(frozen=True)
@@ -82,27 +82,13 @@ def _span(s: Segment, sources: dict, rate) -> tuple[int, int]:
     return s.record_in, s.record_in + timeline_duration(end - first, to_rate(sources[s.source_id].frame_rate), rate)
 
 
-def _transitions(plan: EditPlan) -> tuple[dict, dict]:
-    segs = {s.segment_id: s for s in plan.segments}
-    incoming, outgoing = {}, {}
-    for t in plan.transitions:
-        if t.kind == "cut":
-            continue
-        if segs[t.from_segment_id].media == "audio":
-            raise RenderError("TRANSITION_ON_AUDIO", f"transition {t.transition_id!r} joins two sound-only segments; "
-                                                     f"transitions affect the picture only")
-        if t.from_segment_id in outgoing or t.to_segment_id in incoming:
-            raise RenderError("TRANSITION_DUPLICATE", f"transition {t.transition_id!r}: this cut already has one")
-        outgoing[t.from_segment_id] = incoming[t.to_segment_id] = t
-    return incoming, outgoing
-
-
 def intervals(plan: EditPlan, total: int) -> list[Interval]:
     """Consecutive intervals covering [0, total). An interval without layers is black."""
     rate = to_rate(plan.timeline.frame_rate)
     sources = {s.source_id: s for s in plan.sources}
     index = {t.track_id: t.index for t in plan.tracks}
-    incoming, outgoing = _transitions(plan)
+    blends = [t for t in plan.transitions if t.kind != "cut"]      # validation: at most one per cut, pictures only
+    incoming, outgoing = {t.to_segment_id: t for t in blends}, {t.from_segment_id: t for t in blends}
     pictures: dict[str, Picture] = {}
     spans: list[tuple[int, int, Layer]] = []
     shown = [s for s in plan.segments if s.purpose != "title" and s.media != "audio"]

@@ -9,12 +9,12 @@ from __future__ import annotations
 import math
 import re
 
-from edit_plan.capability import CAPTION_SIZE, TITLE_CENTERS, caption_center
+from edit_plan.capability import TITLE_CENTERS, caption_center, caption_size
 
 from .layout import TextItem
 
 CLOCK = 10                                   # text-clock frames per second
-TITLE_SIZE = 0.08                            # of the frame height, as CAPTION_SIZE
+TITLE_SIZE = 0.08                            # letter height, as a part of the frame's shorter side
 FONT = "Arial"                               # has the Croatian letters; libass falls back per glyph if it is missing
 _LINE = 1.15                                 # Arial's line height / em; an ASS font size is a line height
 _WIDE, _MEAN = 0.68, 0.56                    # estimated letter widths / em, bold: single words and running text
@@ -66,7 +66,8 @@ def build_ass(items: list[TextItem], width: int, height: int) -> tuple[str, list
     for it in items:
         caption = it.position == "caption"
         cx, cy = caption_center(width, height) if caption else TITLE_CENTERS[it.position]
-        size, ok = fit(it.text, height * (CAPTION_SIZE if caption else TITLE_SIZE), width, height, cy)
+        em = height * caption_size(width, height) if caption else TITLE_SIZE * min(width, height)
+        size, ok = fit(it.text, em, width, height, cy)
         if not ok:
             tight.append(it.text)
         tags = (f"{{\\an5\\pos({round(cx * width)},{round((1 - cy) * height)})\\fs{size * _LINE:.1f}"

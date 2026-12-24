@@ -37,7 +37,9 @@ class ChunkGraph:
                  timeline: tuple[int, int], out: tuple[int, int]):
         self.media, self.rate, self.timeline, self.out = media, rate, timeline, out
         self.start, self.frames = items[0].start, items[-1].end - items[0].start
-        self.inputs: list[str] = []
+        # Many short intervals: starting thread pools costs more than they save.
+        self.threads = "4" if sum(x.inputs for x in items) <= 2 else "1"
+        self.inputs: list[str] = ["-filter_complex_threads", self.threads]
         self._n_inputs = self._n_labels = 0
         self.parts: list[str] = []
         ends = [self._interval(x) for x in items]
@@ -113,7 +115,7 @@ class ChunkGraph:
         first, last = pic.source_frame(it.start), pic.source_frame(it.end - 1)
         # Aim half a frame early, so timestamp rounding in the container cannot skip the wanted frame.
         seek, at = _seek(m.video_start + (first - Fraction(1, 2)) / pic.rate - m.seek_margin)
-        self.inputs += ["-threads", "2", *seek, "-protocol_whitelist", "file", "-i", m.path]
+        self.inputs += ["-threads", self.threads, *seek, "-protocol_whitelist", "file", "-i", m.path]
         s, r, offset = pic.rate, self.rate, it.start - pic.record_in
         inv = 1 / pic.step
 
