@@ -47,6 +47,7 @@ class EditorConfig:
     captions: bool = False
     caption_max_chars: int = 42
     caption_max_s: float = 4.0
+    caption_min_s: float = 1.0                  # aimed at: a line spoken faster than that is shown as long as there is room
 
     def __post_init__(self) -> None:
         if self.coverage not in ("brief", "full"):

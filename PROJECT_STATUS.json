@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated": "2026-11-18",
+  "updated": "2026-12-24",
   "repository": "https://github.com/KasluBuilds/CreatorStudio",
   "authority": "Authoritative for current milestone status and progress. Design and decisions stay authoritative in AI_Creator_Studio_Documentation/. Scoring rules: orchestrator/governance/status.py and PROJECT_OPERATING_PROTOCOL.md section 9.",
   "weights_status": "PROPOSED",
@@ -27,8 +27,10 @@
     "REPORTED by Lukas (not independently verified): ChatGPT retrieved all five canonical files from main through the GitHub connector. Whether it can create branches or pull requests is not recorded."
   ],
   "next_actions": [
+    "Main: finish T-QC-001 (#266) and T-PRD-001, then merge them; first fix the editor's too short captions, which block long captioned videos (coordination/mission-2026-12-24/MISSION.md, Remaining work).",
+    "Lukas: start the in-app Resolve bridge once so that timeline_assembly can be tested live on a disposable project; this is the next step towards M-LFE-03.",
     "Lukas reviews the milestone weights and confirms or changes package owners.",
-    "Decide Q11 (transcription engine) so M-MED-02 can start; it unblocks real-input work for Creator DNA and Creative Director.",
+    "Decide Q11 (transcription engine) so M-MED-02 can be finished; it unblocks real-input work for Creator DNA and Creative Director.",
     "Lukas decides whether to approve the milestone weights (weights_status) and who owns the UNRESOLVED packages.",
     "Lukas to confirm, in ChatGPT, that the weekly \"Phase 6 Readiness Check\" automation can read the repository (public since 2026-11-17) and to report the result of its first completed run; until then its successful access is NOT VERIFIED.",
     "Deferred from wave w01 (waves/w01-acquisition-providers-review/DEFERRED.md): Research providers (M-RSR-02, offline and transport-injected) to be scheduled in a future wave after PR #32 lands or is withdrawn, and the Creator review workflow (M-DNA-03) after PR #34 lands or is withdrawn; Q30 and Q39 (review workflow shape, how the creator is identified) remain decisions for Lukas.",
@@ -295,6 +297,16 @@
       "summary": "Live suite against DaVinci Resolve Free 21.0.4.5 (version and edition read live through the in-app bridge) on new disposable projects with ffmpeg-generated synthetic media, code at the commit of E-RSV-UNIT-0001: 26 of 26 checks passed (run run_20261118_002837). Established: half-open source ranges (pixel-verified by decoding a render), absolute timeline frames, floor conversion for mixed rates, the historical 95/100 explained (25 fps clip in a 24 fps timeline with endFrame 99) and reproduced, Resolve accepting past-end ranges (frozen last frame) and reporting success for overlaps while placing nothing (both refused by the executor), integer-only timeline rate setting (NTSC via the project rate), WAV frame counts, multitrack/sync/gaps, transforms and crop, markers, Text+ titles, item removal with checkpoint, renders (MP4 H.264/H.265, 1920x1080, 1080x1920, with/without audio, inclusive MarkOut range) verified with ffprobe, timeout stop, bridge-unavailable and wrong-project refusals; audio level SetProperty returns False and AddTransition is absent. No real footage; the bridge configuration was read, not changed.",
       "ref": "AI_Creator_Studio_Documentation/RESOLVE_INTEGRATION.md sections 11-14; orchestrator/resolve_executor/live_suite.py",
       "observer": "claude:resolve-stream (T-RSV-002 session; evidence file kept on the local machine)"
+    },
+    "E-MIS-UNIT-2026-12-24": {
+      "id": "E-MIS-UNIT-2026-12-24",
+      "type": "test_run",
+      "date": "2026-12-24",
+      "summary": "Full suite on main after the overnight mission's merges (synthetic data and generated media, real ffmpeg, FakeResolve; no real footage, no live Resolve)",
+      "ref": "orchestrator/tests",
+      "command": "cd orchestrator && python -B -I -m unittest discover -s tests",
+      "result": "Ran 4158 tests in 840.118s: OK (skipped=5)",
+      "commit": "5467e38006ce8ff3154b0e223cc0e15dc077e0a4"
     }
   },
   "milestones": [
@@ -515,13 +527,13 @@
       "weight": 6,
       "weight_rationale": "Gating capability: Creator DNA, Creative Director and editing all need real transcripts.",
       "implementation": {
-        "state": "BLOCKED",
-        "summary": "No engine is chosen and no transcription code exists in the repository. Manual experiments with an external engine on one real recording exist locally (machine-local record, observed); they are not pipeline work, and their comparison with the creator's listening notes is inconclusive."
+        "state": "IN_PROGRESS",
+        "summary": "A local engine behind the provider contract (whisper filter of the installed ffmpeg), an importer for SRT, WebVTT and whisper JSON, and a measuring tool exist (`transcription_engines`, T-TRN-001). No engine is chosen: Q11 stays with Lukas. No word timestamps yet."
       },
       "verification": {
         "state": "NOT_STARTED",
         "level": "NONE",
-        "summary": "Experiments exist but nothing is claimed as verified: the engine/human discrepancy is unresolved.",
+        "summary": "Not counted as verification: the engine was measured on 199.8 s of one synthetic English voice only. Croatian, dialect and real speech are unmeasured, and the earlier discrepancy between an engine and the creator's listening notes is unresolved.",
         "evidence": [
           "E-OBS-LOCAL-TRANSCRIPTION-EXP"
         ]
@@ -712,14 +724,16 @@
       "weight": 5,
       "weight_rationale": "Real-world integration work with external services, cost and reliability risks.",
       "implementation": {
-        "state": "NOT_STARTED",
-        "summary": "Not started."
+        "state": "IN_PROGRESS",
+        "summary": "Encyclopaedia and scholarly providers (Wikipedia, Crossref, Europe PMC, arXiv) work without keys and feed the research contract (`research_providers`, T-RSR-002). NOT done: general web search, trend providers, reading the sources, confirming claims."
       },
       "verification": {
-        "state": "NOT_STARTED",
-        "level": "NONE",
-        "summary": "Nothing to verify.",
-        "evidence": []
+        "state": "IN_PROGRESS",
+        "level": "UNIT_ISOLATED",
+        "summary": "Offline tests with an injected transport, plus a few live searches on neutral topics observed on 2026-12-24.",
+        "evidence": [
+          "E-MIS-UNIT-2026-12-24"
+        ]
       },
       "depends_on": [
         "M-RSR-01"
@@ -763,16 +777,17 @@
       "weight_rationale": "External services and legal-risk handling; substantial and unavoidable before B-roll can be automated.",
       "implementation": {
         "state": "IN_PROGRESS",
-        "summary": "Offline, transport-injected acquisition step delivered by wave w01 lane L1 (T-AST-003): bounded https-only fetch, quarantine ledger, licence-text evidence with drift detection, LocalFolderProvider and an Openverse request builder/parser. Acquired assets always land QUARANTINED; only a named human attestation approves them. NOT done: a run against the live Openverse service and a host allow-list choice, a Wikimedia Commons adapter, Research and Creative Director integration."
+        "summary": "Acquisition step (T-AST-003), Wikimedia Commons search, locally drawn cards and charts, and a resolver from the editor's needs to a manifest (`asset_sources`, T-AST-005). Outside files stay quarantined until a named person attests them. NOT done: attesting a real outside file, video or audio downloads, generated images."
       },
       "verification": {
         "state": "IN_PROGRESS",
         "level": "UNIT_ISOLATED",
-        "summary": "139 + 149 offline unit tests on synthetic data. One narrow anonymous live Openverse run on 2026-11-17 is REPORTED by the asset agent (not re-observed, not enough for a higher level); no real media, redirects, drift over time or other providers.",
+        "summary": "139 + 149 offline unit tests on synthetic data. One narrow anonymous live Openverse run on 2026-11-17 is REPORTED by the asset agent (not re-observed, not enough for a higher level); no real media, redirects, drift over time or other providers. T-AST-005: offline tests; live Commons searches were often refused as busy, one returned results.",
         "evidence": [
           "E-AST-ACQ-0001",
           "E-AST-ACQ-0002",
-          "E-REP-AST-OPENVERSE-LIVE"
+          "E-REP-AST-OPENVERSE-LIVE",
+          "E-MIS-UNIT-2026-12-24"
         ]
       },
       "depends_on": [
@@ -844,14 +859,16 @@
       "weight": 8,
       "weight_rationale": "The contract between creative reasoning and deterministic execution; high design risk.",
       "implementation": {
-        "state": "NOT_STARTED",
-        "summary": "Only an illustrative shape in TECHNICAL_ARCHITECTURE.md."
+        "state": "IMPLEMENTED",
+        "summary": "Edit-plan contract 0.2 with frame-exact validation, rights, capability gate and quote checks (`edit_plan`, T-EDT-001), and the editor that turns a brief into a validated plan with a record for every decision (`editor`, T-EDT-003). Known defect: on long captioned videos a single word can stay on screen too briefly."
       },
       "verification": {
-        "state": "NOT_STARTED",
-        "level": "NONE",
-        "summary": "Nothing to verify.",
-        "evidence": []
+        "state": "IN_PROGRESS",
+        "level": "UNIT_ISOLATED",
+        "summary": "Tests on synthetic data and generated media only (see evidence). No real footage, no human review of the result.",
+        "evidence": [
+          "E-MIS-UNIT-2026-12-24"
+        ]
       },
       "depends_on": [
         "M-CRD-01",
@@ -869,14 +886,16 @@
       "weight": 8,
       "weight_rationale": "Core engineering for safe automation; depends on solid Phase 1 knowledge.",
       "implementation": {
-        "state": "NOT_STARTED",
-        "summary": "Not started."
+        "state": "IMPLEMENTED",
+        "summary": "`timeline_assembly` (T-ASM-001) builds a timeline from a validated plan through `resolve_executor`, reads it back, resumes, and stops at an uncertain step instead of repeating it."
       },
       "verification": {
-        "state": "NOT_STARTED",
-        "level": "NONE",
-        "summary": "Nothing to verify.",
-        "evidence": []
+        "state": "IN_PROGRESS",
+        "level": "UNIT_ISOLATED",
+        "summary": "Tested against the in-memory FakeResolve only. NOT TESTED against a live Resolve.",
+        "evidence": [
+          "E-MIS-UNIT-2026-12-24"
+        ]
       },
       "depends_on": [
         "M-EDT-01",
@@ -943,14 +962,16 @@
       "weight": 8,
       "weight_rationale": "A second full deliverable with its own constraints, built on the long-form pipeline.",
       "implementation": {
-        "state": "NOT_STARTED",
-        "summary": "Not started."
+        "state": "IN_PROGRESS",
+        "summary": "Vertical shorts with hook, payoff and context checks, reframing and safe areas are derived as edit plans for the local renderer (`short_form`, `local_render`). The automatic check of the rendered short is on the unmerged branches of T-QC-001 and T-PRD-001. NOT done: subject detection, Resolve, platform upload checks, real material."
       },
       "verification": {
-        "state": "NOT_STARTED",
-        "level": "NONE",
-        "summary": "Nothing to verify.",
-        "evidence": []
+        "state": "IN_PROGRESS",
+        "level": "UNIT_ISOLATED",
+        "summary": "Tests on synthetic data and generated media only (see evidence). No real footage, no human review of the result.",
+        "evidence": [
+          "E-MIS-UNIT-2026-12-24"
+        ]
       },
       "depends_on": [
         "M-LFE-01"
@@ -1098,8 +1119,8 @@
     }
   ],
   "computed": {
-    "implementation_percent": 43.0,
-    "verification_percent": 16.5,
+    "implementation_percent": 58.5,
+    "verification_percent": 20.9,
     "total_weight": 164,
     "milestone_count": 29
   },

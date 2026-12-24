@@ -185,6 +185,30 @@
       ],
       "owner": "claude:repository-coordinator",
       "owner_status": "ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's mission of 2026-12-24, which authorizes implementing the missing roadmap subsystems; Lukas may reassign it"
+    },
+    "source_reading": {
+      "paths": [
+        "orchestrator/source_reading/",
+        "orchestrator/tests/test_source_reading.py"
+      ],
+      "owner": "claude:repository-coordinator",
+      "owner_status": "ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's continuation mission of 2026-12-24, which asks for this subsystem; Lukas may reassign it"
+    },
+    "outline": {
+      "paths": [
+        "orchestrator/outline/",
+        "orchestrator/tests/test_outline.py"
+      ],
+      "owner": "claude:repository-coordinator",
+      "owner_status": "ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's continuation mission of 2026-12-24, which asks for this subsystem; Lukas may reassign it"
+    },
+    "creator_preferences": {
+      "paths": [
+        "orchestrator/creator_preferences/",
+        "orchestrator/tests/test_creator_preferences.py"
+      ],
+      "owner": "claude:repository-coordinator",
+      "owner_status": "ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's continuation mission of 2026-12-24, which asks for this subsystem; Lukas may reassign it"
     }
   },
   "shared_files": {
