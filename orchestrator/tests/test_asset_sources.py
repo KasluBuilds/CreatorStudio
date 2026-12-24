@@ -137,8 +137,9 @@ class CommonsTests(unittest.TestCase):
                 if name not in ("nc", "sa"):
                     self.assertEqual(c.claimed_license_name, "")
                     self.assertTrue(details["11"]["licence_problem"])
-        (c,), _, _ = parse(page(meta={**BY4, "Artist": "Unknown author"}))
-        self.assertIn("ATTRIBUTION_TEXT_MISSING", classify(c, UseContext(), TODAY).reasons)
+        for author in ("Unknown author", "voir ci-dessous / see below", "Own work", ""):
+            (c,), _, _ = parse(page(meta={**BY4, "Artist": author}))
+            self.assertIn("ATTRIBUTION_TEXT_MISSING", classify(c, UseContext(), TODAY).reasons, author)
 
     def test_cc0_and_deed_url(self):
         (c,), _, _ = parse(page(meta={"LicenseShortName": "CC0", "License": "cc0", "Artist": "Ana",
