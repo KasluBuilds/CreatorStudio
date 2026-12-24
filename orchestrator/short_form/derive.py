@@ -10,6 +10,7 @@ import re
 from fractions import Fraction
 from typing import Any, Mapping, Sequence
 
+from creative_director import Material
 from creative_director.safety import validate_brief_dict
 from creative_director.schema import to_plain
 from edit_plan import (SCHEMA_VERSION, Caption, EditPlan, ExportTarget, Marker, PlanMeta, QCExpectation, Rationale,
@@ -36,21 +37,26 @@ _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,25}$")      # leaves room for th
 
 def derive_shorts(brief: Any, inventory: Mapping[str, Any], transcript: Mapping[str, Sequence[Mapping[str, Any]]], *,
                   config: ShortsConfig = ShortsConfig(), backend: str = "local", project_slug: str | None = None,
-                  subject_hints: Mapping[str, Sequence[Mapping[str, Any]]] | None = None) -> ShortsResult:
+                  subject_hints: Mapping[str, Sequence[Mapping[str, Any]]] | None = None,
+                  quiet: Mapping[str, Sequence[tuple[float, float]]] | None = None,
+                  material: Material | None = None) -> ShortsResult:
     """Never raises on bad data: unusable input becomes a coded problem or a refused concept.
 
     `inventory` is the one of `edit_plan.planner`; each source also needs `width` and `height`, the size of the picture
     as DISPLAYED (after rotation and pixel aspect). A source without them is refused: its shape is never assumed.
     A transcript row may carry `words` (`start_frame`, `end_frame`, `text`), which then time the captions.
     `subject_hints`: `{source_id: [{"start_s", "end_s", "x", "width" (optional)}]}`; `x` is the subject's centre and
-    `width` its width, both as parts (0..1) of the source picture's width."""
+    `width` its width, both as parts (0..1) of the source picture's width.
+    `quiet`: `{source_id: [(start_s, end_s)]}`, silence MEASURED in the sound. Long pauses are shortened only there.
+    `material`: the creative_director `Material` the brief was planned from. With it the brief is verified against its
+    evidence and the words and speaker of every segment are compared; without it only those of the brief's moments."""
     problems: list[Reason] = []
     done = lambda shorts=(), rejected=(): ShortsResult(tuple(shorts), tuple(rejected), tuple(problems), config.platforms)
     if backend not in BACKENDS:
         problems.append(Reason("BACKEND_UNKNOWN", f"{backend!r} is not one of {BACKENDS}"))
         return done()
     plain = to_plain(brief)
-    faults = validate_brief_dict(plain)
+    faults = validate_brief_dict(plain, material)
     if faults:
         problems.append(Reason("BRIEF_INVALID", f"{len(faults)} problem(s), first: {faults[0]}"))
         return done()
@@ -60,6 +66,9 @@ def derive_shorts(brief: Any, inventory: Mapping[str, Any], transcript: Mapping[
     sources = _sources(inventory, problems)
     words = _transcript(transcript, problems)
     hints = _hints(subject_hints, sources, config, problems)
+    silence = _quiet(quiet, sources, problems)
+    known = None if material is None else {s.segment_id: (s.text, s.speaker) for s in material.segments}
+    creators = frozenset({"creator"} if material is None else material.creator_speakers or ())
     build = _Builder(config, backend, project_slug or plain["project_id"] or "unassigned", plain["brief_id"],
                      brief_hash(plain), {k: v for k, v in transcript.items() if k in words} if words else {}, hints)
 
@@ -71,7 +80,8 @@ def derive_shorts(brief: Any, inventory: Mapping[str, Any], transcript: Mapping[
             rejected.append(Rejected(cid, (Reason("CONCEPT_ID_INVALID", "the id cannot be used in a plan id"),)))
             continue
         try:
-            cand, why = selection.evaluate(concept, plain["moments"], sources, words, config)
+            cand, why = selection.evaluate(concept, plain["moments"], sources, words, config, silence, known,
+                                            creators)
         except BAD_INPUT as exc:
             cand, why = None, [Reason("CONCEPT_INVALID", f"{type(exc).__name__}: {exc}")]
         if cand is None:
@@ -156,7 +166,8 @@ def _transcript(transcript: Any, problems: list[Reason]) -> dict[str, list[Entry
                 a, b, text = e["start_frame"], e["end_frame"], e["text"]
                 if not (_is_int(a) and _is_int(b) and 0 <= a < b and isinstance(text, str)):
                     raise ValueError(f"segment {len(entries)} needs whole frames 0 <= start < end and a text")
-                entries.append(Entry(a, b, text, _word_starts(e.get("words"), text, a, b)))
+                entries.append(Entry(a, b, text, _word_starts(e.get("words"), text, a, b),
+                                     None if e.get("speaker") is None else str(e["speaker"])))
             out[sid] = sorted(entries, key=lambda e: (e.start, e.end))
         except BAD_INPUT as exc:
             problems.append(Reason("TRANSCRIPT_INVALID", f"source {sid!r}: {type(exc).__name__}: {exc}"))
@@ -206,15 +217,45 @@ def _hints(hints: Any, sources: Mapping[str, Source], cfg: ShortsConfig, problem
     return out
 
 
+def _quiet(quiet: Any, sources: Mapping[str, Source], problems: list[Reason]) -> dict[str, list[tuple[int, int]]]:
+    """Measured silence as disjoint frame ranges, rounded inwards. One bad entry drops its source: the pauses then stay."""
+    if quiet is None:
+        return {}
+    if not isinstance(quiet, Mapping):
+        problems.append(Reason("QUIET_INVALID", "measured quiet must map source ids to lists of (start_s, end_s)"))
+        return {}
+    out: dict[str, list[tuple[int, int]]] = {}
+    for sid, items in quiet.items():
+        if sid not in sources:
+            continue                                        # it cannot give a short either
+        try:
+            got: list[tuple[int, int]] = []
+            for start_s, end_s in sorted(items):
+                if not 0 <= start_s < end_s:
+                    raise ValueError("needs 0 <= start_s < end_s")
+                a, b = to_frames(start_s, sources[sid].rate, "ceil"), to_frames(end_s, sources[sid].rate, "floor")
+                if got and a <= got[-1][1]:
+                    got[-1] = (got[-1][0], max(b, got[-1][1]))
+                elif a < b:
+                    got.append((a, b))
+            out[sid] = got
+        except BAD_INPUT as exc:
+            problems.append(Reason("QUIET_INVALID", f"source {sid!r}: {type(exc).__name__}: {exc}; its pauses are kept"))
+    return out
+
+
 # ----------------------------------------------------------------------------- plan
 
-def _pauses(span: Span, min_frames: int) -> list[tuple[int, int]]:
-    out, reach = [], span.speech_start
-    for e in span.entries:
-        if e.start - reach >= min_frames:
-            out.append((reach, e.start))
-        reach = max(reach, e.end)
-    return out
+def _kept(start: int, end: int, removed: Sequence[tuple[int, int]]) -> list[tuple[int, int]]:
+    """`[start, end)` without the removed ranges (disjoint, in order)."""
+    out = []
+    for a, b in removed:
+        if b <= start or a >= end:
+            continue
+        if a > start:
+            out.append((start, a))
+        start = max(start, b)
+    return out + ([(start, end)] if start < end else [])
 
 
 class _Builder:
@@ -313,23 +354,28 @@ class _Builder:
         cursor = 0
         for n, span in enumerate(c.spans):
             pieces = framing.split_for_subject(
-                span.start, span.end, _pauses(span, max(1, math.ceil(exact(cfg.min_pause_s) * src.rate.value))),
+                span.start, span.end, span.pauses(max(1, math.ceil(exact(cfg.min_pause_s) * src.rate.value))),
                 self.hints.get(src.source_id, ()), window=window, max_travel=travel,
                 min_piece=to_frames(cfg.min_framing_s, src.rate, "ceil"))
+            # a framing change in a pause that is shortened happens exactly where the picture jumps anyway
+            meet = {(p + q) // 2: a for p, q in span.pauses(1) for a, b in span.removed if p <= a and b <= q}
             for e in span.entries:
-                spoken.append((e, cursor + e.start - span.start))
+                spoken.append((e, cursor + span.at(e.start)))
             for piece in pieces:
                 f = framing.frame_piece(piece, src.size, self.frame, max_travel=travel)
-                sid = f"seg{len(out) + 1}"
                 text = f"range {n + 1} of concept {c.concept_id}, whole transcript segments with small handles"
                 if len(pieces) > 1:
-                    text += "; the recording continues, only the framing changes with the subject"
-                out.append(Segment(sid, "dialogue", "v1", cursor, why(text), source_id=src.source_id,
-                                   source_in=piece.start, source_out=piece.end, range_convention="exclusive_out",
-                                   media="video_audio", audio_track_id="a1", speaker="creator", transform=f.transform))
-                checks.append({"segment_id": sid, "layout": f.layout, "basis": f.basis, "visible_width": list(f.visible),
-                               "scale": f.scale, "flags": f.flags})
-                cursor += piece.end - piece.start
+                    text += "; framing changes follow the subject"
+                if span.removed:
+                    text += "; measured silence between segments is shortened"
+                for a, b in _kept(meet.get(piece.start, piece.start), meet.get(piece.end, piece.end), span.removed):
+                    sid = f"seg{len(out) + 1}"
+                    out.append(Segment(sid, "dialogue", "v1", cursor, why(text), source_id=src.source_id,
+                                       source_in=a, source_out=b, range_convention="exclusive_out",
+                                       media="video_audio", audio_track_id="a1", speaker="creator", transform=f.transform))
+                    checks.append({"segment_id": sid, "layout": f.layout, "basis": f.basis,
+                                   "visible_width": list(f.visible), "scale": f.scale, "flags": f.flags})
+                    cursor += b - a
         return out, checks, spoken
 
     def _captions(self, c: Candidate, spoken, why) -> list[Caption]:
@@ -352,6 +398,7 @@ class _Builder:
         speeds = [len(c.text) / float(c.duration_frames / cand.source.rate.value) for c in caps]
         timed = [e.word_starts is not None for s in cand.spans for e in s.entries if e.text.strip()]
         return {"count": len(caps), "longest_chars": max((len(c.text) for c in caps), default=0),
+                "shortest_s": round(min((float(c.duration_frames / cand.source.rate.value) for c in caps), default=0.0), 3),
                 "highest_chars_per_s": round(max(speeds, default=0.0), 1),
                 "timing": "word times" if all(timed) else "estimated from text length" if not any(timed)
                           else "word times where the transcript has them, else estimated"}

@@ -53,11 +53,15 @@ def call(setup, payoff, sid="v1"):
     return CallbackAnnotation((sid, *setup[:2]), (sid, *payoff[:2]), "the question is answered", 0.7, "human:t")
 
 
-def make_brief(rows=STORY, pairs=((1, 2), (5, 6)), extra=(), speakers=None, v="reviewed", project="demo"):
+def make_material(rows=STORY, pairs=((1, 2), (5, 6)), extra=(), speakers=None, v="reviewed", project="demo"):
     segs = [seg(r, speaker=(speakers or {}).get(i, "creator"), v=v) for i, r in enumerate(rows)]
     ann = [note(rows[b], "reveal") for _, b in pairs] + list(extra)
-    return CreativeDirector().plan(Material.build(segs, creator_speakers=["creator"], annotations=ann, project_id=project,
-                                                  callback_annotations=[call(rows[a], rows[b]) for a, b in pairs]))
+    return Material.build(segs, creator_speakers=["creator"], annotations=ann, project_id=project,
+                          callback_annotations=[call(rows[a], rows[b]) for a, b in pairs])
+
+
+def make_brief(rows=STORY, **kw):
+    return CreativeDirector().plan(make_material(rows, **kw))
 
 
 def make_transcript(rows=STORY, sid="v1"):
@@ -73,10 +77,11 @@ def make_inventory(sid="v1", size=(1920, 1080), seconds=300, **kw):
     return {"sources": [{**s, **kw}]}
 
 
-def run(rows=STORY, *, brief=None, inventory=None, transcript=None, cfg=ShortsConfig(), hints=None, backend="local", **kw):
+def run(rows=STORY, *, brief=None, inventory=None, transcript=None, cfg=ShortsConfig(), hints=None, backend="local",
+        quiet=None, material=None, **kw):
     return derive_shorts(brief if brief is not None else make_brief(rows, **kw), inventory or make_inventory(),
                          transcript if transcript is not None else make_transcript(rows), config=cfg, subject_hints=hints,
-                         backend=backend)
+                         backend=backend, quiet=quiet, material=material)
 
 
 def codes(result):
@@ -199,6 +204,52 @@ class Rejections(unittest.TestCase):
         t = make_transcript()
         t["v1"][2]["text"] = "Completely different words were said here."
         self.assertIn("TRANSCRIPT_MISMATCH", sum(codes(run(transcript=t)).values(), []))
+
+    def test_speech_the_brief_does_not_know(self):
+        for extra in ({"text": "You are lying."}, {"text": "You are lying.", "speaker": "guest"}):
+            t = make_transcript()
+            t["v1"].append({"start_frame": 503, "end_frame": 511, **extra})
+            r = run(transcript=t)
+            self.assertEqual(codes(r), {"sc1": ["TRANSCRIPT_MISMATCH"]})
+            self.assertEqual([s.concept_id for s in r.shorts], ["sc2"])
+
+    def test_missing_or_moved_entry(self):
+        t = make_transcript()
+        del t["v1"][2]
+        self.assertEqual(codes(run(transcript=t)), {"sc1": ["TRANSCRIPT_MISMATCH"]})
+        t = make_transcript()
+        t["v1"][2]["end_frame"] -= 20
+        self.assertEqual(codes(run(transcript=t)), {"sc1": ["TRANSCRIPT_MISMATCH"]})
+
+    def test_changed_words_outside_the_moments(self):
+        t = make_transcript()
+        t["v1"][3]["text"] = "I never said anything like that at all."
+        # the brief quotes only its moments: without the material the change cannot be seen, and that is said
+        blind = next(s for s in run(transcript=t).shorts if s.concept_id == "sc1")
+        self.assertIn("WORDS_NOT_CONFIRMED", blind.flags())
+        r = run(transcript=t, material=make_material())
+        self.assertEqual(codes(r), {"sc1": ["TRANSCRIPT_MISMATCH"]})
+        r = run(material=make_material())
+        self.assertEqual((len(r.shorts), r.rejected), (2, ()))
+        self.assertNotIn("WORDS_NOT_CONFIRMED", sum((s.flags() for s in r.shorts), []))
+
+    def test_material_of_another_brief(self):
+        r = run(material=make_material(STORY[:4], pairs=((1, 2),)))
+        self.assertEqual((r.shorts, [p.code for p in r.problems]), ((), ["BRIEF_INVALID"]))
+
+    def test_speaker_on_a_transcript_row(self):
+        t = make_transcript()
+        for row in t["v1"]:
+            row["speaker"] = "creator"
+        self.assertEqual(len(run(transcript=t).shorts), 2)
+        t["v1"][3]["speaker"] = "guest"
+        self.assertEqual(codes(run(transcript=t)), {"sc1": ["NOT_CREATOR_SPEECH"]})
+
+    def test_unclear_start_in_a_punctuated_transcript(self):
+        # a capital letter does not make "Croatia ..." the start of what was said
+        for before in ((8, 9.7, "Nobody honest would ever say that"), (2, 5, "Nobody honest would ever say that")):
+            rows = [before, (10, 14, "Croatia has terrible workshops, does it?"), *STORY[2:4]]
+            self.one("SENTENCE_CUT", run(rows, pairs=((1, 2),)))
 
     def test_missing_size_is_refused(self):
         r = run(inventory=make_inventory(size=None))
@@ -327,6 +378,32 @@ class Platforms(unittest.TestCase):
             self.assertTrue(all(v.safe_area_ok for v in s.platforms), s.checks["safe_area"])
             self.assertNotIn("SAFE_AREA", s.flags())
 
+    def test_captions_stay_inside_at_ordinary_speaking_rates(self):
+        lines = ["Why does the humidity in this chamber always drop so quickly every single night?",
+                 "The little fan was blowing very dry air from the workshop straight into it, all night long.",
+                 "I had blamed the poor sensor for a whole week before I looked at it!"]
+        for rate in (2.0, 2.5, 3.0, 3.5):
+            rows, at = [], 10.0
+            for text in lines:
+                n = len(text.split())
+                rows.append((at, round(at + n / rate, 2), text))
+                at = rows[-1][1] + 0.5
+            for timed in (False, True):
+                t = make_transcript(rows)
+                for row in t["v1"] if timed else ():
+                    words = row["text"].split()
+                    step = (row["end_frame"] - row["start_frame"]) / len(words)
+                    row["words"] = [{"start_frame": row["start_frame"] + int(i * step),
+                                     "end_frame": row["start_frame"] + int((i + 1) * step), "text": w} for i, w in enumerate(words)]
+                r = run(rows, transcript=t, pairs=((0, 1),))
+                self.assertEqual(len(r.shorts), 1, r.rejected)
+                s = r.shorts[0]
+                self.assertEqual(s.checks["captions"]["timing"], "word times" if timed else "estimated from text length")
+                self.assertTrue(all(v.safe_area_ok for v in s.platforms), (rate, timed, s.checks["safe_area"]))
+                self.assertLessEqual(s.checks["captions"]["longest_chars"], 15)
+                self.assertGreaterEqual(s.checks["captions"]["shortest_s"], 0.24, (rate, timed))
+                self.assertEqual(" ".join(c.text for c in s.plan.captions), " ".join(lines))
+
     def test_bad_config(self):
         for bad in ({"max_promotional_share": 0.5}, {"platforms": ()}, {"platforms": (TIKTOK, TIKTOK)}, {"width": 1920, "height": 1080}):
             with self.assertRaises(ValueError):
@@ -422,8 +499,15 @@ class Captions(unittest.TestCase):
         self.assertEqual((got[0][0], got[-1][1]), (100, 200))
         self.assertTrue(all(a[1] == b[0] for a, b in zip(got, got[1:])))
         self.assertTrue(all(b - a >= 10 for a, b, _ in got))
-        self.assertEqual(C.time_chunks("one two three four five six", 0, 5, max_chars=4, min_frames=10),
-                         [(0, 5, "one two three four five six")])
+        # the limit is hard, time gives way; only with fewer frames than chunks do the chunks grow
+        got = C.time_chunks("one two three four five six", 0, 8, max_chars=8, min_frames=10)
+        self.assertTrue(all(len(c) <= 8 and b > a for a, b, c in got), got)
+        self.assertEqual(C.time_chunks("one two three four five six", 0, 1, max_chars=4, min_frames=10),
+                         [(0, 1, "one two three four five six")])
+
+    def test_words_with_the_same_time_still_get_a_frame_each(self):
+        got = C.time_chunks("aaaa bbbb cccc", 10, 20, max_chars=4, min_frames=1, word_starts=[19, 19, 19])
+        self.assertEqual(got, [(17, 18, "aaaa"), (18, 19, "bbbb"), (19, 20, "cccc")])
 
     def test_word_times_are_used(self):
         t = make_transcript()
@@ -447,6 +531,84 @@ class Captions(unittest.TestCase):
         self.assertEqual(" ".join(c.text for c in by_first.plan.captions), said)
         self.assertTrue(s.plan.captions)
         self.assertEqual(run(cfg=ShortsConfig(captions=False)).shorts[0].plan.captions, ())
+
+
+class Pauses(unittest.TestCase):
+    # 4 s of silence between the hook (10-14 s) and the reveal (18-23 s), 0.5 s before the reaction
+    ROWS = [STORY[0], STORY[1], (18, 23, STORY[2][2]), (23.5, 27, STORY[3][2])]
+    PAIRS = ((1, 2),)
+
+    def short(self, quiet, rows=None, **kw):
+        r = run(rows or self.ROWS, pairs=self.PAIRS, quiet=quiet, **kw)
+        self.assertEqual(len(r.shorts), 1, (r.rejected, r.problems))
+        s = r.shorts[0]
+        self.follow(s, rows or self.ROWS)
+        return s
+
+    def follow(self, s, rows):
+        """Every caption is on screen exactly while its own transcript segment is heard, and no speech is lost."""
+        segs = [x for x in s.plan.segments if x.purpose == "dialogue"]
+        heard = {}
+        for x in segs:
+            for i in range(x.source_out - x.source_in):
+                heard[x.record_in + i] = x.source_in + i
+        for c in s.plan.captions:
+            for f in (c.record_in, c.record_in + c.duration_frames - 1):
+                self.assertTrue(c.transcript_ref.start_frame <= heard[f] < c.transcript_ref.end_frame, c)
+        for a, b, _ in rows[1:]:
+            self.assertLessEqual(set(range(int(a * FPS), int(b * FPS))), set(heard.values()))
+        self.assertEqual(s.checks["duration"]["frames"], len(heard))
+
+    def ranges(self, s):
+        return [(x.source_in, x.source_out) for x in s.plan.segments]
+
+    def test_long_silence_is_cut_down(self):
+        s = self.short({"v1": [(13.9, 18.1)]})
+        self.assertEqual(self.ranges(s), [(248, 354), (445, 681)])                  # 4 + 5 frames stay = 0.36 s
+        self.assertEqual(s.checks["pauses_shortened"][0]["removed_s"], 3.64)
+        self.assertIn("PAUSE_SHORTENED", s.flags())
+        self.assertEqual(s.checks["payoff"]["at_s"], (106 + 5) / 25)
+        self.assertTrue(s.checks["backends"]["resolve"]["ok"])
+
+    def test_nothing_changes_without_measured_quiet(self):
+        plain = self.short(None)
+        self.assertEqual(self.ranges(plain), [(248, 681)])
+        self.assertNotIn("PAUSE_SHORTENED", plain.flags())
+        for quiet in ({}, {"v1": []}, {"v1": [(14.0, 14.3)]}, {"v1": [(19, 22)]}, {"other": [(14, 18)]}):
+            self.assertEqual(self.short(quiet).plan, plain.plan, quiet)             # nothing, too little, during speech
+
+    def test_only_measured_quiet_is_removed(self):
+        s = self.short({"v1": [(16, 17)]})
+        self.assertEqual(self.ranges(s), [(248, 400), (425, 681)])
+        s = self.short({"v1": [(14.02, 15.01), (15.5, 17.99)]})                     # a sound at 15.0-15.5 s stays
+        self.assertEqual(self.ranges(s), [(248, 388), (445, 681)])
+
+    def test_short_pause_stays(self):
+        rows = [self.ROWS[0], self.ROWS[1], (14.7, 20, STORY[2][2]), (20.5, 24, STORY[3][2])]
+        self.assertEqual(len(self.short({"v1": [(0, 30)]}, rows).plan.segments), 1)
+
+    def test_beat_the_brief_wants_to_keep(self):
+        rows = [self.ROWS[0], (10, 14, STORY[1][2]), (15, 20, STORY[2][2]), (22, 26, STORY[3][2])]
+        b = make_brief(rows, pairs=self.PAIRS)
+        self.assertTrue(any("keep the beat after it" in n for n in b.short_concepts[0].preserve))
+        s = self.short({"v1": [(0, 30)]}, rows)
+        self.assertEqual(self.ranges(s), [(248, 354), (370, 656)])                  # 14-15 s cut, 20-22 s kept
+
+    def test_with_a_moving_subject(self):
+        hints = {"v1": [{"start_s": 0, "end_s": 16, "x": 0.4, "width": 0.05}, {"start_s": 16, "end_s": 30, "x": 0.6, "width": 0.05}]}
+        s = self.short({"v1": [(14, 15.5)]}, hints=hints)
+        self.assertEqual([(x.source_in, x.source_out, x.transform.pan_px) for x in s.plan.segments],
+                         [(248, 354, 341), (387, 681, -341)])
+
+    def test_pause_length_counts_for_the_limits(self):
+        cfg = ShortsConfig(max_duration_s=15)
+        self.assertIn("TOO_LONG", sum(codes(run(self.ROWS, pairs=self.PAIRS, cfg=cfg)).values(), []))
+        self.assertEqual(len(run(self.ROWS, pairs=self.PAIRS, cfg=cfg, quiet={"v1": [(14, 18)]}).shorts), 1)
+
+    def test_bad_quiet_is_reported_and_keeps_the_pauses(self):
+        for bad in ([(14, 18)], {"v1": [(18, 14)]}, {"v1": [(14, None)]}, {"v1": 5}, {"v1": [(14, float("nan"))]}):
+            r = run(self.ROWS, pairs=self.PAIRS, quiet=bad)
+            self.assertEqual(([p.code for p in r.problems], len(r.shorts[0].plan.segments)), (["QUIET_INVALID"], 1), bad)
 
 
 class BadInput(unittest.TestCase):
