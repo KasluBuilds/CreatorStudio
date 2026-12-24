@@ -185,6 +185,44 @@ function operationSections(raw, nowMs, thr) {
   return out;
 }
 
+const CYCLE_STATES = Object.freeze({
+  live: 'live: written recently by the Supervisor',
+  stale: 'STALE: the Supervisor has not written for a while; what follows may be over',
+  simulated: 'SIMULATED: written by a test or a demonstration, no real worker or model took part',
+  unavailable: 'no record: the worker cycle has not run here',
+});
+
+/** The worker cycle (dev_supervisor/orchestrate.py). The first line always says what the rest is worth; the age is counted again when it is shown. */
+function cycleSection(raw, nowMs, thr) {
+  const id = 'cycle'; const title = 'Worker cycle';
+  const none = (empty) => ({ id, title, empty });            // the cycle is optional: without it the rest of the view is not worse
+  const o = raw.orchestration;
+  if (!o || typeof o !== 'object' || Array.isArray(o) || !Object.hasOwn(CYCLE_STATES, o.data_state)) {
+    return none('The snapshot has no worker cycle section (written by an older supervisor).');
+  }
+  const age = typeof o.updated === 'string' ? (nowMs - Date.parse(o.updated)) / 1000 : NaN;
+  const ahead = age < -60;                                  // a wrong clock must not keep an old record live
+  const state = o.data_state === 'live' && (ahead || !(age <= thr.stale)) ? 'stale' : o.data_state;
+  if (state === 'unavailable') return none(`Unavailable: ${CYCLE_STATES.unavailable}.`);
+  const lead = state === 'live' ? '' : `${state}: `;
+  const objects = (list) => arr(list).filter((x) => x && typeof x === 'object');
+  const limits = o.limits && typeof o.limits === 'object' ? o.limits : {};
+  const items = [
+    ...objects(o.active_workers).map((w) => ({ text: `${lead}${text(w.worker_id)} on ${text(w.task_id)}: ${text(w.status)}, stage ${text(w.stage) || 'unknown'}, ${text(w.route)}` })),
+    ...objects(o.waiting).map((w) => ({ text: `${lead}${text(w.task_id)} at ${text(w.stage)}: ${text(w.reason) || 'no reason recorded'}`,
+      activity: w.stage === 'BLOCKED' ? { kind: 'blocked', text: 'a person decides' } : undefined })),
+    ...(o.queue_error ? [{ text: `${lead}the queue could not be read: ${text(o.queue_error)}` }] : []),
+    ...arr(o.queue).filter(Boolean).map((q) => ({ text: `${lead}next: ${text(q && typeof q === 'object' ? [q.task_id, ...arr(q.reasons)].filter(Boolean).join(', ') : q)}` })),
+    ...objects(o.reviews).map((r) => ({ text: `${lead}review of ${text(r.task_id)}: ${text(r.verdict)} by ${text(r.reviewer)} (diff ${text(r.diff)})` })),
+    ...arr(o.recovery_attempts).filter(Boolean).map((r) => ({ text: `${lead}recovery: ${text(r && typeof r === 'object' ? [r.task_id, r.kind, r.action, r.detail].filter(Boolean).join(', ') : r)}` })),
+  ].filter((x) => x.text);
+  const last = o.last_successful_cycle;
+  return { id, title, items, empty: 'No worker, queue or recovery is recorded.',
+    note: [CYCLE_STATES[state], ahead ? 'its time lies in the future: a clock is wrong' : `written ${ageText(Number.isFinite(age) ? Math.max(0, age) : null)}`,
+      Object.keys(limits).length ? `limits: ${Object.entries(limits).map(([k, v]) => `${k.replace(/_/g, ' ')} ${text(v)}`).join(', ')}` : '',
+      last ? `last finished task: ${text(typeof last === 'object' ? [last.task_id, last.at].filter(Boolean).join(' at ') : last)}` : 'no task has gone through the whole cycle'].filter(Boolean).join('. ') };
+}
+
 function invalid(message) {
   return { state: 'invalid', title: TITLE, message, sections: [], generatedAtText: 'unknown' };
 }
@@ -234,6 +272,7 @@ function evaluate(raw, nowMs = Date.now()) {
   }),
   empty: 'No tasks recorded.' });
   for (const extra of operationSections(raw, nowMs, thr)) add(extra);
+  add(cycleSection(raw, nowMs, thr));
   add({ id: 'git', title: 'Branch, pull request and last GitHub checkpoint', rows: [
     row('branch', raw.branch, nowMs, thr), row('pull request', raw.pull_request, nowMs, thr), row('last GitHub checkpoint', raw.last_github_checkpoint, nowMs, thr)] });
   add({ id: 'blockers', title: 'Blockers', items: arr(raw.blockers).map((b) => ({ text: text(b && typeof b === 'object' ? (b.reason || b.worker_id || b) : b) })), empty: 'No blockers recorded.' });

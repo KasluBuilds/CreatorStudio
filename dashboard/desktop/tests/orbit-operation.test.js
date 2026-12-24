@@ -151,3 +151,37 @@ test('orbit operation: the view stays read-only (no file, network or process acc
   orbit.evaluate(r, sec(5));
   assert.equal(JSON.stringify(r), before);
 });
+
+const cycle = (over = {}) => ({ data_state: 'live', updated: raw().generated_at, age_seconds: 0, limits: { workers: 2, per_route: 1 },
+  active_workers: [{ worker_id: 'w-1', task_id: 'T-1', status: 'RUNNING', route: 'provider/model', stage: 'RUNNING' }],
+  queue: [{ task_id: 'T-9', priority: 5, reasons: ['path conflict with T-1'] }], queue_error: '',
+  waiting: [{ task_id: 'T-2', stage: 'BLOCKED', reason: 'review_rejected 3 times' }, { task_id: 'T-3', stage: 'REVIEW', reason: 'waits for a reviewer' }],
+  reviews: [{ task_id: 'T-2', diff: 'abc', verdict: 'CHANGES_REQUESTED', reviewer: 'rev' }],
+  recovery_attempts: [{ task_id: 'T-1', kind: 'rate_limited', action: 'retry', detail: 'in 120 s' }],
+  last_successful_cycle: { task_id: 'T-0', at: '2026-11-18T11:00:00+00:00' }, ...over });
+const cycleAt = (o, seconds = 1) => section(orbit.evaluate({ ...raw(), orchestration: o }, sec(seconds)), 'cycle');
+
+test('orbit cycle: workers, waiting tasks, queue, reviews and recoveries are listed and the first words say what they are worth', () => {
+  const s = cycleAt(cycle());
+  assert.match(s.note, /^live: .*limits: workers 2, per route 1.*last finished task: T-0 at/);
+  const all = s.items.map((i) => i.text).join('\n');
+  for (const part of ['w-1 on T-1: RUNNING', 'T-2 at BLOCKED: review_rejected', 'next: T-9, path conflict', 'review of T-2: CHANGES_REQUESTED by rev', 'recovery: T-1, rate_limited, retry, in 120 s']) assert.ok(all.includes(part), part);
+  assert.equal(s.items.find((i) => i.text.startsWith('T-2')).activity.kind, 'blocked');
+});
+
+test('orbit cycle: simulated, stale and missing records never look live', () => {
+  for (const [o, at, word] of [[cycle({ data_state: 'simulated' }), 1, 'simulated'], [cycle({ data_state: 'stale' }), 1, 'stale'], [cycle(), 86400, 'stale'], [cycle({ updated: null }), 1, 'stale'], [cycle({ updated: 'x' }), 1, 'stale'], [cycle({ updated: '2099-01-01T00:00:00+00:00' }), 1, 'stale']]) {
+    const s = cycleAt(o, at);
+    assert.match(s.note, new RegExp(`^${word}`, 'i'));
+    assert.ok(s.items.length > 4 && s.items.every((i) => i.text.startsWith(`${word}: `)));
+  }
+  for (const o of [undefined, null, [], 'x', {}, { data_state: 'toString' }, { data_state: 'fine' }, cycle({ data_state: 'unavailable' })]) {
+    const s = cycleAt(o);
+    assert.match(s.empty, /^(The snapshot has no|Unavailable)/);
+    assert.deepEqual([s.items, s.rows], [[], []]);
+  }
+  assert.deepEqual(cycleAt({ data_state: 'live', updated: raw().generated_at }).items, []);
+  assert.match(cycleAt(cycle({ updated: '2099-01-01T00:00:00+00:00' })).note, /a clock is wrong/);
+  assert.match(cycleAt(cycle(), -30).note, /^live/);                       // two clocks may differ a little
+  assert.deepEqual(cycleAt(cycle({ active_workers: [null], waiting: [null, 'x'], reviews: [null], queue: [null], recovery_attempts: [null] })).items, []);
+});
