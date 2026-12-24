@@ -291,7 +291,7 @@ def _warning(code: str, start: float, end: float, message: str, text: str | None
 def _last_error(log: str) -> str:
     """The most telling log lines, without the prefix and without local folders."""
     lines = [re.sub(r"^\[[^\]]*\]\s*", "", l).strip() for l in log.splitlines()]
-    telling = [l for l in lines if re.search(r"error|fail|invalid|bad magic", l, re.I)]
+    telling = [l for l in lines if re.search(r"error|fail|bad magic|invalid model", l, re.I)]
     text = " | ".join(telling[:3] or lines[-2:])
     return re.sub(r"[A-Za-z]:[\\/][^'\"|]*[\\/]", "", text)[:300]
 

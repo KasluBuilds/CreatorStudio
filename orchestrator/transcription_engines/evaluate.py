@@ -35,16 +35,19 @@ def align(ref: Sequence[str], hyp: Sequence[str]) -> list[tuple[int | None, int 
     n, m = len(ref), len(hyp)
     if n * m > MAX_CELLS:
         raise EngineError("SAMPLE_TOO_LONG", f"{n} x {m} words are too many to align; measure a shorter sample")
-    previous, back = list(range(m + 1)), [bytearray([2]) * (m + 1)]          # 0 = diagonal, 1 = dropped, 2 = added
+    # One edit costs the same whatever its kind (the usual word error rate). Among equally short alignments the one
+    # with more matching words is taken, by making a substitution dearer by less than any whole edit can add up to.
+    edit = n + m + 1
+    previous, back = [j * edit for j in range(m + 1)], [bytearray([2]) * (m + 1)]    # 0 diagonal, 1 dropped, 2 added
     for i in range(1, n + 1):
-        row, moves, word = [i], bytearray(m + 1), ref[i - 1]
+        row, moves, word = [i * edit], bytearray(m + 1), ref[i - 1]
         moves[0] = 1
         for j in range(1, m + 1):
-            best, move = previous[j - 1] + (word != hyp[j - 1]), 0
-            if previous[j] + 1 < best:
-                best, move = previous[j] + 1, 1
-            if row[j - 1] + 1 < best:
-                best, move = row[j - 1] + 1, 2
+            best, move = previous[j - 1] + (0 if word == hyp[j - 1] else edit + 1), 0
+            if previous[j] + edit < best:
+                best, move = previous[j] + edit, 1
+            if row[j - 1] + edit < best:
+                best, move = row[j - 1] + edit, 2
             row.append(best)
             moves[j] = move
         previous = row
@@ -149,8 +152,8 @@ def evaluate(reference, hypothesis, *, name: str = "engine", audio_s: float | No
     """Compare two sequences of segments (`start_s`, `end_s`, `text`), or two Transcripts.
 
     `reference` must be what was really said and when: a script of synthetic speech, or a transcript corrected by a
-    person. Text counts as invented when at least 80 % of its segment lies in reference silence and none of its words
-    matches a spoken one."""
+    person. Text counts as invented when at least 80 % of its segment lies in reference silence and fewer than
+    half of its words match spoken ones. (Such words may appear among the substitutions, as in any word error rate.)"""
     ref_segments = tuple(getattr(reference, "segments", reference))
     hyp_segments = tuple(getattr(hypothesis, "segments", hypothesis))
     ref, ref_owner = _flatten(ref_segments)
@@ -169,9 +172,9 @@ def evaluate(reference, hypothesis, *, name: str = "engine", audio_s: float | No
     filler_at = [i for i, w in enumerate(ref) if w in filler_set]
     repeats = _repeats(ref)
     silences = _silences(ref_segments, min_silence_s, audio_s)
-    matching_segments = {hyp_owner[j] for j in matched.values()}
+    right_words = Counter(hyp_owner[j] for j in matched.values())
     invented = tuple({"start_s": s.start_s, "end_s": s.end_s, "text": s.text} for k, s in enumerate(hyp_segments)
-                     if k not in matching_segments and tokenise(s.text) and _share_in_silence(s, silences) >= 0.8)
+                     if 2 * right_words[k] < len(tokenise(s.text)) and _share_in_silence(s, silences) >= 0.8)
 
     # Times exist per segment only, so drift is read where a spoken segment and a written one begin (or end) on the
     # same word; anything else would compare two different moments.
