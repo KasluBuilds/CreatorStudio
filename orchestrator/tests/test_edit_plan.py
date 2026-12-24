@@ -668,7 +668,7 @@ class Version02Tests(unittest.TestCase):
         placed = [r for r in to_executor_requests(p, transcript=tr) if isinstance(r, ops.PlaceTitle)]
         self.assertEqual([r.center for r in placed], [(0.5, 0.82), (0.5, 0.12)])
         tall = replace(p, timeline=TimelineSettings("Tall", Rate(25), 1080, 1920))
-        self.assertEqual([r.center for r in to_executor_requests(tall) if isinstance(r, ops.PlaceTitle)][1], (0.5, 0.25))
+        self.assertEqual([r.center for r in to_executor_requests(tall) if isinstance(r, ops.PlaceTitle)][1], (0.5, 0.42))
         self.assertIn("TITLE_FIELDS_INVALID", self.codes(replace(p, segments=(replace(t, title_position="left"),))))
         self.assertIn("TITLE_FIELDS_ON_NON_TITLE", self.codes(base(segments=(seg("s1", 0, 0, 50, title_position="center"),
                                                                              seg("s2", 50, 50, 99, title_position="lower_third")))))

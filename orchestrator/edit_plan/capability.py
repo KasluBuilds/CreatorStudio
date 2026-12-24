@@ -31,14 +31,14 @@ except ImportError:  # pragma: no cover - same fallback as frames.py
     from resolve_executor import validation as exval
     from resolve_executor.timebase import FrameRange
 
-# Text+ placement (normalised, y up). Implementer defaults: captions sit low, higher on a vertical frame where the
-# platforms draw their own controls over the bottom.
+# Text+ placement (normalised, y up). Implementer defaults: captions sit low, but on a vertical frame above
+# the bottom 35 % that Meta's ads guide asks to keep free for its controls (as reported by the short_form research).
 TITLE_CENTERS = {"center": (0.5, 0.5), "lower_third": (0.5, 0.2), "upper_third": (0.5, 0.82)}
 CAPTION_SIZE = 0.05
 
 
 def caption_center(width: int, height: int) -> tuple[float, float]:
-    return (0.5, 0.25 if height > width else 0.12)
+    return (0.5, 0.42 if height > width else 0.12)
 
 
 TRANSITION_NAMES = {"dissolve": "Cross Dissolve", "dip_to_black": "Dip To Color Dissolve"}
