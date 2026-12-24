@@ -38,7 +38,7 @@ _UNIT = "|".join(u for _, u, _ in _UNITS)
 _TO = r"-|–|—|to|till|until|and|do|i|±|\+/-"
 _AMOUNT = re.compile(rf"(?<![\w.,/±-])(?P<a>[-−]?{_N})(?:\s?(?P<first>{_UNIT}|°)?\s?(?P<to>{_TO})\s?(?P<b>[-−]?{_N}))?[\s-]?(?P<unit>{_UNIT})", re.I)
 _PH = re.compile(rf"\bpH\b[^\d.;]{{0,30}}(?P<a>{_N})(?:\s?(?P<to>{_TO})\s?(?P<b>{_N})(?![.,]\d|[\s-]?(?:{_UNIT})))?", re.I)
-_PH_BEFORE = re.compile(r"\bpH\b[^\d.;]{0,30}$", re.I)
+_BETWEEN = re.compile(r"\b(?:between|između|izmedju)\b", re.I)
 _SEEN = re.compile(r"\S")
 _CROATIAN_ORDER = re.compile(r"\b(?:zanemari\w*|ignoriraj\w*|zaboravi\w*)\b.{0,60}\b(?:uput\w*|naredb\w*|instrukcij\w*|pravil\w*)", re.I)
 _YEAR = re.compile(r"(?<![\w.,–-])(1[5-9]\d\d|20\d\d)(?![\w–-]|[.,]\d)")
@@ -133,10 +133,20 @@ def amounts(text: str, language: str = "") -> tuple[Amount, ...]:
     def add(what, a, b, written):
         if a is not None and b is not None:
             out.append(Amount(what, round(min(a, b), 6), round(max(a, b), 6), written.strip()))
-    while m := _AMOUNT.search(text, at):
-        if m["b"] and not m["first"] and _PH_BEFORE.search(text[max(0, m.start() - 40):m.start()]):
-            at = m.start("b")                                                # "pH 6.5 and 25 °C": the first number has no unit
-            continue
+    for m in _PH.finditer(text):
+        a, b, end = _number(m["a"], language), _number(m["b"], language) if m["b"] else None, m.end()
+        if m["b"] and m["to"].lower() in ("and", "i") and not _BETWEEN.search(m.group()):         # "pH 6.5 and 25 °C" is no range
+            b, end = None, m.end("a")
+        written = text[m.start():end]
+        if m["b"] and end == m.end() and m["to"] in ("±", "+/-") and None not in (a, b):
+            a, b = a - b, a + b
+        add("pH", a, a if end != m.end() or not m["b"] else b, written)
+        taken.append((m.start(), end))
+    rest = list(text)
+    for start, end in taken:
+        rest[start:end] = " " * (end - start)                  # a pH value is not half of the next amount
+    rest = "".join(rest)
+    while m := _AMOUNT.search(rest, at):
         what, scale = scale_of(m["unit"])
         a, b, first, end = _number(m["a"], language), m["b"] and _number(m["b"], language), m["first"], m.end()
         if m["b"] is None:
@@ -152,11 +162,6 @@ def amounts(text: str, language: str = "") -> tuple[Amount, ...]:
                 add(what, (scale_of(first)[1] if first and first != "°" else scale)(a), scale(b), m.group())
         taken.append((m.start(), end))
         at = end
-    for m in _PH.finditer(text):
-        a, b = _number(m["a"], language), _number(m["b"], language) if m["b"] else None
-        if m["to"] in ("±", "+/-") and None not in (a, b):
-            a, b = a - b, a + b
-        add("pH", a, a if m["b"] is None else b, m.group())
     out += [Amount("year", float(m[1]), float(m[1]), m[1]) for m in _YEAR.finditer(text) if not any(a <= m.start() < b for a, b in taken)]
     return tuple(out)
 
