@@ -245,14 +245,15 @@ def build_snapshot(telemetry: Optional[Mapping] = None, registry=None, events: O
                    live_after_seconds: float = LIVE_AFTER_SECONDS,
                    stale_after_seconds: float = STALE_AFTER_SECONDS, operation: Optional[Mapping] = None,
                    health: Optional[Mapping] = None, handoff: Optional[Mapping] = None,
-                   worker_context: Optional[Mapping[str, Mapping]] = None) -> Dict[str, Any]:
+                   worker_context: Optional[Mapping[str, Mapping]] = None,
+                   orchestration: Optional[Mapping] = None) -> Dict[str, Any]:
     """Build the Orbit snapshot. Pure: reads its arguments only. `telemetry` is the dict from
     `dev_supervisor.telemetry.snapshot()`; `registry` a `WorkerRegistry`; `events` the supervisor event list;
     `branch_pr` an optional {"branch": Evidence, "pr": Evidence} supplied by a caller that really observed them.
     New optional inputs (a missing one yields an explicit UNAVAILABLE section, never an empty success):
     `operation` = the dict from `autonomy.compute_items`; `health` = {lock_alive, last_tick_at, last_event_kind}
     of Evidence; `handoff` = {latest_id, verified, created_at} of Evidence; `worker_context` = worker_id ->
-    {tokens, window, ratio, level} of Evidence."""
+    {tokens, window, ratio, level} of Evidence; `orchestration` = the state document of `dev_supervisor.orchestrate`."""
     kw = {"live_after": live_after_seconds, "stale_after": stale_after_seconds}
     n = _now(now)
     events = list(events or [])
@@ -295,6 +296,7 @@ def build_snapshot(telemetry: Optional[Mapping] = None, registry=None, events: O
     snap["supervisor_health"] = _group(health, HEALTH_KEYS, "supervisor health not supplied", "state_store", n, kw)
     snap["handoff"] = _group(handoff, HANDOFF_KEYS, "handoff state not supplied", "handoff", n, kw)
     snap["overall_freshness"] = _worst(_walk_fields(snap))
+    snap["orchestration"] = _orchestration(orchestration, registry, n, stale_after_seconds)
     return json.loads(json.dumps(snap, default=str))
 
 
@@ -347,6 +349,31 @@ def _operation(op: Optional[Mapping], now, kw) -> Dict[str, Any]:
         idle = _unavail("no idle reason computed", "autonomy", now, **kw)
     return {"actionable": items, "others_waiting": others, "blocked": blocked, "idle_reason": idle,
             "warnings": [str(w) for w in op.get("warnings") or []], "fingerprint": str(op.get("fingerprint") or "")}
+
+
+def _orchestration(doc: Optional[Mapping], registry, now: datetime, stale_after: float) -> Dict[str, Any]:
+    """The worker cycle driver (T-DEV-079). `data_state` says what the rest is worth: `live` (written recently by the
+    production driver), `stale` (old), `simulated` (written by a test or demonstration) or `unavailable` (no record). It
+    does not count in `overall_freshness`: the driver is optional."""
+    from .workers import WorkerStatus
+    doc = doc if isinstance(doc, Mapping) and isinstance(doc.get("tasks"), Mapping) else None
+    t = parse_ts(str(doc.get("updated") or "")) if doc else None
+    age = max(0.0, (now - t).total_seconds()) if t else None
+    state = ("unavailable" if doc is None else "simulated" if doc.get("mode") != "live" else
+             "live" if age is not None and age <= stale_after else "stale")
+    tasks = list(doc["tasks"].values()) if doc else []
+    stages = {e["task_id"]: e["stage"] for e in tasks}
+    return {"data_state": state, "updated": doc.get("updated") if doc else None, "age_seconds": round(age, 1) if age is not None else None,
+            "limits": dict(doc.get("limits") or {}) if doc else {},
+            "active_workers": [{"worker_id": w.worker_id, "task_id": w.task_id, "status": w.status, "route": f"{w.provider}/{w.model}",
+                                "stage": stages.get(w.task_id)}
+                               for w in (registry.list(WorkerStatus.ACTIVE) if registry is not None else [])],
+            "queue": list(doc.get("queue") or []) if doc else [], "queue_error": doc.get("queue_error") or "" if doc else "",
+            "waiting": [{"task_id": e["task_id"], "stage": e["stage"], "reason": e.get("blocked_reason") if e["stage"] == "BLOCKED" else e["waiting"]}
+                        for e in tasks if e["stage"] != "DONE" and (e.get("waiting") or e["stage"] == "BLOCKED")],
+            "reviews": [{k: r.get(k) for k in ("at", "task_id", "diff", "verdict", "reviewer")} for r in (doc.get("reviews") or [])[-MAX_EVENTS:]] if doc else [],
+            "recovery_attempts": list(doc.get("recoveries") or [])[-MAX_EVENTS:] if doc else [],
+            "last_successful_cycle": doc.get("last_success") if doc else None}
 
 
 def health_from_store(store, events: List[Mapping], now: datetime, pid_alive=None) -> Dict[str, Evidence]:
@@ -482,8 +509,12 @@ def build_full_snapshot(state_dir=None, repo=None, sessions_dir=None, projects_d
         except Exception as e:  # noqa: BLE001
             op = {"items": [], "blocked": [], "others_waiting_review": [], "fingerprint": "",
                   "warnings": ["operation picture failed (%s)" % e.__class__.__name__]}
-    health = handoff = wctx = main_id = None
+    health = handoff = wctx = main_id = orch = None
     if store is not None:
+        try:
+            orch = store.read("orchestrate", default=None)
+        except Exception:  # noqa: BLE001
+            orch = None
         health = health_from_store(store, events, n, pid_alive)
         handoff = handoff_from_store(store, events, n)
         try:
@@ -493,7 +524,7 @@ def build_full_snapshot(state_dir=None, repo=None, sessions_dir=None, projects_d
         if reg is not None:
             wctx = worker_contexts(reg, projects, None)
     return build_snapshot(tele, reg, events, main_session_id=main_id, now=n, operation=op, health=health,
-                          handoff=handoff, worker_context=wctx)
+                          handoff=handoff, worker_context=wctx, orchestration=orch)
 
 
 def load_inputs(directory=None, sessions_dir=None, projects_dir=None, now=None):

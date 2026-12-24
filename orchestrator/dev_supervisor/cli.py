@@ -48,7 +48,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, TextIO, Tuple
 
 from . import autonomy, compaction, config as config_mod, context_monitor, guard_loop, handoff, main_host, replacement, routing, telemetry
 from . import authority, dispatch_routing, github_log, model_allocation, omniroute, provider_env, resolve_discovery, session_policy
-from . import worker_tests
+from . import orchestrate, worker_tests
 from .config import Config, ConfigError
 from .evidence import Evidence, unavailable
 from .launch import (MAIN_ROLE, InteractiveMainLauncher, LaunchError, MainProfile, NewConsoleTerminal,
@@ -1746,14 +1746,66 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--pressure", type=float)
     p.add_argument("--failures", type=int, default=0)
     p.add_argument("--validation-failed", action="store_true")
+    p = add("orchestrate", "worker cycle driver: show the next steps and why (--yes: run it)")
+    p.add_argument("--yes", action="store_true")
+    p.add_argument("--max-steps", type=int, default=None, help="stop after N steps")
+    p.add_argument("--unblock", default=None, metavar="TASK", help="with --yes and --reason: try a BLOCKED task again")
+    p.add_argument("--reason", default="")
     add("doctor", "environment checks")
     p = add("config", "effective configuration")
     p.add_argument("--example", action="store_true", help="print the template with placeholders")
     return ap
 
 
+def cmd_orchestrate(svc: Services, a: argparse.Namespace) -> int:
+    """The worker cycle driver (T-DEV-079, WORKER_CYCLE.md). Without --yes: what it would do next and why, nothing else."""
+    cfg = svc.config
+    root, limits = _repo_root(cfg), cfg.worker_limits(svc.env)
+    if not a.yes:
+        try:
+            plan = orchestrate.Orchestrator(root, None, None, store=svc.store(create=False), limits=limits, clock=svc.clock).plan()
+        except (RuntimeError, OSError, ValueError) as e:
+            _print(svc, {"ok": False, "error": str(e)}, a.json, f"refused: {e}")
+            return EXIT_FAIL
+        lines = [f"dry run; limits: {limits[0]} worker(s), {limits[1]} per route; recorded state: {plan['mode'] or 'none'}"]
+        lines += [f"  {g['task_id']} {g['stage']}: {g['next']}" + (f" ({g['why']})" if g["why"] else "") for g in plan["in_progress"]]
+        lines += [f"  {t}: would be selected now" for t in plan["would_select"]]
+        lines += [f"  {q['task_id']} waits: {'; '.join(q['reasons'])}" for q in plan["queue"]]
+        _print(svc, {"ok": True, "dry_run": True, **plan}, a.json, "\n".join(lines if len(lines) > 1 else lines + ["  nothing to do"]))
+        return EXIT_OK
+    store = svc.store()
+    try:
+        loop = SupervisorLoop(svc, store)
+    except LockHeldError as e:
+        svc.out.write(f"refused: {e} (a supervisor loop is already running; stop it first, this command replaces it)\n")
+        return EXIT_FAIL
+    try:
+        orch = orchestrate.Orchestrator(root, loop.sup, orchestrate.live_ports(root, cfg.state_directory(svc.env)), limits=limits,
+                                        base_env=svc.env)
+        if a.unblock:
+            svc.out.write(orch.unblock(a.unblock, a.reason) + "\n")
+            return EXIT_OK
+        while True:
+            loop.ticks += 1
+            loop.process_requests()                    # assign, restart and retire requests still work
+            for line in orch.step():
+                svc.out.write(line + "\n")
+            loop.write_heartbeat(loop.main_alive(read_main(store)), read_main(store).get("session_id"), len(loop.sup.registry.list()))
+            if a.max_steps is not None and loop.ticks >= a.max_steps:
+                return EXIT_OK
+            svc.sleep(float(cfg.poll_interval_s))
+    except RuntimeError as e:
+        svc.out.write(f"refused: {e}\n")
+        return EXIT_FAIL
+    except KeyboardInterrupt:
+        svc.out.write("interrupted; the driver stopped (workers keep running, the next run continues from the recorded state)\n")
+        return EXIT_OK
+    finally:
+        loop.close()
+
+
 COMMANDS: Dict[str, Callable[[Services, argparse.Namespace], int]] = {
-    "start": cmd_start, "main-host": cmd_main_host, "status": cmd_status, "workers": cmd_workers, "assign": cmd_assign, "restart": cmd_restart, "retire": cmd_retire, "handoff": cmd_handoff,
+    "start": cmd_start, "main-host": cmd_main_host, "status": cmd_status, "workers": cmd_workers, "assign": cmd_assign, "restart": cmd_restart, "retire": cmd_retire, "orchestrate": cmd_orchestrate, "handoff": cmd_handoff,
     "compact-check": cmd_compact_check, "replace": cmd_replace, "report": cmd_report, "snapshot": cmd_snapshot,
     "route": cmd_route, "doctor": cmd_doctor, "config": cmd_config,
 }
