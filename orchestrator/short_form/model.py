@@ -25,8 +25,10 @@ class ShortsConfig:
     handle_before_s: float = 0.10           # extra picture and room tone, never reaching into neighbouring speech
     handle_after_s: float = 0.25
     captions: bool = True
-    max_caption_chars: int = 15             # one line clear of the right-hand controls of all three platforms
-    min_caption_s: float = 0.6
+    max_caption_chars: int = 15             # hard limit: one line clear of the right-hand controls of all three platforms
+    min_caption_s: float = 0.6              # a wish: fast speech gives shorter captions, never longer lines
+    max_pause_s: float = 0.7                # a longer pause in measured quiet is shortened (only with `quiet`)
+    kept_pause_s: float = 0.35
     hook_title: bool = False                # show the concept's label as a title at the start
     hook_title_s: float = 2.5
     max_subject_travel: float = 0.10        # part of the source width the subject may move within one framing
@@ -42,7 +44,7 @@ class ShortsConfig:
               and 0 <= self.max_promotional_share < 0.5 and self.handle_before_s >= 0 and self.handle_after_s >= 0
               and self.max_caption_chars >= 1 and self.min_caption_s > 0 and self.hook_title_s > 0
               and 0 < self.assumed_subject_width <= 1 and 0 <= self.max_subject_travel <= 1
-              and self.min_pause_s > 0 and self.min_framing_s >= 0 and self.width >= 16 and self.height > self.width)
+              and 0 <= self.kept_pause_s < self.max_pause_s and self.min_pause_s > 0 and self.min_framing_s >= 0 and self.width >= 16 and self.height > self.width)
         if not ok:
             raise ValueError("ShortsConfig has a value outside its range (promotional share must stay below 0.5, "
                              "the frame must be vertical)")

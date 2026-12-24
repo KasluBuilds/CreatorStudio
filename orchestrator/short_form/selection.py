@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import difflib
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from typing import Any, Mapping, Sequence
 
@@ -19,6 +19,7 @@ from .model import Reason, ShortsConfig
 
 ALIGN_FRAMES = 2            # brief seconds and transcript frames may round differently by this much
 RUN_ON_S = 1.0              # speech this soon after an unfinished sentence probably continues it
+MIN_CUT_S = 0.2             # a pause is not cut for less than this: the picture jump would cost more than it gains
 NEAR_DUPLICATE = 0.8        # share of equal words above which two shorts say the same thing
 LATE_HOOK_S = 3.0
 
@@ -33,6 +34,7 @@ class Entry:
     end: int
     text: str
     word_starts: tuple[int, ...] | None = None      # one frame per word of `text.split()`, if the transcript has them
+    speaker: str | None = None                      # only if the transcript row names one
 
 
 @dataclass(frozen=True)
@@ -54,6 +56,24 @@ class Span:
     speech_start: int
     speech_end: int
     entries: tuple[Entry, ...]
+    removed: tuple[tuple[int, int], ...] = ()       # silence inside the span that is left out, in order
+
+    @property
+    def frames(self) -> int:
+        return self.at(self.end)
+
+    def at(self, frame: int) -> int:
+        """Frames of the short between the start of the span and source frame `frame`."""
+        return frame - self.start - sum(max(0, min(b, frame) - a) for a, b in self.removed if a < frame)
+
+    def pauses(self, min_frames: int) -> list[tuple[int, int]]:
+        """The stretches of at least `min_frames` between the transcript entries in which none of them speaks."""
+        out, reach = [], self.speech_start
+        for e in self.entries:
+            if e.start - reach >= min_frames:
+                out.append((reach, e.start))
+            reach = max(reach, e.end)
+        return out
 
 
 @dataclass
@@ -72,7 +92,7 @@ class Candidate:
 
     @property
     def frames(self) -> int:
-        return sum(s.end - s.start for s in self.spans)
+        return sum(s.frames for s in self.spans)
 
     @property
     def words(self) -> list[str]:
@@ -100,20 +120,19 @@ def _ending(text: str) -> str:
 
 
 def sentence_state(entries: Sequence[Entry], first: int, last: int, rate: FrameRate) -> tuple[str, str]:
-    """State of both borders of `entries[first..last]`: 'complete', 'cut' or 'unknown'."""
+    """State of both borders of `entries[first..last]`: 'complete', 'cut' or 'unknown'.
+
+    In a transcript with punctuation an opening whose previous sentence has no end is 'cut' even after a pause or with
+    a capital letter: "Nobody would ever say that" / "Croatia has terrible workshops" must not start at "Croatia"."""
     if not any(_ending(e.text) == "complete" for e in entries):
         return "unknown", "unknown"         # this transcript has no usable punctuation
     near = RUN_ON_S * float(rate.value)
-    opening = entries[first].text.lstrip(" \"'([\u00bb\u201e\u201c")
-    lower = opening[:1].islower()
-    if first == 0:
-        start = "unknown" if lower else "complete"
-    elif _ending(entries[first - 1].text) == "complete":
-        start = "complete"
-    elif lower and entries[first].start - entries[first - 1].end <= near:
-        start = "cut"
+    before = next((e for e in reversed(entries[:first]) if _SOUND_NOTE.sub(" ", e.text).strip()), None)
+    if before is None:                      # nothing was said before it, so nothing can be cut off
+        opening = entries[first].text.lstrip(" \"'([\u00bb\u201e\u201c")
+        start = "unknown" if opening[:1].islower() else "complete"
     else:
-        start = "unknown"
+        start = "complete" if _ending(before.text) == "complete" else "cut"
     end = _ending(entries[last].text)
     if end == "open":
         runs_on = last + 1 < len(entries) and entries[last + 1].start - entries[last].end <= near
@@ -125,6 +144,45 @@ def sentence_state(entries: Sequence[Entry], first: int, last: int, rate: FrameR
 
 def _norm(text: str) -> str:
     return " ".join(text.casefold().split())
+
+
+def _segment_frames(segment_id: str, rate: FrameRate) -> tuple[int, int]:
+    """Frames of a brief segment. Its id is `<source>@<start>-<end>` in seconds (creative_director.inputs.Segment)."""
+    a, b = segment_id.rpartition("@")[2].split("-")
+    return seconds_to_frames(Fraction(a), rate, "floor"), seconds_to_frames(Fraction(b), rate, "ceil")
+
+
+def _same_segments(ids: Sequence[str], entries: Sequence[Entry], rate: FrameRate) -> str | None:
+    """None if the transcript entries are exactly the segments the brief was made from, else what differs."""
+    try:
+        wanted = [_segment_frames(i, rate) for i in ids]
+    except (ValueError, ArithmeticError):
+        return "the brief's segment ids carry no times"
+    if len(wanted) != len(entries):
+        return f"the brief knows {len(wanted)} segment(s) there, the transcript has {len(entries)}"
+    for sid, (a, b), e in zip(ids, wanted, entries):
+        if abs(a - e.start) > ALIGN_FRAMES or abs(b - e.end) > ALIGN_FRAMES:
+            return f"segment {sid} has other times in the transcript"
+    return None
+
+
+def shorten_pauses(span: Span, quiet: Sequence[tuple[int, int]], keep_after: Sequence[int], rate: FrameRate,
+                   cfg: ShortsConfig) -> Span:
+    """Leave out the middle of long pauses, only where no transcript entry speaks AND the sound was measured as quiet.
+
+    `quiet` is disjoint and in source frames; `keep_after` are the ends of moments whose following beat the brief wants
+    to keep."""
+    kept = to_frames(cfg.kept_pause_s, rate, "ceil")
+    least = max(1, to_frames(MIN_CUT_S, rate, "ceil"))
+    out = []
+    for a, b in span.pauses(to_frames(cfg.max_pause_s, rate, "floor") + 1):
+        if any(abs(a - k) <= ALIGN_FRAMES for k in keep_after):
+            continue
+        inner = (a + kept // 2, b - (kept - kept // 2))
+        cut = max(((max(inner[0], q0), min(inner[1], q1)) for q0, q1 in quiet), key=lambda c: c[1] - c[0], default=(0, 0))
+        if cut[1] - cut[0] >= least:
+            out.append(cut)
+    return replace(span, removed=tuple(out))
 
 
 def resolve_span(ref: Mapping[str, Any], entries: Sequence[Entry], source: Source, cfg: ShortsConfig,
@@ -147,6 +205,11 @@ def resolve_span(ref: Mapping[str, Any], entries: Sequence[Entry], source: Sourc
     s0, s1 = entries[first].start, max(entries[i].end for i in inside)
     if abs(s0 - a) > ALIGN_FRAMES or abs(s1 - b) > ALIGN_FRAMES:
         reasons.append(Reason("TRANSCRIPT_MISMATCH", f"the range {label} does not match whole transcript segments"))
+        return None, ("unknown", "unknown")
+    difference = _same_segments(ref["segment_ids"], [entries[i] for i in inside], rate)
+    if difference:
+        reasons.append(Reason("TRANSCRIPT_MISMATCH", f"in the range {label}, {difference}; the brief was made from another "
+                                                     "version"))
         return None, ("unknown", "unknown")
     if s1 > source.duration_frames:
         reasons.append(Reason("RANGE_OUT_OF_SOURCE", f"the range {label} ends after the source's last frame"))
@@ -178,6 +241,36 @@ def _check_attribution(concept, moments: Sequence[Mapping[str, Any]], reasons: l
         return "refused"
     covered = {i for m in touching for i in m["ref"]["segment_ids"]}
     return "every segment is a creator moment" if ids <= covered else "creator moments, and no warning in the brief"
+
+
+def _check_words(concept, by_id: Mapping[str, Mapping[str, Any]], spans: Sequence[Span], known, creators,
+                 reasons: list[Reason], flags: list[Reason]) -> None:
+    """Every segment's words and voice against what the brief was made from.
+
+    A brief quotes only its moments. The words of the segments between them can only be compared if the caller supplies
+    the material; otherwise that gap is a flag."""
+    ids = [i for r in concept["ranges"] for i in r["segment_ids"]]
+    entry = dict(zip(ids, (e for s in spans for e in s.entries)))       # resolve_span made sure that they correspond
+    for sid, e in entry.items():
+        if e.speaker is not None and e.speaker not in creators:
+            reasons.append(Reason("NOT_CREATOR_SPEECH", f"the transcript names {e.speaker!r} as the speaker of {sid}"))
+        elif known is not None and sid in known and known[sid][1] not in creators:
+            reasons.append(Reason("NOT_CREATOR_SPEECH", f"the material names {known[sid][1]!r} as the speaker of {sid}"))
+    quoted: set[str] = set()
+    wrong: list[str] = []
+    for mid in concept["moment_ids"]:
+        own = by_id[mid]["ref"]["segment_ids"]
+        quoted.update(own)
+        if _norm(" ".join(entry[i].text for i in own if i in entry)) != _norm(by_id[mid]["excerpt"]):
+            wrong.append(f"moment {mid}")
+    if known is not None:
+        wrong += [f"segment {i}" for i, e in entry.items() if i not in known or _norm(known[i][0]) != _norm(e.text)]
+    elif set(ids) - quoted:
+        flags.append(Reason("WORDS_NOT_CONFIRMED", f"the brief does not quote {len(set(ids) - quoted)} of {len(ids)} segments, "
+                                                   "so changed words there would not be noticed (pass `material`)"))
+    if wrong:
+        reasons.append(Reason("TRANSCRIPT_MISMATCH", f"the words of {', '.join(wrong)} differ from this transcript; the "
+                                                     "brief was made from another version"))
 
 
 def _platform_fit(cfg: ShortsConfig, seconds: Fraction, rate: FrameRate) -> list[dict[str, Any]]:
@@ -213,7 +306,9 @@ def _score(cfg, concept, hook_at: float | None, assessment: str, seconds: float)
 
 
 def evaluate(concept: Mapping[str, Any], moments: Sequence[Mapping[str, Any]], sources: Mapping[str, Source],
-             transcript: Mapping[str, Sequence[Entry]], cfg: ShortsConfig) -> tuple[Candidate | None, list[Reason]]:
+             transcript: Mapping[str, Sequence[Entry]], cfg: ShortsConfig, quiet: Mapping[str, Sequence[tuple[int, int]]],
+             known: Mapping[str, tuple[str, str | None]] | None, creators: frozenset[str]) -> tuple[Candidate | None, list[Reason]]:
+    """`known`: segment id -> (text, speaker) of the material the brief was made from, if the caller supplied it."""
     reasons: list[Reason] = []
     flags: list[Reason] = []
     by_id = {m["moment_id"]: m for m in moments}
@@ -253,8 +348,8 @@ def evaluate(concept: Mapping[str, Any], moments: Sequence[Mapping[str, Any]], s
             continue
         if "cut" in state:
             where = " and ".join(n for n, s in zip(("start", "end"), state) if s == "cut")
-            reasons.append(Reason("SENTENCE_CUT", f"the {where} of {ref['start_s']:g}-{ref['end_s']:g} s falls inside a "
-                                                  "sentence"))
+            reasons.append(Reason("SENTENCE_CUT", f"the {where} of {ref['start_s']:g}-{ref['end_s']:g} s is, or may be, "
+                                                  "inside a sentence"))
         if spans and span.start < spans[-1].end:            # both handles reach into the same pause
             span = Span(spans[-1].end, span.end, span.speech_start, span.speech_end, span.entries)
         spans.append(span)
@@ -263,16 +358,15 @@ def evaluate(concept: Mapping[str, Any], moments: Sequence[Mapping[str, Any]], s
     if any("unknown" in s for s in states):
         flags.append(Reason("SENTENCE_UNKNOWN", "the punctuation does not show whether the clip starts and ends with "
                                                 "whole sentences"))
-    spoken = _norm(" ".join(e.text for s in spans for e in s.entries))
-    for mid in concept["moment_ids"]:
-        if _norm(by_id[mid]["excerpt"]) not in spoken:
-            reasons.append(Reason("TRANSCRIPT_MISMATCH", f"the words of moment {mid} are not in this transcript; the "
-                                                         "brief was made from another version"))
+    _check_words(concept, by_id, spans, known, creators, reasons, flags)
     if assessment != "dependency_detected" and depends_on_context(spans[0].entries[0].text):
         reasons.append(Reason("CONTEXT_DEPENDENCY", "the first words refer to something said earlier (word list)"))
 
     # -- length
-    frames = sum(s.end - s.start for s in spans)
+    ends = [to_frames(by_id[m]["ref"]["end_s"], source.rate, "ceil") for m in by_id
+            if any(note.startswith(f"{m}:") for note in concept["preserve"])]
+    spans = [shorten_pauses(s, quiet.get(source.source_id, ()), ends, source.rate, cfg) for s in spans]
+    frames = sum(s.frames for s in spans)
     seconds = Fraction(frames) / source.rate.value
     fits = _platform_fit(cfg, seconds, source.rate)
     if seconds < exact(cfg.min_duration_s):
@@ -304,10 +398,14 @@ def evaluate(concept: Mapping[str, Any], moments: Sequence[Mapping[str, Any]], s
         frame, done = to_frames(moment["ref"]["start_s"], source.rate, "floor"), 0
         for s in spans:
             if s.start - ALIGN_FRAMES <= frame < s.end:
-                return round(float((done + max(0, frame - s.start)) / source.rate.value), 3)
-            done += s.end - s.start
+                return round(float((done + s.at(max(s.start, frame))) / source.rate.value), 3)
+            done += s.frames
         return None
 
+    shortened = [{"source_from_frame": a, "source_to_frame": b, "removed_s": round(float((b - a) / source.rate.value), 3)}
+                 for s in spans for a, b in s.removed]
+    if shortened:
+        flags.append(Reason("PAUSE_SHORTENED", f"{len(shortened)} silent pause(s) cut down; the picture jumps there"))
     hook_at = at(hook)
     if hook is not None and (hook_at is None or hook_at > LATE_HOOK_S):
         flags.append(Reason("LATE_HOOK", "the hook does not come in the first seconds"))
@@ -326,6 +424,7 @@ def evaluate(concept: Mapping[str, Any], moments: Sequence[Mapping[str, Any]], s
         "duration": {"frames": frames, "seconds": round(float(seconds), 3),
                      "platforms": {f["platform"]: f["ok"] for f in fits}},
         "jumps": jumps,
+        "pauses_shortened": shortened,
         "promotes_long_form": concept["promotes_long_form"],
     }
     return Candidate(concept, source, tuple(spans), score, checks, fits, flags), []
