@@ -1,5 +1,6 @@
 """Offline tests of the production runner (T-PRD-001): order, resuming, stopping and settings. The stage handlers are replaced
 here; tests/test_production_e2e.py runs the real ones on generated media."""
+import dataclasses
 import io
 import json
 import sys
@@ -326,6 +327,93 @@ class SpeechEngineTests(RunnerCase):
                 self.choose(*files, **settings)
             self.assertEqual(cm.exception.code, "NO_SPEECH_ENGINE")
         self.assertIsNone(self.choose()[0])
+
+
+
+class NewInputTests(RunnerCase):
+    """Sources that are read, an outline from before filming, and settings from earlier feedback."""
+    Q = "Which temperature do oyster mushrooms need for fruiting?"
+    SAID = [{"source_id": "s", "start_s": 3.0, "end_s": 6.0, "text": "The temperature for fruiting was 18 degrees.", "speaker": "creator"}]
+
+    def ctx(self, stage, services=None, **settings):
+        return Context(self.project, ProductionConfig(**settings), services or Services(), stage)
+
+    def research(self, pages):
+        from research_providers import ResearchReport
+        from source_reading import Answer, Web
+        source = {"url": "https://a.org/1", "title": "A"}
+        fields = {x.name: () for x in dataclasses.fields(ResearchReport)}
+        report = ResearchReport(**{**fields, "status": "ok", "topic": "oyster mushrooms", "searches_planned": 1, "requests": 1, "cache_hits": 0,
+                                   "budget_exhausted": False, "sources": (source, {"url": "https://b.org/1", "title": "B"})})
+        net = mock.Mock()
+        net.get = lambda url, headers, *, timeout_s, max_bytes: Answer(200, {"content-type": "text/plain"}, pages[url].encode()) if url in pages else Answer(404)
+        for s in STAGE_IDS[:STAGE_IDS.index("research")]:
+            self.behaviour[s] = None
+        self.behaviour["research"] = stages.research
+        config.save(self.project.dir, ProductionConfig(research_topic="oyster mushrooms", research_questions=(self.Q,)))
+        with mock.patch("research_providers.build_packet", return_value=({"facts": []}, report)):
+            res = run(self.project, until="research", services=Services(source_web=lambda: Web(net, sleep=lambda s: None)))
+        self.assertEqual(res.status, "stopped", res)
+        return self.project.load_state()["stages"]["research"]["summary"], json.loads((self.project.dir / stages.RESEARCH).read_text(encoding="utf-8"))
+
+    def test_sources_are_read_and_their_words_reach_the_story_unverified(self):
+        from creative_director.inputs import ResearchContext
+        fill = "This page is about growing mushrooms at home in a bucket and was written for a test only, nothing more than that. "
+        summary, packet = self.research({"https://a.org/1": fill + "Oyster mushrooms need a fruiting temperature of 15 to 20 °C.",
+                                         "https://b.org/1": fill + "The fruiting temperature of oyster mushrooms is 25 to 30 °C."})
+        self.assertIn("2 read, 2 quote(s) taken; nobody has checked them", summary)
+        self.assertEqual({x["status"] for x in packet["facts"]}, {"unverified"})
+        self.assertTrue(ResearchContext.from_packet(packet).usable)
+        self.assertIn("sources differ", self.project.log.jsonl.read_text(encoding="utf-8"))
+
+    def test_when_nothing_can_be_read_the_found_sources_remain(self):
+        summary, packet = self.research({})
+        self.assertIn("2 source(s) found, 0 read, 0 quote(s)", summary)
+        self.assertEqual(packet, {"facts": []})
+
+    def test_an_outline_is_compared_and_never_changes_anything(self):
+        from outline import build_outline
+        o, _ = build_outline("oyster mushrooms", [self.Q, "What does a kilogram cost?"], language="en")
+        path = self.root / "outline.json"
+        path.write_text(json.dumps(o.to_dict()), encoding="utf-8")
+        ctx = self.ctx("creative_plan", outline=str(path))
+        with mock.patch("production.stages.M.segments", return_value=self.SAID):
+            stages._compare_outline(ctx)
+            self.assertEqual([r["state"] for r in ctx.read_json(stages.COVERAGE)][1:3], ["covered", "missing"])
+            self.assertIn("planned but not found", self.project.log.jsonl.read_text(encoding="utf-8"))
+            path.write_text("{}", encoding="utf-8")
+            with self.assertRaises(NeedsInput):
+                stages._compare_outline(ctx)
+
+    def test_feedback_sets_what_the_project_leaves_open(self):
+        from creator_preferences import Store
+        folder = self.root / "prefs"
+        store = Store(folder)
+        for aspect, value in (("captions", True), ("pauses", 0.35), ("short_length", 45)):
+            store.add(kind="instruction", project="*", aspect=aspect, value=value, by="human:Ana")
+        got = stages._preferred(self.ctx("plan_validation", preferences=str(folder)), {"editor": {"captions": False}})
+        self.assertEqual(got, {"editor": {"captions": True, "kept_pause_s": 0.35}})
+        got = stages._preferred(self.ctx("plan_validation", preferences=str(folder), captions=False), {"editor": {"captions": False}})
+        self.assertEqual(got["editor"], {"captions": False, "kept_pause_s": 0.35})
+        self.assertEqual(stages._preferred(self.ctx("short_form", preferences=str(folder)), {"shorts": {}}), {"shorts": {"max_duration_s": 45.0}})
+        self.assertEqual(stages._preferred(self.ctx("short_form"), {"shorts": {}}), {"shorts": {}})
+        for bad in (str(self.root / "none"), str(folder)):
+            store.path.write_text("{broken", encoding="utf-8")
+            with self.assertRaises(NeedsInput):
+                stages._preferred(self.ctx("plan_validation", preferences=bad), {"editor": {}})
+
+    def test_new_feedback_plans_the_edit_again(self):
+        from creator_preferences import Store
+        folder = self.root / "prefs"
+        Store(folder).add(kind="instruction", project="*", aspect="music", value=False, by="human:Ana")
+        config.save(self.project.dir, ProductionConfig(preferences=str(folder)))
+        run(self.project)
+        self.calls.clear()
+        run(self.project)
+        self.assertEqual(self.calls, [])
+        Store(folder).add(kind="instruction", project="*", aspect="titles", value=False, by="human:Ana")
+        run(self.project)
+        self.assertEqual(self.calls[0], "plan_validation")
 
 
 if __name__ == "__main__":

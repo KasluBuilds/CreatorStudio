@@ -16,6 +16,7 @@ class Services:
     """External capabilities. The defaults are the real ones; tests and other hosts replace single entries."""
     transcriber: Any = None                     # a media_analysis TranscriptionProvider; None = built from the settings
     research_transport: Any = None              # None = the real https transport
+    source_web: Callable[[], Any] | None = None         # factory of a source_reading.Web; None = the real network
     asset_providers: tuple = ()                 # empty = Wikimedia Commons when external_assets is on
     resolve_adapter: Callable[[], Any] | None = None    # factory; None = the live adapter
 

@@ -29,7 +29,7 @@ class ProductionConfig:
     dialogue_sources: tuple[str, ...] = ()      # media file names that carry the story; empty = every video with sound
     width: int | None = None                    # long-form frame; None = the first dialogue video's size
     height: int | None = None
-    captions: bool = False                      # burn captions into the long-form video (shorts always have them)
+    captions: bool | None = None                # burn captions into the long-form video; None = the learned preference, else no
     shorts: bool = True
     central_idea: str | None = None             # the creator's own statement of what the video is about
     audience: str | None = None
@@ -38,6 +38,8 @@ class ProductionConfig:
     annotations: str | None = None              # JSON file: creative_director Annotation records
     research_topic: str | None = None           # None = no research
     research_questions: tuple[str, ...] = ()
+    outline: str | None = None                  # outline.json written before filming; compared with what was said
+    preferences: str | None = None              # creator_preferences store: settings learned from earlier feedback (read only)
     dna_store: str | None = None                # Creator DNA store directory (read only)
     asset_library: str | None = None            # folder with the creator's own reusable media
     asset_attestations: str | None = None       # JSON file with human rights attestations
@@ -57,7 +59,9 @@ class ProductionConfig:
             v = getattr(self, n)
             if v is not None and (isinstance(v, bool) or not isinstance(v, int) or not 16 <= v <= 16384 or v % 2):
                 raise ConfigError(f"{n} must be an even number of pixels")
-        for n in ("captions", "shorts", "external_assets", "resolve_create_project"):
+        if not isinstance(self.captions, (bool, type(None))):
+            raise ConfigError("captions must be true, false or null")
+        for n in ("shorts", "external_assets", "resolve_create_project"):
             if not isinstance(getattr(self, n), bool):
                 raise ConfigError(f"{n} must be true or false")
         if isinstance(self.max_qc_rounds, bool) or not isinstance(self.max_qc_rounds, int) or not 1 <= self.max_qc_rounds <= 10:

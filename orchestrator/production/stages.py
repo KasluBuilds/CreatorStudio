@@ -5,6 +5,7 @@ the same result after a crash or in a new session. Nothing here edits a transcri
 """
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import shutil
@@ -26,6 +27,7 @@ MANIFEST, PLAN, FINAL_PLAN = "assets/asset_manifest.json", "edit_plans/plan-v1.j
 QC_REVIEW, QC_FINAL = "qc/review_qc.json", "qc/final_qc.json"
 LONG_FORM, CANDIDATE = "final_exports/long_form.mp4", "review_renders/final-candidate.mp4"
 SHORTS_INDEX = "short_form/shorts.json"
+READING, COVERAGE = "research/reading.json", "analysis/outline_coverage.json"
 
 
 # ------------------------------------------------------------------------------------------------------------ helpers
@@ -68,13 +70,32 @@ def _asset_sources(ctx: Context) -> list:
     return manifest_to_sources(ctx.read_json(MANIFEST))
 
 
+def _preferred(ctx: Context, settings: dict) -> dict:
+    """The settings with what the creator said about earlier videos. What is set for this project is never changed."""
+    if not ctx.cfg.preferences:
+        return settings
+    from creator_preferences import PreferenceError, Store, apply, preferences
+    if not Path(ctx.cfg.preferences).is_dir():
+        raise NeedsInput("PREFERENCES_MISSING", "preferences is not a folder", "correct preferences in production.json, or set it to null")
+    try:
+        found = preferences(Store(ctx.cfg.preferences).valid(), ctx.dir.name)
+    except PreferenceError as exc:
+        raise NeedsInput("PREFERENCES_DAMAGED", str(exc), "correct the file named above, or set preferences=null") from exc
+    fixed = ["editor.captions"] if ctx.cfg.captions is not None else []
+    out, changes, left = apply(found, settings, fixed)
+    for target in settings:
+        ctx.write_json(f"edit_plans/preferences-{target}.json", {
+            "changes": [dataclasses.asdict(c) for c in changes if c.target == target], "left_alone": left})
+    return out
+
+
 def _build_edit(ctx: Context, assets, plan_id: str):
     from editor import EditorConfig, build_edit
     inv = M.inventory(ctx.project, ctx.cfg)
     # Word heuristics alone may not decide what the creator said is worth keeping: without marked moments everything stays.
     brief = _brief(ctx)
     marked = any(m.detected_by.startswith("annotation:") for m in brief.moments)
-    config = EditorConfig(captions=ctx.cfg.captions, coverage="brief" if marked else "full")
+    config = EditorConfig(coverage="brief" if marked else "full", **_preferred(ctx, {"editor": {"captions": bool(ctx.cfg.captions)}})["editor"])
     res = build_edit(brief, inv, M.frame_transcript(ctx.project, ctx.cfg, inv), audio=M.quiet_gaps(ctx.project, ctx.cfg),
                      assets=assets, config=config, backend=ctx.cfg.backend, plan_id=plan_id, project_slug=ctx.dir.name)
     if res.plan is None or not res.report.ok:
@@ -204,8 +225,38 @@ def research(ctx: Context) -> StageResult:
                          "run again when the network works, or continue without research: set research_topic=null")
     if report.status != "ok":
         ctx.warn(f"research is {report.status}: {len(report.failures)} search(es) failed")
-    return StageResult((RESEARCH, "research/research_report.json"),
-                       f"{len(report.sources)} source(s) found and not yet read by anyone; no claim is verified")
+    from source_reading import Web, read_sources, to_packet
+    from source_reading.reading import READ
+    web = ctx.services.source_web() if ctx.services.source_web else Web()
+    reading = ctx.op("read-sources", "open the sources that were found", lambda: read_sources(
+        report.to_dict()["sources"], ctx.cfg.research_questions, ctx.path("research/pages/x").parent, topic=ctx.cfg.research_topic, web=web),
+        lambda r: f"{len(r.statements)} quote(s)")
+    ctx.write_json(READING, reading.to_dict())
+    if reading.statements:                       # otherwise the packet of what was found stays: titles, no facts
+        ctx.write_json(RESEARCH, to_packet(reading, audience=ctx.cfg.audience or "", language=ctx.cfg.language or "hr"))
+    if reading.differences:
+        ctx.warn(f"sources differ in {len(reading.differences)} place(s): read both before saying either ({READING})")
+    for q in reading.unanswered:
+        ctx.warn(f"no source that was read answers: {q}")
+    read = sum(s.state == READ for s in reading.sources)
+    return StageResult((RESEARCH, "research/research_report.json", READING),
+                       f"{len(report.sources)} source(s) found, {read} read, {len(reading.statements)} quote(s) taken; nobody has checked them")
+
+
+def _compare_outline(ctx: Context) -> None:
+    """What was planned before filming against what was said. It informs; it never changes the edit."""
+    if not ctx.cfg.outline:
+        return
+    from outline import Outline, OutlineError, compare_with_transcript
+    try:
+        o = Outline.from_dict(json.loads(Path(ctx.cfg.outline).read_text(encoding="utf-8-sig")))
+    except (OSError, ValueError) as exc:           # OutlineError is a ValueError
+        raise NeedsInput("OUTLINE_INVALID", f"{type(exc).__name__}: {exc}", "correct the outline file, or set outline=null") from exc
+    rows = compare_with_transcript(o, M.segments(ctx.project, ctx.cfg))
+    ctx.write_json(COVERAGE, rows)
+    for r in rows:
+        if r["state"] == "missing":
+            ctx.warn(f"planned but not found in the recording: {r['question']}")
 
 
 def creative_plan(ctx: Context) -> StageResult:
@@ -229,6 +280,7 @@ def creative_plan(ctx: Context) -> StageResult:
         ctx.warn(f"the story was planned without a cold open, because the first attempt was inconsistent: {exc}")
         brief = CreativeDirector(DirectorConfig(cold_open_min_position=2.0)).plan(_material(ctx), **kw)
     ctx.write_json(BRIEF, brief.to_dict())
+    _compare_outline(ctx)
     refused = [i.text for i in brief.issues if i.kind == "input_rejected"]
     if refused:
         raise NeedsInput("MARKS_REFUSED", "; ".join(refused),
@@ -456,11 +508,11 @@ def short_form(ctx: Context) -> StageResult:
     """Every short is rendered and checked on its own. One that fails is left out and reported, it does not stop the others."""
     if not ctx.cfg.shorts:
         return StageResult(summary="shorts are switched off for this project", skipped=True)
-    from short_form import derive_shorts
+    from short_form import ShortsConfig, derive_shorts
     inv = M.inventory(ctx.project, ctx.cfg)
     quiet = {k: [(g["start_s"], g["end_s"]) for g in v] for k, v in M.quiet_gaps(ctx.project, ctx.cfg).items()}
     res = derive_shorts(_brief(ctx), inv, _transcript(ctx), backend="local", project_slug=ctx.dir.name, quiet=quiet,
-                        material=_material(ctx))
+                        material=_material(ctx), config=ShortsConfig(**_preferred(ctx, {"shorts": {}})["shorts"]))
     made, failed = [], []
     for s in res.shorts:
         rel = f"short_form/{s.concept_id}"

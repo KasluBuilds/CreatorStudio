@@ -42,7 +42,7 @@ python -B -m production status <slug>
 |---|---|---|
 | ingest | `creator_state` | inventory with hashes |
 | understand | `media_analysis`, `transcription_engines`, `speaker_attribution` | transcript, quiet gaps, shot boundaries, who speaks |
-| research | `research_providers` | sources for `research_topic`; skipped without a topic. Sources are found, not read: no claim is confirmed |
+| research | `research_providers`, `source_reading` | sources for `research_topic`, opened within limits and `robots.txt`; quotes that match `research_questions`, differences between sources, unanswered questions. Every fact stays `unverified`. Skipped without a topic |
 | creative_plan | `creative_director`, `editor` | story brief, draft edit plan, list of asset needs |
 | asset_acquisition | `asset_sources` | manifest of usable assets. Files from outside need a named person's attestation; unmet needs are reported, not faked |
 | plan_validation | `editor`, `edit_plan` | the validated edit plan and the reason for every edit decision |
@@ -63,6 +63,12 @@ python -B -m production status <slug>
 - Without them everything the creator said is kept in recording order, and only measured dead air and exact restarts are removed. Word heuristics alone may not throw speech away.
 - The edges of every recognised line are moved to where the measured sound begins and ends, so a pause that the recogniser counted to a sentence can be shortened. The saved transcript is not changed. A pause or a restart in the middle of a line is only suggested in `REPORT.md`, because there are no word times.
 - Words are never written or reordered inside a sentence. Captions quote the transcript, and the report says how many lines nobody has reviewed.
+
+## Before and after the video
+
+- `outline=<file>` compares the outline written before filming (`outline` package) with the transcript. The report names what was planned and not found. The edit is not changed.
+- `preferences=<folder>` applies what the creator said about earlier videos (`creator_preferences`): pauses, music, titles, captions, length of shorts and more. The report names each changed
+  setting and the feedback behind it. A value set for the project itself, such as `captions=false`, always wins. New feedback plans the edit again at the next run.
 
 ## Pictures from outside
 

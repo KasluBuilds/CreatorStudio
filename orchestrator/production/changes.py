@@ -17,15 +17,20 @@ SUPERSEDED = "superseded"
 # The settings each stage reads. Together they name every setting (test_production checks that).
 READS = {"understand": ("language", "speech_engines", "whisper_model", "transcripts", "dialogue_sources"),
          "research": ("research_topic", "research_questions", "audience"),
-         "creative_plan": ("central_idea", "audience_promise", "judged_by", "annotations", "dna_store", "width", "height"),
+         "creative_plan": ("central_idea", "audience_promise", "judged_by", "annotations", "dna_store", "width", "height", "outline"),
          "asset_acquisition": ("asset_library", "asset_attestations", "external_assets", "private_terms"),
-         "plan_validation": ("captions", "backend"),
+         "plan_validation": ("captions", "backend", "preferences"),
          "resolve_assembly": ("resolve_project", "resolve_create_project", "resolve_output_dir"),
          "review_iteration": ("max_qc_rounds",),
          "short_form": ("shorts",)}
-FILES = ("speech_engines", "transcripts", "annotations", "asset_attestations")
+FILES = ("speech_engines", "transcripts", "annotations", "asset_attestations", "outline", "preferences")
 DELIVERIES = (("long_form_delivery", ("final_exports/long_form.mp4", "final_exports/delivery.json")),
               ("short_form", ("short_form",)), ("completion", ("REPORT.md",)))
+
+
+def _hash(p: Path) -> str | None:
+    p = p / "feedback.jsonl" if p.is_dir() else p              # a preferences store is a folder with this one file
+    return hashlib.sha256(p.read_bytes()).hexdigest() if p.is_file() else None
 
 
 def _print_of(cfg: ProductionConfig, stage: str) -> dict:
@@ -36,7 +41,7 @@ def _print_of(cfg: ProductionConfig, stage: str) -> dict:
         value = data[name]
         if name in FILES and value:
             paths = value.values() if isinstance(value, dict) else value if isinstance(value, list) else [value]
-            value = [value, [hashlib.sha256(Path(p).read_bytes()).hexdigest() if Path(p).is_file() else None for p in paths]]
+            value = [value, [_hash(Path(p)) for p in paths]]
         out[name] = value
     return json.loads(json.dumps(out))
 

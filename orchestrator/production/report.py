@@ -46,6 +46,19 @@ def _check_lines(ctx: Context, state: dict) -> list[str]:
     return out + ["", "Only a person can judge:", ""] + [f"- [ ] {h}" for h in q["human_review"]]
 
 
+def _feedback_lines(ctx: Context, state: dict) -> list[str]:
+    """Which settings came from earlier feedback, and what the creator can answer about this video."""
+    out = []
+    for target in ("editor", "shorts"):
+        p = f"edit_plans/preferences-{target}.json"
+        stage = "plan_validation" if target == "editor" else "short_form"
+        if ctx.cfg.preferences and state["stages"][stage]["status"] == "completed" and (ctx.dir / p).exists():
+            out += [f"- {c['aspect']}: {c['before']} -> {c['after']}, because {c['why']} (feedback {', '.join(c['because'])})" for c in ctx.read_json(p)["changes"]]
+    if out:
+        out = ["", "## Settings that follow your earlier feedback", ""] + out
+    return out + (["", "Tell the system what you think of this video: `python -B -m creator_preferences --store <folder> ask`"] if ctx.cfg.preferences else [])
+
+
 def render_report(ctx: Context) -> str:
     state = ctx.project.load_state()
     built = state["stages"]["resolve_assembly"]["status"] == "completed"       # from the record, not from the settings
@@ -81,5 +94,6 @@ def render_report(ctx: Context) -> str:
     texts = list(dict.fromkeys(f"- {m}" for sid in state["stage_order"] for m in warnings.get(sid, [])))
     if texts:
         lines += ["", "## Needs a look", ""] + texts
+    lines += _feedback_lines(ctx, state)
     lines += ["", "Watch the video before publishing. No automatic check replaces that.", ""]
     return "\n".join(lines)
