@@ -96,6 +96,11 @@ def read_sources(sources: Iterable[Mapping | str], questions: Sequence[str], fol
         except ReadError as exc:
             states.append(SourceState(url[:500], title, FAILED, str(exc)))
             continue
+        except OSError:                                      # the folder cannot be written: that is not the source's fault
+            raise
+        except Exception as exc:  # noqa: BLE001 - one odd page never costs the others
+            states.append(SourceState(url[:500], title, FAILED, f"PAGE_NOT_READABLE: {type(exc).__name__}"))
+            continue
         if page["text_sha256"] in seen:
             states.append(SourceState(url, title, FAILED, f"SAME_TEXT: identical to {seen[page['text_sha256']]}; one origin counts once"))
             continue
@@ -174,7 +179,8 @@ def to_packet(reading: Reading, *, audience: str = "", language: str = "hr", top
         names[s.id] = f"{_site(s.url)} ({s.id})"
         text = sanitize_text(s.quote, 1000)
         b.add_claim(s.id, text, ClaimKind.FACT, cites=[b.cite(ids[s.url], locator=f"characters {s.start}-{s.end} of the stored text", note="quote found by a program; not reviewed")],
-                    caveats=["the source itself words this carefully"] if s.careful else [])
+                    caveats=(["the source itself words this carefully"] if s.careful else []) +
+                    ([] if text == s.quote else ["shortened or changed for safety; the exact words are in the stored page"]))
     for d in reading.differences:
         b.add_uncertainty(Uncertainty(f"Sources differ ({d.what}): {names[d.first]} and {names[d.second]}. {d.note}", UncertaintyKind.DISAGREEMENT, [d.first, d.second]))
     for q in reading.unanswered:

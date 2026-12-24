@@ -1,7 +1,7 @@
 # source_reading
 
 Opens the sources that `research_providers` has found, keeps their text, takes quotes that match the questions, and shows where
-two sources differ. Status: **implemented, unit-tested on made-up pages; two small live runs OBSERVED (below).** Python standard
+two sources differ. Status: **implemented, unit-tested on made-up pages; small live runs OBSERVED (below).** Python standard
 library only. Not used by `production` yet.
 
 **It does not understand anything.** Quotes are chosen by matching words. Every fact in the packet is a quote with its page and
@@ -34,9 +34,10 @@ English question finds nothing on a Croatian page.
 
 - **Network** (`web.py`): https only; the address behind the name must be public and is the one connected to, so a name cannot lead
   into the home network; redirects are checked again; `robots.txt` is respected and an unreadable one means no; 4 MB and 20 s per
-  page, 40 requests and 180 s per run, 1 s between requests to a host (or its `Crawl-delay`, at most 30 s). No cookies, login, proxy
+  request, 40 requests and 180 s per run, 1 s between requests to a host (or its `Crawl-delay`, at most 30 s). No cookies, login, proxy
   or e-mail. Paywalls and refusals are not worked around.
-- **Text** (`extract.py`): menus, scripts, reference lists, footnote numbers and hidden parts are left out; words are not changed. The
+- **Text** (`extract.py`): menus, scripts, reference lists, footnote numbers and parts hidden by an attribute or a well-known class are left out; words are not changed. Rules in a
+  style sheet are not evaluated, so text hidden that way can be read as visible. The
   date is the one the page states. Pages that need JavaScript give `NO_TEXT`.
 - **Statements** (`statements.py`): exact slices of the stored text with position and text hash; `holds()` checks them again. Rare
   words of a question weigh more, so naming the subject is not an answer. Sentences that address software are left out and counted.

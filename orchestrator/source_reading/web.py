@@ -10,11 +10,14 @@ import http.client
 import ipaddress
 import socket
 import ssl
+import threading
 import time
 import urllib.robotparser
 from dataclasses import dataclass, field
 from typing import Callable, Mapping, Protocol
-from urllib.parse import urljoin, urlsplit, urlunsplit
+from urllib.parse import quote, urljoin, urlsplit, urlunsplit
+
+from research.sources import url_problems
 
 USER_AGENT = "CreatorStudio-research/0.1"          # generic on purpose: no e-mail, no person, no project
 MAX_BYTES = 4_000_000
@@ -62,7 +65,12 @@ def check_url(url: str) -> str:
     try:
         ipaddress.ip_address(host)
     except ValueError:
-        return urlunsplit((p.scheme, p.netloc, p.path or "/", p.query, ""))
+        safe = "/%:@!$&'()*+,;=~?[]"
+        url = urlunsplit((p.scheme, p.netloc, quote(p.path, safe) or "/", quote(p.query, safe), ""))
+        problems = url_problems(url)                       # too long, or it carries a key: such an address may not be stored
+        if problems:
+            raise ReadError("URL_NOT_ALLOWED", problems[0][0])
+        return url
     raise ReadError("URL_NOT_ALLOWED", "a bare number address is not a source")
 
 
@@ -73,19 +81,42 @@ def public_address(host: str, resolve: Callable | None = None) -> str:
     except (OSError, UnicodeError):
         raise ReadError("NETWORK_ERROR", "the host name was not found") from None
     addresses = [ipaddress.ip_address(a.split("%")[0]) for a in sorted(found)]
-    if not addresses or not all(a.is_global and not a.is_multicast and not _wrapped_private(a) for a in addresses):
+    if not addresses or not all(a.is_global and not a.is_multicast and (a.version == 4 or a in _PUBLIC_V6) and not _wrapped_private(a) for a in addresses):
         raise ReadError("ADDRESS_NOT_PUBLIC", "the host name leads to an address that is not public")
     return str(next((a for a in addresses if a.version == 4), addresses[0]))
+
+
+_PUBLIC_V6 = ipaddress.ip_network("2000::/3")
 
 
 def _wrapped_private(a) -> bool:
     """IPv6 forms that carry an IPv4 address."""
     if a.version == 4:
         return False
-    inner = a.ipv4_mapped or a.sixtofour or (a.teredo[1] if a.teredo else None)
-    if inner is None and a in ipaddress.ip_network("64:ff9b::/96"):
-        inner = ipaddress.ip_address(int(a) & 0xFFFFFFFF)
+    inner = a.sixtofour or (a.teredo[1] if a.teredo else None)
     return inner is not None and not inner.is_global
+
+
+def within(seconds: float, work: Callable, give_up: Callable[[], None]):
+    """The result of `work()`, or TimeoutError once the time is up, whatever is being waited for. A socket's own timeout starts
+    again with every byte, and looking up a name has none."""
+    box: list = []
+
+    def run():
+        try:
+            box.append((work(), None))
+        except BaseException as exc:  # noqa: BLE001 - handed to the caller
+            box.append((None, exc))
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    thread.join(seconds)
+    if not box:
+        give_up()                                  # the thread ends at its next read
+        raise TimeoutError
+    result, error = box[0]
+    if error is not None:
+        raise error
+    return result
 
 
 class HttpsTransport:
@@ -96,31 +127,41 @@ class HttpsTransport:
         self._tls = ssl.create_default_context()
 
     def get(self, url: str, headers: Mapping[str, str], *, timeout_s: float, max_bytes: int) -> Answer:
-        end = time.monotonic() + timeout_s
         p = urlsplit(url)
         host = p.hostname.encode("idna").decode("ascii")
         conn = http.client.HTTPSConnection(host, 443, timeout=timeout_s, context=self._tls)
-        try:
-            raw = socket.create_connection((public_address(host), 443), timeout=timeout_s)
+        stopped = threading.Event()
+
+        def work() -> Answer:
             try:
-                conn.sock = self._tls.wrap_socket(raw, server_hostname=host)
-            except BaseException:
-                raw.close()
-                raise
-            conn.request("GET", urlunsplit(("", "", p.path or "/", p.query, "")), headers=dict(headers))
-            resp = conn.getresponse()
-            chunks, size = [], 0
-            while resp.status == 200 and size <= max_bytes:
-                if time.monotonic() > end:           # the socket timeout alone would let a slow drip run for ever
-                    raise TimeoutError
-                chunk = resp.read1(65536)
-                if not chunk:
-                    break
-                chunks.append(chunk)
-                size += len(chunk)
-            return Answer(resp.status, {k.lower(): v for k, v in resp.headers.items()}, b"".join(chunks))
-        finally:
-            conn.close()
+                raw = socket.create_connection((public_address(host), 443), timeout=timeout_s)
+                try:
+                    conn.sock = self._tls.wrap_socket(raw, server_hostname=host)
+                except BaseException:
+                    raw.close()
+                    raise
+                conn.request("GET", urlunsplit(("", "", p.path or "/", p.query, "")), headers=dict(headers))
+                resp = conn.getresponse()
+                chunks, size = [], 0
+                while resp.status == 200 and size <= max_bytes and not stopped.is_set():
+                    chunk = resp.read1(65536)
+                    if not chunk:
+                        if resp.length:
+                            raise ReadError("NETWORK_ERROR", "the page arrived incomplete")
+                        break
+                    chunks.append(chunk)
+                    size += len(chunk)
+                return Answer(resp.status, {k.lower(): v for k, v in resp.headers.items()}, b"".join(chunks))
+            finally:
+                conn.close()
+
+        def give_up() -> None:
+            stopped.set()
+            try:
+                socket.socket.shutdown(conn.sock, socket.SHUT_RDWR)     # the plain socket's method: the TLS one is not safe from here
+            except (OSError, TypeError):
+                pass
+        return within(timeout_s, work, give_up)
 
 
 @dataclass(frozen=True)
@@ -141,6 +182,7 @@ class Web:
         self._max_requests, self._deadline = max_requests, clock() + max_seconds
         self._robots: dict[str, urllib.robotparser.RobotFileParser] = {}
         self._not_before: dict[str, float] = {}
+        self._pause: dict[str, float] = {}
         self.requests = 0
 
     def page(self, url: str) -> Page:
@@ -177,7 +219,7 @@ class Web:
                     break
                 target = check_url(urljoin(target, a.headers.get("location") or "x:"))
             if a.status == 200:
-                rules.parse(a.body.decode("utf-8", "replace").splitlines())
+                rules.parse(a.body.decode("utf-8-sig", "replace").splitlines())
             elif 400 <= a.status < 500 and a.status != 429:      # the site has no rules (RFC 9309)
                 rules.allow_all = True
             else:                                                 # rules exist but cannot be read now: stay away
@@ -185,7 +227,8 @@ class Web:
             self._robots[p.netloc] = rules
             delay = rules.crawl_delay(USER_AGENT) if a.status == 200 else None
             if delay:
-                self._not_before[p.hostname] = self._clock() + min(float(delay), MAX_WAIT_S)
+                self._pause[p.hostname] = min(max(float(delay), MIN_INTERVAL_S), MAX_WAIT_S)
+                self._not_before[p.hostname] = self._clock() + self._pause[p.hostname]
         if not rules.can_fetch(USER_AGENT, url):
             raise ReadError("ROBOTS_REFUSED", "the site asks programs not to read this page")
 
@@ -208,7 +251,7 @@ class Web:
             raise
         except Exception as exc:  # noqa: BLE001 - whatever breaks in a transport is one unread source, not a crash
             raise ReadError("NETWORK_ERROR", type(exc).__name__) from None
-        self._not_before[host] = self._clock() + MIN_INTERVAL_S
+        self._not_before[host] = self._clock() + self._pause.get(host, MIN_INTERVAL_S)
         if a.headers.get("content-encoding", "identity").strip().lower() not in ("", "identity"):
             raise ReadError("ENCODING_NOT_ALLOWED", "compressed although nothing compressed was asked for")
         if len(a.body) > limit:

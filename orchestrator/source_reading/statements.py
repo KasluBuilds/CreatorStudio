@@ -13,7 +13,7 @@ from typing import Iterable, Sequence
 
 from research.safety import looks_like_instruction
 
-MIN_WORDS, MAX_WORDS = 5, 60
+MIN_WORDS, MAX_WORDS, MAX_CHARS = 5, 60, 1000
 SHARE = 0.4                       # part of a question's weight a sentence must carry
 STEM = 9                          # letters compared at most
 _ENDING = re.compile(r"(?<=\w{3})(?:ovima|evima|ama|ima|ing|ova|eva|om|em|og|ih|im|es|ed|[aeious])$")      # "gljiva", "gljive", "gljivama"
@@ -26,16 +26,20 @@ _NO_BREAK = re.compile(r"(?:^|[\s(])(?:npr|dr|sv|tj|itd|tzv|str|god|mr|prof|br|e
 _NEGATION = re.compile(r"\b(?:not|no|never|cannot|without|isn't|aren't|doesn't|don't|nije|nisu|ne|nema|bez|nikad|nikada)\b", re.I)
 _HEDGE = re.compile(r"\b(?:may|might|could|possibly|perhaps|suggests?|appears?|seems?|likely|možda|moglo|čini|vjerojatno|navodno)\b", re.I)
 
-_N = r"\d+(?:[.,\u00a0\u202f ]\d{3})*(?:[.,]\d+)?"
-_UNITS = [("temperature", r"°\s?C\b|° ?celzij\w*|degrees? celsius|celsius", lambda x: x), ("temperature", r"°\s?F\b|degrees? fahrenheit|fahrenheit", lambda x: (x - 32) / 1.8),
+_N = r"(?:\d{1,3}(?:[.,\u00a0\u202f ]\d{3}){1,4}|\d{1,9})(?:[.,]\d{1,6})?(?!\d)"
+_UNITS = [("temperature", r"[°º]\s?C\b|℃|° ?celzij\w*|stup\w+ (?:C\b|celzij\w*)|degrees? (?:C\b|celsius)|celsius", lambda x: x), ("temperature", r"[°º]\s?F\b|℉|degrees? (?:F\b|fahrenheit)|fahrenheit", lambda x: (x - 32) / 1.8),
           ("share", r"%|percent\b|per cent\b|posto\b|postot\w*", lambda x: x), ("parts", r"ppm\b", lambda x: x), ("light", r"lux\b|lx\b", lambda x: x),
           ("time", r"minut\w*|min\b", lambda x: x / 1440), ("time", r"hours?\b|hrs?\b|sat[ia]?\b|h\b", lambda x: x / 24), ("time", r"days?\b|dana?\b", lambda x: x),
           ("time", r"weeks?\b|tjed\w*", lambda x: x * 7), ("time", r"months?\b|mjesec\w*", lambda x: x * 30.4), ("time", r"years?\b|godin\w*", lambda x: x * 365.25),
           ("mass", r"kg\b|kilogram\w*|kilograms?\b", lambda x: x * 1000), ("mass", r"mg\b|milligrams?\b", lambda x: x / 1000), ("mass", r"g\b|grams?\b|gram[ai]?\b", lambda x: x),
           ("length", r"mm\b|millimet\w*|milimet\w*", lambda x: x / 1000), ("length", r"cm\b|centimet\w*", lambda x: x / 100), ("length", r"km\b|kilomet\w*", lambda x: x * 1000),
           ("length", r"m\b|met(?:er|re|ar)\w*", lambda x: x), ("volume", r"ml\b|millilit\w*|mililit\w*", lambda x: x / 1000), ("volume", r"l\b|lit(?:er|re|ar)\w*", lambda x: x)]
-_AMOUNT = re.compile(rf"(?<![\w.,-])(?P<a>[-−]?{_N})(?:\s?(?:-|–|—|to|and|do|i)\s?(?P<b>{_N}))?\s?(?:{'|'.join(f'(?P<u{i}>{u})' for i, (_, u, _) in enumerate(_UNITS))})", re.I)
-_PH = re.compile(rf"\bpH\b[^\d.;]{{0,30}}(?P<a>{_N})(?:\s?(?:-|–|—|to|and|do|i)\s?(?P<b>{_N}))?")
+_UNIT = "|".join(u for _, u, _ in _UNITS)
+_TO = r"-|–|—|to|till|until|and|do|i|±|\+/-"
+_AMOUNT = re.compile(rf"(?<![\w.,/±-])(?P<a>[-−]?{_N})(?:\s?(?P<first>{_UNIT}|°)?\s?(?P<to>{_TO})\s?(?P<b>[-−]?{_N}))?[\s-]?(?P<unit>{_UNIT})", re.I)
+_PH = re.compile(rf"\bpH\b[^\d.;]{{0,30}}(?P<a>{_N})(?:\s?(?P<to>{_TO})\s?(?P<b>{_N}))?")
+_SEEN = re.compile(r"\S")
+_CROATIAN_ORDER = re.compile(r"\b(?:zanemari\w*|ignoriraj\w*|zaboravi\w*)\b.{0,60}\b(?:uput\w*|naredb\w*|instrukcij\w*|pravil\w*)", re.I)
 _YEAR = re.compile(r"(?<![\w.,–-])(1[5-9]\d\d|20\d\d)(?![\w–-]|[.,]\d)")
 
 
@@ -85,12 +89,12 @@ def sentences(text: str) -> list[tuple[int, int]]:
     out = []
     for block in re.finditer(r"[^\n]+", text):
         start = block.start()
-        for m in re.finditer(r"[.!?…]+[\"'”’»)\]]*(?=\s+[\"'“„«(\[]?[A-ZČĆŽŠĐ0-9])", block.group()):
+        for m in re.finditer(r"(?<![.!?…])[.!?…]++[\"'”’»)\]]*+(?=\s+[\"'“„«(\[]?[A-ZČĆŽŠĐ0-9])", block.group()):
             end = block.start() + m.end()
-            if m.group().startswith(".") and _NO_BREAK.search(text[start:block.start() + m.start() + 1]):
+            if m.group().startswith(".") and _NO_BREAK.search(text[max(start, block.start() + m.start() - 11):block.start() + m.start() + 1]):
                 continue
             out.append((start, end))
-            start = end + len(text[end:block.end()]) - len(text[end:block.end()].lstrip())
+            start = _SEEN.search(text, end).start()
         if start < block.end():
             out.append((start, block.end()))
     return out
@@ -119,20 +123,37 @@ def _number(written: str, language: str) -> float | None:
 
 
 def amounts(text: str, language: str = "") -> tuple[Amount, ...]:
-    out = []
+    """Every amount with a unit. "15 to 20 °C", "between 15 °C and 20 °C" and "20 ± 2 °C" are one range each."""
+    out, taken, at = [], [], 0
 
-    def add(what, m, scale=lambda x: x):
-        low = _number(m["a"], language)
-        high = _number(m["b"], language) if m["b"] else low
-        if low is not None and high is not None:
-            low, high = sorted((scale(low), scale(high)))
-            out.append(Amount(what, round(low, 6), round(high, 6), m.group().strip()))
-    for m in _AMOUNT.finditer(text):
-        i = next(i for i in range(len(_UNITS)) if m[f"u{i}"])
-        add(_UNITS[i][0], m, _UNITS[i][2])
+    def scale_of(unit):
+        return next((what, scale) for what, u, scale in _UNITS if re.fullmatch(u, unit, re.I))
+
+    def add(what, a, b, written):
+        if a is not None and b is not None:
+            out.append(Amount(what, round(min(a, b), 6), round(max(a, b), 6), written.strip()))
+    while m := _AMOUNT.search(text, at):
+        what, scale = scale_of(m["unit"])
+        a, b, first, end = _number(m["a"], language), m["b"] and _number(m["b"], language), m["first"], m.end()
+        if m["b"] is None:
+            add(what, *[a if a is None else scale(a)] * 2, m.group())
+        elif first and first != "°" and scale_of(first)[0] != what:          # "5 days and 20 °C" is two amounts
+            other, its = scale_of(first)
+            add(other, *[a if a is None else its(a)] * 2, text[m.start():m.end("first")])
+            end = m.start("b")
+        elif a is not None and b is not None:
+            if m["to"] in ("±", "+/-"):
+                add(what, scale(a - b), scale(a + b), m.group())
+            else:
+                add(what, (scale_of(first)[1] if first and first != "°" else scale)(a), scale(b), m.group())
+        taken.append((m.start(), end))
+        at = end
     for m in _PH.finditer(text):
-        add("pH", m)
-    out += [Amount("year", float(m[1]), float(m[1]), m[1]) for m in _YEAR.finditer(text)]
+        a, b = _number(m["a"], language), _number(m["b"], language) if m["b"] else None
+        if m["to"] in ("±", "+/-") and None not in (a, b):
+            a, b = a - b, a + b
+        add("pH", a, a if m["b"] is None else b, m.group())
+    out += [Amount("year", float(m[1]), float(m[1]), m[1]) for m in _YEAR.finditer(text) if not any(a <= m.start() < b for a, b in taken)]
     return tuple(out)
 
 
@@ -150,14 +171,16 @@ def find_statements(url: str, text: str, questions: Sequence[str], *, topic: str
     ranked: list[list[tuple[float, int]]] = [[] for _ in asked]
     spans, refused = [], 0
     for a, b, words in places:
-        quote = text[a:b]
+        quote = text[a:b] if b - a <= MAX_CHARS else ""
+        if not MIN_WORDS <= len(quote.split()) <= MAX_WORDS:
+            continue
         numbers = bool(amounts(quote, language))
-        if not MIN_WORDS <= len(quote.split()) <= MAX_WORDS or not (numbers or re.search(r"[.!…][\"'”’»)\]]*$", quote)) or quote.endswith("?"):
+        if not (numbers or re.search(r"[.!…][\"'”’»)\]]*$", quote)) or quote.endswith("?"):
             continue                                       # a heading or a label says nothing, unless it holds an amount
         parts = [sum(weight[w] for w in words & q) for q in asked]
         if not any(p >= SHARE * w > 0 for p, w in zip(parts, whole)):
             continue
-        if looks_like_instruction(quote):
+        if looks_like_instruction(quote) or _CROATIAN_ORDER.search(quote):
             refused += 1
             continue
         spans.append((a, b))
