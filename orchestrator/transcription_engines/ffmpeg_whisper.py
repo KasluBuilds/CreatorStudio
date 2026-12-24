@@ -334,7 +334,7 @@ def _suspicious(segments: list[TranscriptSegment], quiet: list[tuple[float, floa
     return out
 
 
-def transcribe_wav(provider: FfmpegWhisperProvider, wav_path: str | Path, media_id: str, *,
+def transcribe_wav(provider, wav_path: str | Path, media_id: str, *,
                    language: str | None = None) -> Transcript:
     """Recognise one PCM WAV outside a video project, with the provider's settings written into the provenance."""
     caps = provider.capabilities()
@@ -344,7 +344,7 @@ def transcribe_wav(provider: FfmpegWhisperProvider, wav_path: str | Path, media_
     if not path.is_file():
         raise EngineError("AUDIO_MISSING", f"audio file {path.name!r} was not found")
     duration = _wav_duration(path)
-    if language is None and provider.language != "auto":
+    if language is None and getattr(provider, "language", "auto") != "auto":
         language = provider.language              # so that the provenance names it under "language" too
     return run_transcription(provider, TranscriptionRequest(MediaRef(media_id, str(path), duration_s=duration),
                                                             str(path), language, provider.settings()))

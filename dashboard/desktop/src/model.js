@@ -6,6 +6,8 @@
 // project-wide figures shown on the dashboard are the canonical `computed` block of PROJECT_STATUS.json, copied as is;
 // the recalculation is compared with them and a mismatch is reported instead of silently replacing them.
 
+const { explain } = require('./explain');
+
 const REPO_URL = 'https://github.com/KasluBuilds/CreatorStudio';
 
 // credits in twentieths so every sum is an exact integer (1/4 = 5, 1/2 = 10, 9/10 = 18, 1 = 20)
@@ -404,7 +406,7 @@ function buildModel(snapshot, opts = {}) {
     problems: problems.concat(arr(snapshot.warnings)),
     sync: { fetchedAt, ageMs, stale: ageMs > STALE_AFTER_MS, commit: snapshot.source.commit, shortCommit: snapshot.source.commit.slice(0, 7), commitUrl: commitUrl(snapshot.source.commit),
       repo: snapshot.source.repo, refsVia: snapshot.source.refsVia, latestRelease: snapshot.latestRelease || null },
-    global, weightsNote: str(status.weights_note), baselineDate: isObj(status.baseline) ? str(status.baseline.date) : '',
+    global, progress: explain({ status, milestones: ordered, global, proposals: snapshot.proposals, now }), weightsNote: str(status.weights_note), baselineDate: isObj(status.baseline) ? str(status.baseline.date) : '',
     milestones: roadmap, phases, agents, agentSource, tasks, waves, gates,
     summary: { major: major ? major.id : null, majorWhy, upcoming, blockers, activeAgents: agents.filter((a) => a.active).map((a) => a.id),
       activeWave: waves.find((w) => w.state !== 'complete') ? waves.find((w) => w.state !== 'complete').id : null },
