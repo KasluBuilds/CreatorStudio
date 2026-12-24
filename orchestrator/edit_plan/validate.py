@@ -5,6 +5,7 @@ Timeline positions (`record_in`) are relative to the timeline start; ranges belo
 """
 from __future__ import annotations
 
+import math
 import re
 from typing import Any, Iterable, Mapping, Sequence
 
@@ -12,7 +13,12 @@ from . import fidelity, frames
 from ._codec import PlanSchemaError
 from .canonical import plan_hash
 from .issues import PlanIssue, ValidationReport, error, warning
-from .schema import (MARKER_COLORS, MEDIA_PARTS, PURPOSES, RANGE_CONVENTIONS, TRACK_KINDS, EditPlan)
+from .schema import (MARKER_COLORS, MEDIA_PARTS, PURPOSES, RANGE_CONVENTIONS, TITLE_POSITIONS, TRACK_KINDS,
+                     EditPlan)
+
+BACKENDS = ("resolve", "local")
+GAIN_RANGE = (-60, 12)
+ZOOM_RANGE = (10, 20000)
 
 ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
@@ -22,26 +28,30 @@ Transcript = Mapping[str, Sequence[Mapping[str, Any]]]
 
 
 def validate_plan_dict(data: Any, *, export_allowlist: Iterable[str] = (),
-                       transcript: Transcript | None = None) -> ValidationReport:
+                       transcript: Transcript | None = None, backend: str = "resolve") -> ValidationReport:
     """Load strictly, then validate. A schema failure becomes one error issue (code SCHEMA_*)."""
     try:
         plan = EditPlan.from_dict(data)
     except PlanSchemaError as exc:
         return ValidationReport(issues=(error(exc.code, exc.path or "/", exc.message),))
-    return validate_plan(plan, export_allowlist=export_allowlist, transcript=transcript)
+    return validate_plan(plan, export_allowlist=export_allowlist, transcript=transcript, backend=backend)
 
 
 def validate_plan(plan: EditPlan, *, export_allowlist: Iterable[str] = (),
-                  transcript: Transcript | None = None) -> ValidationReport:
-    """Full offline validation. `export_allowlist`: directories exports may go into (empty = refuse all)."""
+                  transcript: Transcript | None = None, backend: str = "resolve") -> ValidationReport:
+    """Full offline validation. `export_allowlist`: directories exports may go into (empty = refuse all).
+    `backend` picks the capability gate: "resolve" (resolve_executor) or "local" (the ffmpeg renderer)."""
+    if backend not in BACKENDS:
+        return ValidationReport(issues=(error("BACKEND_UNKNOWN", "/", f"{backend!r} is not one of {BACKENDS}"),))
     allow = tuple(export_allowlist)
     try:
         issues, total, gaps = _Validator(plan, transcript).run()
         issues += fidelity.check_dialogue(plan)
+        issues += fidelity.check_assets(plan)
         issues += fidelity.check_captions(plan, transcript)
         issues += fidelity.check_exports(plan, allow)
         from . import capability   # local import: capability builds on this module's helpers
-        issues += capability.check_capabilities(plan, export_allowlist=allow)
+        issues += capability.check_capabilities(plan, export_allowlist=allow, backend=backend)
         issues += _check_qc(plan, total, gaps)
         try:
             digest = plan_hash(plan)
@@ -90,6 +100,7 @@ class _Validator:
         total, gaps = self.occupancy()
         for i, t in enumerate(self.plan.transitions):
             self.transition(i, t)
+        self.transition_room()
         for i, m in enumerate(self.plan.markers):
             self.marker(i, m, total)
         return self.out, total, gaps
@@ -197,16 +208,15 @@ class _Validator:
         if not _is_int(s.record_in) or s.record_in < 0:
             self.e("RECORD_NEGATIVE", f"{p}/record_in", f"record_in {s.record_in!r} must be an int >= 0")
             return
-        if s.audio_gain_db is not None:
-            pass  # reported by the capability gate (set_clip_audio_level is UNSUPPORTED)
+        self.look_and_level(p, s)
         if s.purpose == "title":
             self.title(p, s)
             return
         if s.media not in MEDIA_PARTS:
             self.e("MEDIA_INVALID", f"{p}/media", f"{s.media!r} is not one of {MEDIA_PARTS}")
             return
-        if s.title_text is not None or s.title_duration_frames is not None:
-            self.e("TITLE_FIELDS_ON_NON_TITLE", p, "title_text/title_duration_frames belong to purpose 'title' only")
+        if s.title_text is not None or s.title_duration_frames is not None or s.title_position != "center":
+            self.e("TITLE_FIELDS_ON_NON_TITLE", p, "title_text/title_duration_frames/title_position belong to purpose 'title' only")
         if s.purpose in ("music", "sfx") and s.media != "audio":
             self.e("PURPOSE_MEDIA_MISMATCH", f"{p}/media", f"{s.purpose} segments are audio-only")
         wants_video = s.media in ("video", "video_audio")
@@ -252,6 +262,26 @@ class _Validator:
         elif s.media == "video_audio" and s.audio_track_id:
             self.put(s.audio_track_id, s.record_in, end, p)
 
+    def look_and_level(self, p: str, s) -> None:
+        """Transform and gain values. Whether a backend can apply them is the capability gate's question."""
+        if s.audio_gain_db is not None:
+            if s.purpose == "title" or s.media == "video":
+                self.e("GAIN_NOT_APPLICABLE", f"{p}/audio_gain_db", "this segment has no sound")
+            elif not _is_int(s.audio_gain_db) or not GAIN_RANGE[0] <= s.audio_gain_db <= GAIN_RANGE[1]:
+                self.e("GAIN_OUT_OF_RANGE", f"{p}/audio_gain_db", f"gain must be an int in {list(GAIN_RANGE)} dB")
+        t = s.transform
+        if t is None:
+            return
+        if s.purpose == "title" or s.media == "audio":
+            self.e("TRANSFORM_NOT_APPLICABLE", f"{p}/transform", "only a segment with a source picture can be transformed")
+            return
+        if not _is_int(t.zoom_permille) or not ZOOM_RANGE[0] <= t.zoom_permille <= ZOOM_RANGE[1]:
+            self.e("TRANSFORM_INVALID", f"{p}/transform/zoom_permille", f"zoom must be an int in {list(ZOOM_RANGE)}")
+        for name in ("pan_px", "tilt_px"):
+            v = getattr(t, name)
+            if not _is_int(v) or abs(v) > 4 * MAX_DIMENSION:
+                self.e("TRANSFORM_INVALID", f"{p}/transform/{name}", f"must be an int within +/-{4 * MAX_DIMENSION}")
+
     def source_range(self, p: str, s, src) -> int | None:
         """Checks the source range; returns its length in source frames, or None if unusable."""
         if s.range_convention not in RANGE_CONVENTIONS:
@@ -280,6 +310,8 @@ class _Validator:
     def title(self, p: str, s) -> None:
         if s.source_id is not None or s.source_in is not None or s.source_out is not None:
             self.e("TITLE_HAS_SOURCE", p, "a title has no source range")
+        if s.title_position not in TITLE_POSITIONS:
+            self.e("TITLE_FIELDS_INVALID", f"{p}/title_position", f"{s.title_position!r} is not one of {TITLE_POSITIONS}")
         if not isinstance(s.title_text, str) or not s.title_text.strip():
             self.e("TITLE_FIELDS_INVALID", f"{p}/title_text", "a title needs text")
         if not _is_int(s.title_duration_frames) or s.title_duration_frames < 1:
@@ -340,6 +372,39 @@ class _Validator:
         elif t.duration_frames < 1 or t.duration_frames > min(a[2] - a[1], b[2] - b[1]):
             self.e("TRANSITION_DURATION_INVALID", f"{p}/duration_frames",
                    f"duration {t.duration_frames} must be 1..{min(a[2] - a[1], b[2] - b[1])} (the shorter segment)")
+        elif t.kind == "dissolve":
+            self.handles(p, t)
+
+    def handles(self, p: str, t) -> None:
+        """A dissolve shows source frames outside both ranges; they must exist (a still always has them)."""
+        segs = {s.segment_id: s for s in self.plan.segments}
+        after = t.duration_frames // 2
+        for sid, need, side in ((t.from_segment_id, after, "after"), (t.to_segment_id, t.duration_frames - after, "before")):
+            s = segs[sid]
+            src = self.sources[s.source_id]
+            rate = self.src_rate.get(src.source_id)
+            if src.is_still or rate is None or self.tl is None:
+                continue
+            frames_needed = math.ceil(need * rate.value / self.tl.value)
+            first, end = frames.half_open(s)
+            have = src.duration_frames - end if side == "after" else first
+            if have < frames_needed:
+                self.e("TRANSITION_NO_HANDLES", p, f"segment {sid!r} needs {frames_needed} source frame(s) {side} its "
+                                                   f"range for this dissolve and has {have}")
+
+    def transition_room(self) -> None:
+        """Two transitions on one segment must not overlap each other."""
+        used: dict[str, int] = {}
+        for t in self.plan.transitions:
+            if t.kind != "cut" and _is_int(t.duration_frames):
+                half = t.duration_frames // 2
+                used[t.from_segment_id] = used.get(t.from_segment_id, 0) + t.duration_frames - half
+                used[t.to_segment_id] = used.get(t.to_segment_id, 0) + half
+        for sid, n in used.items():
+            span = self.seg_span.get(sid)
+            if span is not None and n > span[2] - span[1]:
+                self.e("TRANSITION_OVERLAP", "/transitions", f"the transitions of segment {sid!r} need {n} frames, "
+                                                             f"it has {span[2] - span[1]}")
 
     def marker(self, i: int, m, total: int) -> None:
         p = f"/markers/{i}"
@@ -379,7 +444,7 @@ def _check_qc(plan: EditPlan, total: int, gaps: list[dict]) -> list[PlanIssue]:
             unmet = f"expected {exp['num']}/{exp['den']}, the timeline is {t.frame_rate.num}/{t.frame_rate.den}"
         elif q.kind == "resolution" and (exp["width"], exp["height"]) != (t.width, t.height):
             unmet = f"expected {exp['width']}x{exp['height']}, the timeline is {t.width}x{t.height}"
-        elif q.kind == "no_gaps_on_base_tracks" and any(g["track_id"] for g in gaps if _base(plan, g["track_id"])):
+        elif q.kind == "no_gaps_on_base_tracks" and any(_base(plan, g["track_id"]) for g in gaps):
             unmet = "the plan has gaps on a base track"
         if unmet:
             out.append(error("QC_EXPECTATION_UNMET", p, unmet))
