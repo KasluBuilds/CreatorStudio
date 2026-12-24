@@ -67,7 +67,7 @@ def build_outline(topic: str, questions: Sequence[str], *, reading: Mapping | No
         plain = [x for x in mine if standing[x] in ("unchecked", "careful")]
         picked = [x for x in mine if x not in plain[PER_SECTION:]]
         for x in picked:                                                          # grows: every side of a dispute comes along
-            picked += [y for y in differs[x] if y not in picked]
+            picked += [y for y in dict.fromkeys(differs[x]) if y not in picked]
         picked = tuple(picked)
         sections.append(Section(f"s{len(sections) + 1}", "compare" if _COMPARE.search(q) else "explain", q, "" if picked else words["say"],
                                 tuple((show or {}).get(q, ())) or (words["show"].format(q=q.rstrip("?")),), picked))

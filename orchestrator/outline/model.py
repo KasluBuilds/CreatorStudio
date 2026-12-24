@@ -86,8 +86,8 @@ _SPOKEN = re.compile(r"^\s*[\"“„»].{15,}[\"”“«]\s*$|\b(?:say|recite|re
 _GREETING = re.compile(r"^\s*(?:hi|hey|hello|welcome|bok|pozdrav|dobrodošli)\b.{0,60}\b(?:guys|everyone|everybody|friends|back|channel|svima|ljudi|ekip[ao]|kanal\w*|prijatelji)\b", re.I)
 
 
-_ANNOUNCES = re.compile(r"""^\s*(?:so\W+|ok\W+)?(?:(?:today|in\ this\ video)\b.{0,10}\b(?:i|we)\b|let['’]s\ (?:get\ started|begin|start|go)\b|(?:danas|u\ ovom\ videu)\b.{0,10}\b(?:ću|ćemo)\b)
-    |\b(?:i['’]m\ going\ to|i['’]ll|i\ will|we['’]ll|we\ will)\ (?:show|tell|explain|see|look)\b|\b(?:ću|ćemo)\ (?:vam|ti)\b""", re.I | re.X)
+_ANNOUNCES = re.compile(r"""^\s*(?:so\W+|ok\W+)?let['’]s\ (?:get\ started|begin|start|go)\b
+    |\b(?:i['’]m\ going\ to|i['’]ll|i\ will)\ (?:show|tell|explain)\b|\b(?:we['’]ll|we\ will|we['’]re\ going\ to)\ (?:show|see|look|learn)\b|\b(?:ću|ćemo)\ (?:vam|ti)\b""", re.I | re.X)
 
 
 def reads_like_a_line(text: str) -> bool:
