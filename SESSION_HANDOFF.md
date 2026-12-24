@@ -27,7 +27,7 @@ Status record dated **2026-12-24**. Baseline commit **`93a9a829e073`** on `main`
 ## Progress (computed from PROJECT_STATUS.json)
 
 - Implementation: **58.5%**  
-- Verification: **21.8%**  
+- Verification: **20.9%**  
 - 29 milestones, total weight 164. Verification never exceeds implementation. Weights are PROPOSED: drafted by an AI session and not yet reviewed by Lukas, so these figures are provisional. 
 - How to read them: *implementation* is the weighted share of milestones whose code exists (half credit if in progress); *verification* is the weighted share demonstrated at the level evidence supports. Neither measures effort, time left, or whether the product works on real footage.
 - Milestones verified on reviewed real input: 0 of 29 (none).
@@ -39,7 +39,7 @@ Status record dated **2026-12-24**. Baseline commit **`93a9a829e073`** on `main`
 | Governance | 6 | 100.0% | 37.5% |
 | Phase 0 | 5 | 100.0% | 50.0% |
 | Phase 1 | 10 | 100.0% | 50.0% |
-| Phase 2 | 22 | 72.7% | 36.4% |
+| Phase 2 | 22 | 72.7% | 29.5% |
 | Phase 3 | 21 | 47.6% | 16.7% |
 | Phase 4 | 22 | 77.3% | 25.0% |
 | Phase 5 | 26 | 84.6% | 21.2% |
@@ -72,7 +72,7 @@ Status record dated **2026-12-24**. Baseline commit **`93a9a829e073`** on `main`
 | M-LFE-02 | Review render, QC loop and export verification | 8 | NOT_STARTED | NONE (NOT_STARTED) |
 | M-LFE-03 | First end-to-end long-form pipeline ready for real-world validation | 4 | NOT_STARTED | NONE (NOT_STARTED) |
 | M-MED-01 | Media analysis foundation | 6 | IN_PROGRESS | UNIT_ISOLATED (IN_PROGRESS) |
-| M-MED-02 | Transcription engine and time-aligned transcripts | 6 | IN_PROGRESS | UNIT_ISOLATED (IN_PROGRESS) |
+| M-MED-02 | Transcription engine and time-aligned transcripts | 6 | IN_PROGRESS | NONE (NOT_STARTED) |
 | M-RSR-01 | Research Agent offline foundation | 6 | IMPLEMENTED | UNIT_ISOLATED (IN_PROGRESS) |
 | M-RSR-02 | Live research providers and pipeline integration | 5 | IN_PROGRESS | UNIT_ISOLATED (IN_PROGRESS) |
 | M-RSV-01 | Resolve Free scripting, bridge and MCP baseline | 5 | IMPLEMENTED | INTEGRATION (IN_PROGRESS) |

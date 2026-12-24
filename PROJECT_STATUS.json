@@ -531,12 +531,11 @@
         "summary": "A local engine behind the provider contract (whisper filter of the installed ffmpeg), an importer for SRT, WebVTT and whisper JSON, and a measuring tool exist (`transcription_engines`, T-TRN-001). No engine is chosen: Q11 stays with Lukas. No word timestamps yet."
       },
       "verification": {
-        "state": "IN_PROGRESS",
-        "level": "UNIT_ISOLATED",
-        "summary": "Measured on 199.8 s of one synthetic English voice only. Croatian, dialect and real speech are unmeasured. The earlier discrepancy between an engine and the creator's listening notes is still unresolved.",
+        "state": "NOT_STARTED",
+        "level": "NONE",
+        "summary": "Not counted as verification: the engine was measured on 199.8 s of one synthetic English voice only. Croatian, dialect and real speech are unmeasured, and the earlier discrepancy between an engine and the creator's listening notes is unresolved.",
         "evidence": [
-          "E-OBS-LOCAL-TRANSCRIPTION-EXP",
-          "E-MIS-UNIT-2026-12-24"
+          "E-OBS-LOCAL-TRANSCRIPTION-EXP"
         ]
       },
       "depends_on": [
@@ -1121,7 +1120,7 @@
   ],
   "computed": {
     "implementation_percent": 58.5,
-    "verification_percent": 21.8,
+    "verification_percent": 20.9,
     "total_weight": 164,
     "milestone_count": 29
   },
