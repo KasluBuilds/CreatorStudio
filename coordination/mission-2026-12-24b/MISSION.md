@@ -71,3 +71,5 @@ uncommitted work. The latest log entry below says what comes next.
 - 20:10 **Acceptance on `main` (1b98ef1): all 9 end-to-end tests pass** with real ffmpeg on generated media, 3 min 16 s in three processes.
 - 20:16 The Resolve procedure was rehearsed without Resolve. Its first version would have stopped at a question for Lukas; the sentences and commands are
   corrected, and the settings for the backend `resolve` give a valid plan. Resolve itself was not contacted. #286 and #287 (follow-ups) approved, merging.
+- 20:23 **Full suite on `main` (1b98ef1): 4370 tests in 70 files, 0 failures, 5 skipped.** #286 merged, #287 merging. One run with everything connected passed in
+  4 min 18 s. Status records are in review (#288): 67.1 % / 26.4 % by the present rule. The handoff is in `HANDOFF.md` beside this file.
