@@ -170,7 +170,7 @@ test('orbit cycle: workers, waiting tasks, queue, reviews and recoveries are lis
 });
 
 test('orbit cycle: simulated, stale and missing records never look live', () => {
-  for (const [o, at, word] of [[cycle({ data_state: 'simulated' }), 1, 'simulated'], [cycle({ data_state: 'stale' }), 1, 'stale'], [cycle(), 86400, 'stale'], [cycle({ updated: null }), 1, 'stale'], [cycle({ updated: 'x' }), 1, 'stale']]) {
+  for (const [o, at, word] of [[cycle({ data_state: 'simulated' }), 1, 'simulated'], [cycle({ data_state: 'stale' }), 1, 'stale'], [cycle(), 86400, 'stale'], [cycle({ updated: null }), 1, 'stale'], [cycle({ updated: 'x' }), 1, 'stale'], [cycle({ updated: '2099-01-01T00:00:00+00:00' }), 1, 'stale']]) {
     const s = cycleAt(o, at);
     assert.match(s.note, new RegExp(`^${word}`, 'i'));
     assert.ok(s.items.length > 4 && s.items.every((i) => i.text.startsWith(`${word}: `)));
@@ -181,4 +181,7 @@ test('orbit cycle: simulated, stale and missing records never look live', () => 
     assert.deepEqual([s.items, s.rows], [[], []]);
   }
   assert.deepEqual(cycleAt({ data_state: 'live', updated: raw().generated_at }).items, []);
+  assert.match(cycleAt(cycle({ updated: '2099-01-01T00:00:00+00:00' })).note, /a clock is wrong/);
+  assert.match(cycleAt(cycle(), -30).note, /^live/);                       // two clocks may differ a little
+  assert.deepEqual(cycleAt(cycle({ active_workers: [null], waiting: [null, 'x'], reviews: [null], queue: [null], recovery_attempts: [null] })).items, []);
 });
