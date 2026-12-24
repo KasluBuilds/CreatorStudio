@@ -642,9 +642,9 @@ class CliTests(Offline):
         self.assertEqual(json.loads(out)["workers"], [])
 
     def test_a_lost_worker_still_counts_toward_the_concurrency_cap(self):
-        """A LOST worker's process may still be alive: it must keep holding the single worker slot."""
+        """A LOST worker's process may still be alive: it must keep holding its worker slot."""
         from dev_supervisor.workers import Worker, WorkerRegistry, WorkerStatus
-        env = Env(self)
+        env = Env(self, max_workers=1)
         env.verified_route()
         reg = WorkerRegistry(env.store())
         reg.add(Worker(worker_id=reg.new_id(), role="worker", task_id="T-OLD", branch="lane/old", worktree=str(env.wt / "old"),
@@ -652,6 +652,46 @@ class CliTests(Offline):
         code, out = env.cli(*self._assign_args(env))
         self.assertEqual(code, 1, out)
         self.assertIn("concurrency cap", out)
+
+    def _queue_two(self, env, paths, **over):
+        (env.repo / "ACTIVE_TASKS.json").write_text(json.dumps({"tasks": [
+            {"id": t, "owned_paths": p} for t, p in paths.items()]}), encoding="utf-8")
+        for t in paths:
+            wt = env.wt / t
+            wt.mkdir()
+            cli.enqueue(env.store(), "assign", {"task_id": t, "role": "worker", "branch": "task/" + t.lower(), "worktree": str(wt),
+                                                "owner_stream": "s", "model": "auto/coding", "prompt_file": env.prompt_file(),
+                                                "provider": "gemini"})
+        code, out = env.cli("start", "--yes", "--max-ticks", "1", "--no-main")
+        self.assertEqual(code, 0, out)
+        return len(env.worker_launcher.specs)
+
+    def test_the_loop_runs_two_workers_with_separate_paths_and_never_two_with_overlapping_ones(self):
+        env = Env(self)
+        env.verified_route()
+        self.assertEqual(self._queue_two(env, {"T-X-1": ["a/"], "T-X-2": ["b/"], "T-X-3": ["c/"]}), 2)     # default limit
+        env = Env(self)
+        env.verified_route()
+        self.assertEqual(self._queue_two(env, {"T-X-1": ["a/"], "T-X-2": ["a/b.py"]}), 1)
+        env = Env(self, max_workers_per_route=1)
+        env.verified_route()
+        self.assertEqual(self._queue_two(env, {"T-X-1": ["a/"], "T-X-2": ["b/"]}), 1)
+
+    def test_orchestrate_with_nothing_planned_starts_nothing_and_a_bad_limit_is_refused(self):
+        env = Env(self)
+        env.verified_route()
+        (env.repo / "ACTIVE_TASKS.json").write_text('{"tasks": []}', encoding="utf-8")
+        code, out = env.cli("orchestrate")
+        self.assertEqual((code, "nothing to do" in out), (0, True), out)
+        code, out = env.cli("orchestrate", "--yes", "--max-steps", "2")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(env.worker_launcher.specs, [])
+        self.assertEqual(env.store().read("orchestrate")["mode"], "live")
+        self.assertIsNone(cli.lock_holder(env.store(), lambda pid: True))        # the lock is released
+        env.svc.env = {**(env.svc.env or {}), "CREATORSTUDIO_MAX_WORKERS": "9"}
+        code, out = env.cli("orchestrate", "--yes")
+        self.assertEqual(code, 2, out)
+        self.assertIn("1 to 4", out)
 
     def test_loop_spawns_queued_workers_with_configured_permission_mode(self):
         env = Env(self, worker_permission_mode="acceptEdits")
@@ -1095,7 +1135,7 @@ class EndToEndTests(Offline):
         code, out = env.cli("start", "--yes", "--max-ticks", "3")
         self.assertEqual(code, 0, out)
 
-        # concurrency cap 1 (T-DEV-032): the first queued assignment spawns; the second is refused while it is active
+        # the first queued assignment spawns; the second is refused: the owned paths of these tasks are not registered
         self.assertEqual(len(env.worker_launcher.specs), 1)
         self.assertTrue(all(s.argv[1] == "--settings" and s.argv[3:6] == ["--setting-sources", "project,local", "-p"] for s in env.worker_launcher.specs))
         # Main launched twice: the original and its replacement, both interactive
@@ -1119,7 +1159,7 @@ class EndToEndTests(Offline):
         self.assertEqual(st["main"]["session_id"], new_sid)
         self.assertEqual(st["main"]["replaced_session_id"], old_sid)
         self.assertEqual(st["authoritative_main"], new_sid)
-        self.assertEqual(st["workers"], {"RUNNING": 1})   # cap 1: the second assignment was refused
+        self.assertEqual(st["workers"], {"RUNNING": 1})   # the second assignment was refused
         self.assertEqual(st["queued_requests"], 0)
         self.assertIsNone(st["lock"])
         events, bad = env.store().read_events()

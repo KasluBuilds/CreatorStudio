@@ -100,11 +100,45 @@ class DecideTests(Base):
 
     def test_concurrency_cap_and_unknown_counts(self):
         write_registry(self.state, [route()])
-        self.assertFalse(self.decide(active_workers=dr.MAX_ACTIVE_WORKERS).allowed)
+        self.assertFalse(self.decide(active_workers=1).allowed)                    # no limit passed: one worker
+        self.assertTrue(self.decide(active_workers=1, max_workers=2).allowed)
+        self.assertFalse(self.decide(active_workers=2, max_workers=2).allowed)
+        self.assertFalse(self.decide(active_workers=4, max_workers=4).allowed)
+        for limit in (0, 5, True, None, "2"):
+            self.assertIn("worker limit", self.decide(max_workers=limit).reason)
+        d = self.decide(active_workers=1, max_workers=2, route_workers=1, max_per_route=1)
+        self.assertFalse(d.allowed)
+        self.assertIn("route limit", d.reason)
+        self.assertIn("held by T-Z", self.decide(conflict="held by T-Z").reason)
         for bad in (None, -1, True, "0", 1.5):
             with self.subTest(active=bad):
                 d = self.decide(active_workers=bad)
                 self.assertFalse(d.allowed)
+
+    def test_path_conflict_folder_contains_files_and_unknown_paths_refuse(self):
+        reg = {"shared_files": {"CHANGELOG.md": "x"}, "tasks": [
+            {"id": "T-A", "owned_paths": ["src/Pkg/", "CHANGELOG.md"]}, {"id": "T-B", "owned_paths": ["src/pkg/mod.py"]},
+            {"id": "T-C", "owned_paths": ["src/pkg2/", "CHANGELOG.md"]}, {"id": "T-D", "owned_paths": []}]}
+        self.assertEqual(dr.path_conflict("T-A", [], None), "")                    # nothing else runs
+        self.assertIn("path conflict: src/pkg/mod.py is also owned by T-A", dr.path_conflict("T-B", ["T-A"], reg))
+        self.assertIn("path conflict", dr.path_conflict("T-A", ["T-C", "T-B"], reg))
+        self.assertEqual(dr.path_conflict("T-C", ["T-A", "T-B"], reg), "")         # a shared file is no conflict
+        for tid, others, r in (("T-D", ["T-A"], reg), ("T-A", ["T-D"], reg), ("T-X", ["T-A"], reg), ("T-A", ["T-B"], None),
+                               ("T-A", ["T-B"], {"tasks": 3})):
+            self.assertIn("path conflict check", dr.path_conflict(tid, others, r))
+
+    def test_worker_limits_from_config_and_environment(self):
+        from dev_supervisor import config as cfgmod
+        self.assertEqual(cfgmod.from_dict({}).worker_limits({}), (2, 2))
+        cfg = cfgmod.from_dict({"max_workers": 3, "max_workers_per_route": 1})
+        self.assertEqual(cfg.worker_limits({}), (3, 1))
+        self.assertEqual(cfg.worker_limits({"CREATORSTUDIO_MAX_WORKERS": "4"}), (4, 1))
+        for bad in ("0", "5", "-1", "two", "1.5"):
+            with self.assertRaises(cfgmod.ConfigError):
+                cfg.worker_limits({"CREATORSTUDIO_MAX_WORKERS": bad})
+        for bad in (0, 5, True, "2", None):
+            with self.assertRaises(cfgmod.ConfigError):
+                cfgmod.from_dict({"max_workers": bad})
 
     def test_decision_never_leaks_a_token_or_url(self):
         write_registry(self.state, [route()])
