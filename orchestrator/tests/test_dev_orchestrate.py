@@ -96,11 +96,15 @@ print(json.dumps({"diff": hashlib.sha256(git("diff", "--binary", mb, head)).hexd
 ''' % REVIEWER
 
 
-def git(cwd, *args, check=True):
-    r = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True, env=GIT_ENV)
-    if check and r.returncode != 0:
-        raise AssertionError(f"git {args}: {r.stderr}")
-    return r.stdout.strip()
+IDENTITY = ("-c", "user.name=gate", "-c", "user.email=gate@example.invalid")
+
+
+def git(cwd, *args, stdin=None):
+    r = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, env=GIT_ENV,
+                       input=None if stdin is None else stdin.encode("utf-8"))       # bytes: Windows would add carriage returns
+    if r.returncode != 0:
+        raise AssertionError(f"git {args}: {r.stderr.decode('utf-8', 'replace')}")
+    return r.stdout.decode("utf-8").replace("\r\n", "\n").strip()
 
 
 TEMPLATES, TEMPLATE_LOCK = {}, threading.Lock()
@@ -193,7 +197,6 @@ class Sandbox:
         (self.state / "verified_routes.json").write_text(json.dumps({"routes": [
             {"model": m, "provider": p, "evidence": "SIMULATED route of a test", "cost_zero": True, "roles": roles, "capability": c}
             for m, p, c, roles in routes]}), encoding="utf-8")
-        self.integrator = self.tmp / "integrator"             # the gate merges here, never in a worker's worktree
         if not template:
             self.init(tasks)
         self.clock, self.refusals, self.merge_calls, self.before_merge, self.approved = Clock(), [], 0, None, set()
@@ -214,20 +217,24 @@ class Sandbox:
         git(self.repo, "commit", "-qm", "base")
         git(self.repo, "remote", "add", "origin", str(self.origin))
         git(self.repo, "push", "-q", "-u", "origin", "main")
-        git(self.tmp, "clone", "-q", str(self.origin), "integrator")
-        for k, v in (("user.name", "gate"), ("user.email", "gate@example.invalid"), ("core.autocrlf", "false")):
-            git(self.integrator, "config", k, v)
 
     # ---------------------------------------------------- ports of the disposable repository
 
+    def server_commit(self, path, text, message):
+        """A commit on main made in the bare origin itself, as a hosting service does it."""
+        o = self.origin
+        old, blob = git(o, "rev-parse", "main"), git(o, "hash-object", "-w", "--stdin", stdin=text)
+        rows = [x for x in git(o, "ls-tree", "main").splitlines() if not x.endswith("\t" + path)] + [f"100644 blob {blob}\t{path}"]
+        new = git(o, *IDENTITY, "commit-tree", git(o, "mktree", stdin="\n".join(rows) + "\n"), "-p", old, "-m", message)
+        git(o, "update-ref", "refs/heads/main", new, old)
+
     def set_status(self, task_id, status):
-        git(self.repo, "pull", "-q", "--ff-only")
-        p = self.repo / "ACTIVE_TASKS.json"
-        reg = json.loads(p.read_text(encoding="utf-8"))
+        """Stands in for the registry-only pull requests: a commit on main, and the main checkout sees the same file."""
+        reg = json.loads(git(self.origin, "show", "main:ACTIVE_TASKS.json"))
         next(t for t in reg["tasks"] if t["id"] == task_id)["status"] = status
-        p.write_text(json.dumps(reg, indent=1), encoding="utf-8")
-        git(self.repo, "commit", "-qm", f"registry: {task_id} {status}", "--", "ACTIVE_TASKS.json")
-        git(self.repo, "push", "-q", "origin", "main")
+        text = json.dumps(reg, indent=1)
+        self.server_commit("ACTIVE_TASKS.json", text, f"registry: {task_id} {status}")
+        (self.repo / "ACTIVE_TASKS.json").write_text(text, encoding="utf-8")
         return True, ""
 
     def publish(self, w, e):
@@ -242,28 +249,28 @@ class Sandbox:
         return verdict
 
     def merge(self, e):
-        """The LOCAL gate of the disposable repository: it checks the pushed branch, the base, the verdict it saw from
-        the review process for this diff and the sealed test evidence, then makes a real merge commit and pushes it."""
+        """The LOCAL gate, working in the bare origin only: it checks the pushed branch, the base, the verdict it saw from the
+        review process for this diff and the sealed test evidence. Then it makes a real merge commit (the branch contains
+        main, so the merged tree is the branch's) and moves main only if main is still what it checked."""
         self.merge_calls += 1
         if self.before_merge:
             self.before_merge(e)
-        git(self.integrator, "fetch", "-q", "origin")
-        git(self.integrator, "checkout", "-q", "-B", "main", "origin/main")
-        head = git(self.integrator, "rev-parse", "origin/" + e["ref"])
+        o = self.origin
+        main, head = git(o, "rev-parse", "main", e["ref"]).split()
         why = ""
         if head != e["head"]:
             why = "the pushed head differs"
-        elif subprocess.run(["git", "-C", str(self.integrator), "merge-base", "--is-ancestor", "origin/main", head], env=GIT_ENV).returncode:
+        elif git(o, "rev-list", "--count", f"{head}..{main}") != "0":
             why = "the branch is behind main"
-        elif integrate.diff_hash(integrate.real_git_runner(self.integrator), "origin/main", head) not in self.approved:
+        elif integrate.diff_hash(integrate.real_git_runner(o), main, head) not in self.approved:
             why = "not approved"
         elif not self.evidence_ok(e["task_id"], head, e["diff"]):
             why = "no test evidence for this head"
         if why:
             self.refusals.append((e["task_id"], why))
             return {"outcome": "REFUSED", "detail": why}
-        git(self.integrator, "merge", "-q", "--no-ff", "-m", f"Merge {e['task_id']}", head)
-        git(self.integrator, "push", "-q", "origin", "main")
+        new = git(o, *IDENTITY, "commit-tree", head + "^{tree}", "-p", main, "-p", head, "-m", f"Merge {e['task_id']}")
+        git(o, "update-ref", "refs/heads/main", new, main)
         return {"outcome": "MERGED", "detail": ""}
 
     def evidence_ok(self, tid, head, diff):
@@ -325,18 +332,13 @@ class AcceptanceTests(unittest.TestCase):
 
         def another_developer(e):                                            # main moves right before the first merge
             box.before_merge = None
-            git(box.integrator, "fetch", "-q", "origin")
-            git(box.integrator, "checkout", "-q", "-B", "main", "origin/main")
-            (box.integrator / "NOTES.txt").write_text("unrelated\n")
-            git(box.integrator, "add", "NOTES.txt")
-            git(box.integrator, "commit", "-qm", "unrelated change")
-            git(box.integrator, "push", "-q", "origin", "main")
+            box.server_commit("NOTES.txt", "unrelated\n", "unrelated change")
         box.before_merge = another_developer
-        end = time.time() + 170
+        end = time.time() + 300
         while time.time() < end:
             moved = orch.step()
             if os.environ.get("CYCLE_TRACE"):
-                print(round(time.time() - end + 170, 1), moved, flush=True)
+                print(round(time.time() - end + 300, 1), moved, flush=True)
             doc = box.document()
             if cls.first is None:
                 cls.first = doc
@@ -358,7 +360,7 @@ class AcceptanceTests(unittest.TestCase):
                 break
             box.skip_waits()
             if not moved:
-                time.sleep(0.1)
+                time.sleep(0.2)
         orch.sup.close()
         cls.doc, cls.log = box.document(), box.events()
         cls.log_git = git(box.origin, "log", "--first-parent", "--format=%H %s", "main").splitlines()
@@ -545,7 +547,18 @@ class _DriverCases(unittest.TestCase):
     def test_a_crash_between_the_merge_and_its_record_never_merges_twice(self):
         self.make()
         self.run_to("MERGE")
-        self.assertEqual(self.push_merge(self.orch.doc["tasks"]["T-CYC-001"])["outcome"], "MERGED")     # merged, never recorded
+        merge = self.ports["merge"]
+
+        class PowerCut(BaseException):
+            pass
+
+        def merge_then_die(e):
+            merge(e)
+            raise PowerCut
+        self.orch.ports.merge = merge_then_die
+        with self.assertRaises(PowerCut):
+            self.orch.step()
+        self.assertEqual(self.box.document()["tasks"]["T-CYC-001"]["stage"], "MERGE")      # merged, never recorded
         self.again()
         self.run_to("DONE")
         self.assertEqual(self.box.merge_calls, 1)

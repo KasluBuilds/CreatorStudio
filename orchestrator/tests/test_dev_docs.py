@@ -121,5 +121,23 @@ class ReconciledDocsTests(unittest.TestCase):
         self.assertEqual(len(re.findall(r"Exactly two launchers", t)), 1)
 
 
+class WorkerCycleDocTests(unittest.TestCase):
+    def test_the_page_matches_the_code(self):
+        from dev_supervisor import config, orchestrate
+        t = text(ROOT / "orchestrator/dev_supervisor/WORKER_CYCLE.md")
+        for word in list(orchestrate.NEXT) + [config.ENV_MAX_WORKERS, config.ENV_MAX_WORKERS_PER_ROUTE, "deterministic Python scripts",
+                                              f"1 to {config.HARD_MAX_WORKERS}", "**Not demonstrated:**"]:
+            self.assertIn(word, t)
+        self.assertIn("orchestrate", subcommands())
+        self.assertIn("| HTTP 429, HTTP 503 | 2 each", t)
+        self.assertEqual((orchestrate.RETRIES["rate_limited"], orchestrate.RETRIES["unavailable"]), (2, 2))
+
+    def test_dispatch_page_no_longer_says_one_worker(self):
+        t = text(ROOT / "orchestrator/dev_supervisor/WORKER_DISPATCH.md")
+        for old in ("one-worker cap", "at most one worker", "one active worker"):
+            self.assertNotIn(old, t)
+        self.assertIn("WORKER_CYCLE.md", t)
+
+
 if __name__ == "__main__":
     unittest.main()

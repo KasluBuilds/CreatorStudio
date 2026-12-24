@@ -396,7 +396,8 @@ class Orchestrator:
                 self.sup.spawn(mine.worker_id)
             e["route"] = e["route"] or dict(mine.allocation) or {"provider": mine.provider, "model": mine.model, "capability": 5}
             return self._go(e, "RUNNING", f"adopted {mine.worker_id}", worker_id=mine.worker_id)
-        task = self._tasks()[tid]
+        known_tasks = self._tasks()
+        task = known_tasks[tid]
         if not os.path.isdir(e["worktree"]):
             self._txt(self.git(["fetch", "--quiet", "origin"]))
             known = self.git(["rev-parse", "--verify", "--quiet", "refs/heads/" + e["branch"]])[0] == 0
@@ -410,7 +411,7 @@ class Orchestrator:
         except (worker_spawner.SpawnRefused, model_allocation.AllocationRefused) as exc:
             return self._wait(e, f"no route: {exc}")
         registry = {"tasks": [{"id": t, "owned_paths": x["owned_paths"]} for t, x in self.doc["tasks"].items()]
-                    + [t for i, t in self._tasks().items() if i not in self.doc["tasks"]]}
+                    + [t for i, t in known_tasks.items() if i not in self.doc["tasks"]]}
         gate = dispatch_routing.decide_worker_dispatch(
             provider=route["provider"], model=route["model"], state_dir=self.store.directory, base_env=self.base_env,
             free_memory_mb=self.free_memory(),
@@ -585,17 +586,18 @@ class Orchestrator:
     def _do_merge(self, e: Dict[str, Any]) -> str:
         if self._ahead(e):
             return self._wait(e, f"merge queue: {self._ahead(e)} is integrated first")
-        if not self._merged(e):                                          # else: merged before a crash could record it
+        if not (e.get("merge_asked") == e["head"] and self._merged(e)):  # else: merged before a crash could record it
             if not self._same(e) or e["review"]["diff"] != e["diff"]:
                 return self._go(e, "CHECK", "the branch or the base changed after the tests or the review")
+            e["merge_asked"] = e["head"]
+            self._save()                                                 # the intent is on disk before the gate can merge
             r = self.ports.merge(e)
             detail = str(r.get("detail") or "")
             if r.get("outcome") == "WAIT":
                 return self._wait(e, "merge gate: " + detail)
-            if r.get("outcome") != "MERGED" or not self._merged(e):
+            if not self._merged(e):                                      # git decides, not the gate's answer
                 if r.get("outcome") == "MERGED":
                     detail = f"the gate reported a merge, but {self.origin} does not contain it"
-                self._txt(self.git(["fetch", "--quiet", "origin"]))
                 # A base that moved is not the task's fault (another task merged): CHECK merges it in and the tests run again.
                 behind = self._wt(e)(["merge-base", "--is-ancestor", self.origin, "HEAD"])[0] != 0
                 kind = "base_moved" if behind else "merge_refused"

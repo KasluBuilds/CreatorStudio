@@ -677,6 +677,22 @@ class CliTests(Offline):
         env.verified_route()
         self.assertEqual(self._queue_two(env, {"T-X-1": ["a/"], "T-X-2": ["b/"]}), 1)
 
+    def test_orchestrate_with_nothing_planned_starts_nothing_and_a_bad_limit_is_refused(self):
+        env = Env(self)
+        env.verified_route()
+        (env.repo / "ACTIVE_TASKS.json").write_text('{"tasks": []}', encoding="utf-8")
+        code, out = env.cli("orchestrate")
+        self.assertEqual((code, "nothing to do" in out), (0, True), out)
+        code, out = env.cli("orchestrate", "--yes", "--max-steps", "2")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(env.worker_launcher.specs, [])
+        self.assertEqual(env.store().read("orchestrate")["mode"], "live")
+        self.assertIsNone(cli.lock_holder(env.store(), lambda pid: True))        # the lock is released
+        env.svc.env = {**(env.svc.env or {}), "CREATORSTUDIO_MAX_WORKERS": "9"}
+        code, out = env.cli("orchestrate", "--yes")
+        self.assertEqual(code, 2, out)
+        self.assertIn("1 to 4", out)
+
     def test_loop_spawns_queued_workers_with_configured_permission_mode(self):
         env = Env(self, worker_permission_mode="acceptEdits")
         env.verified_route()
