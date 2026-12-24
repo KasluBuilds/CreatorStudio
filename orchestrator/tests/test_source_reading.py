@@ -217,6 +217,12 @@ class ExtractTests(Case):
         for word in ("off", "reader", "clear", "twice", "deep"):
             self.assertNotIn(word, t.split())
 
+    def test_a_hidden_part_whose_end_may_be_left_out_ends_with_its_parent(self):
+        for part in (b"<table><tbody hidden><tr><td>gone</table>", b"<ul><li hidden>gone</ul>", b"<select><option hidden>gone<option>also</select>"):
+            t = self.text(html("x").replace(b"</body>", part + b"<p>After it.</p></body>")).text
+            self.assertIn("After it.", t)
+            self.assertNotIn("gone", t)
+
     def test_large_and_odd_pages_take_no_time(self):
         """Each of these took between 3 and 40 seconds (review of pull request 278)."""
         def plain(text):
@@ -310,6 +316,9 @@ class StatementTests(Case):
         self.assertEqual(one("1500 to 2000 lux"), [("light", 1500, 2000)])
         self.assertEqual(one("In 2020 150 kg were sold"), [("mass", 150000, 150000), ("year", 2020, 2020)])
         self.assertEqual(one("1/2 kg"), [])
+        for text, language in (("pH 6.5 and 25 °C", "en"), ("pH 6,5 i 25 °C", "hr"), ("pH 6.5, 25 °C", "en")):
+            self.assertEqual(sorted(one(text, language)), [("pH", 6.5, 6.5), ("temperature", 25, 25)])
+        self.assertEqual(one("pH between 6 and 7.5"), [("pH", 6, 7.5)])
 
     def pair(self, a, b, urls=("https://a.org/1", "https://b.org/1")):
         got = [s for u, t in zip(urls, (a, b)) for s in find_statements(u, t, Q, topic="oyster mushrooms", language="en")[0]]
