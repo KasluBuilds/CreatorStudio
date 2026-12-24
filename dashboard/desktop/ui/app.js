@@ -92,7 +92,7 @@
     const items = [['overview', 'Overview', '#/overview'], ['orbit', 'Orbit', '#/orbit']];
     if (m) {
       for (const a of m.agents) items.push([`agent:${a.id}`, a.name, `#/agent/${a.id}`, a.active]);
-      items.push(['roadmap', 'Global roadmap', '#/roadmap']);
+      items.push(['roadmap', 'Global roadmap', '#/roadmap'], ['progress', 'Progress figure', '#/progress']);
       if (m.gates.length) items.push(['gate', m.gates.some((g) => g.display === 'ready') ? 'Filming gate ●' : 'Filming gate', `#/gate/${m.gates[0].id}`]);
     }
     const cur = route.view === 'agent' ? `agent:${route.agent}` : route.view;
@@ -110,6 +110,7 @@
       const a = m.agents.find((x) => x.id === route.agent);
       view = a ? D.views.renderAgent(m, a, route, nav) : h('div', { class: 'card' }, h('h2', null, 'Unknown agent'), h('p', null, `No active agent "${route.agent}" is registered in AGENT_REGISTRY.json.`));
     } else if (route.view === 'roadmap') view = D.views.renderRoadmap(m, route, nav);
+    else if (route.view === 'progress') view = D.views.renderProgress(m);
     else if (route.view === 'gate') {
       const g = m.gates.find((x) => x.id === route.gate) || m.gates[0];
       view = g ? D.views.renderGate(m, g) : h('div', { class: 'card' }, h('h2', null, 'No gate'), h('p', null, 'No user-action gate is defined in PROJECT_STATUS.json.'));

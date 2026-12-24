@@ -103,6 +103,23 @@ async function syncFromGitHub(fetchFn, { now = () => new Date() } = {}) {
     waves[w.id] = { sha: w.sha, manifest: manifestText, reports };
   }
 
+  // open pull requests with a status file of their own: they show what the progress figure will be once merged
+  const pulls = await github.fetchOpenPulls(fetchFn);
+  let proposals = null;
+  if (pulls) {
+    const read = async (sha) => github.fetchFile(fetchFn, sha, 'PROJECT_STATUS.json');
+    await mapLimit(pulls.list, 4, async (p) => {
+      try { p.status = await read(p.sha); } catch (err) { p.unknown = true; return; }
+      if (p.status === null || p.status === files['PROJECT_STATUS.json']) return;
+      // it differs from main, which an older branch does without touching it: only a change since its own start counts
+      const base = await github.fetchMergeBase(fetchFn, main, p.sha);
+      try { p.changed = base === null ? undefined : (base === main ? files['PROJECT_STATUS.json'] : await read(base)) !== p.status; } catch (err) { p.changed = undefined; }
+      if (p.changed === undefined) p.unknown = true;
+      p.outdated = base !== null && base !== main;
+    });
+    proposals = { list: pulls.list.filter((p) => p.unknown || p.changed), more: pulls.more };
+  }
+
   const release = await github.fetchLatestRelease(fetchFn);
   return {
     schema: SNAPSHOT_SCHEMA,
@@ -112,6 +129,7 @@ async function syncFromGitHub(fetchFn, { now = () => new Date() } = {}) {
     waves,
     laneRefs: laneRefs(refsResult.refs),
     latestRelease: release,
+    proposals,
     warnings,
   };
 }
