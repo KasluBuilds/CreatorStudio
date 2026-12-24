@@ -189,6 +189,11 @@ class OfflineTests(unittest.TestCase):
         unknown = self.only(self.qc(plan_of(), runner=fake_tools(extra_log=log), transcript=None), "SILENCE_IN_DIALOGUE")
         self.assertLess(unknown.confidence, words.confidence)
 
+    def test_a_defect_across_a_cut_is_not_lost(self):
+        log = "[x] [info] silence_start: 1.64\n[x] [info] silence_end: 2.32 | silence_duration: 0.68"
+        rep = self.qc(plan_of(), runner=fake_tools(extra_log=log))            # 9 frames before the cut, 8 after it
+        self.assertEqual([i.frame_range for i in rep.issues if i.code == "SILENCE_IN_DIALOGUE"], [(41, 50), (50, 58)])
+
     def test_still_and_dip_to_black_are_planned(self):
         log = "[x] [info] lavfi.freezedetect.freeze_start: 0\n[x] [info] black_start:1.88 black_end:2.08 black_duration:0.2"
         still = source("I1", "C:\\Synth\\i.png", origin="graphic", is_still=True, has_audio=False, asset_id="x",
@@ -225,6 +230,36 @@ class OfflineTests(unittest.TestCase):
         rep = self.qc(p, transcript=None)
         self.assertEqual(rep.check("captions_quote_transcript").status, "not_run")
         self.assertTrue(rep.check("captions_quote_transcript").required)
+
+    def test_caption_is_shown_with_its_words(self):
+        def codes(*captions, plan=None):
+            rep = self.qc(plan_of(*(plan or ()), captions=captions))
+            return sorted({i.code for i in rep.issues if i.check_id == "caption_sync"})
+        self.assertEqual(codes(cap("c1", 0, 50)), [])                         # heard at frames 0 to 49
+        self.assertEqual(codes(cap("c1", 55, 40)), ["CAPTION_OUT_OF_SYNC"])
+        self.assertEqual(codes(cap("c1", 40, 50)), ["CAPTION_SYNC_LOOSE"])    # ends 1.6 s after its words
+        second = (seg("s2", 0, 60, 110),)
+        self.assertEqual(codes(cap("c1", 0, 40), plan=second), ["CAPTION_NOT_HEARD"])
+        self.assertEqual(codes(cap("c1", 0, 40, "and this is", ref=(60, 110)), plan=second), [])
+        # there is room up to frame 100, but the words end at frame 20
+        early = plan_of(seg("s1", 0, 0, 20), seg("s2", 20, 60, 140), captions=(cap("c1", 15, 8, "a" * 80, ref=(0, 20)),))
+        self.assertIsNone(self.fix(early, "CAPTION_FLASH"))
+
+    def test_plan_expectations_are_decided_or_handed_over(self):
+        kinds = ("sources_unmodified", "captions_match_transcript", "custom")
+        p = plan_of(captions=(cap("c1", 0, 50),),
+                    qc_expectations=(*(QCExpectation(k[:9], k, "the joke lands") for k in kinds),
+                                     QCExpectation("size", "resolution", "", {"width": 160, "height": 90})))
+        rep = self.qc(p)
+        self.assertEqual([e["status"] for e in rep.expectations], ["not_run", "passed", "needs_person", "passed"])
+        self.assertIn("(custom): the joke lands", render_markdown(rep))
+        wrong = replace(p, captions=(cap("c1", 0, 50, "ello there"),))         # part of a word is not a quote
+        self.assertEqual(self.qc(wrong).expectations[1]["status"], "failed")
+
+    def test_empty_end_of_a_base_track(self):
+        tail = plan_of(seg("s1", 0, 0, 50), seg("a", 50, 50, 53, media="audio", track_id="a1", audio_track_id=None))
+        issue = self.only(self.qc(tail), "SHORT_GAP")
+        self.assertEqual((issue.frame_range, issue.auto_correction_safe), ((50, 53), False))
 
     def test_text_boxes_wide_and_tall(self):
         for size in ((1920, 1080), (1080, 1920)):

@@ -168,13 +168,17 @@ def _covers(intervals: Iterable[Interval], need_s: float) -> bool:
 
 def _split(ctx: Context, ranges, regions, min_frames: int, judge: Callable) -> tuple[list, list[dict]]:
     """Cut every detected range along the plan regions. `judge(region, a, b)` returns (reason, None) when the plan or
-    the original explains it, else (None, (span, evidence, confidence)). Neighbouring findings of one segment merge."""
+    the original explains it, else (None, (span, evidence, confidence)). Neighbouring findings of one segment merge.
+    `min_frames` is applied to what stays unexplained as a whole, so a defect that lies across a cut is not lost."""
     found: list[list] = []
     explained: list[dict] = []
+    edge = min(3, min_frames)                             # shorter leftovers at a border are rounding of the detector
     for a, b in ranges:
+        if b - a < min_frames:
+            continue
         for r in regions:
             x, y = max(a, r.start), min(b, r.end)
-            if y - x < min_frames:
+            if y - x < edge:
                 continue
             reason, finding = judge(r, x, y)
             if finding is None:
@@ -183,7 +187,13 @@ def _split(ctx: Context, ranges, regions, min_frames: int, judge: Callable) -> t
                 found[-1][1] = y
             else:
                 found.append([x, y, *finding])
-    return found, explained
+    chains: list[list[list]] = []
+    for f in found:
+        if chains and chains[-1][-1][1] == f[0]:
+            chains[-1].append(f)
+        else:
+            chains.append([f])
+    return [f for c in chains if c[-1][1] - c[0][0] >= min_frames for f in c], explained
 
 
 def _against_original(ctx: Context, span: Span, sig, intervals, x: int, y: int, what: str):

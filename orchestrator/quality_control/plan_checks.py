@@ -6,7 +6,7 @@ import math
 import os
 from itertools import combinations
 
-from edit_plan.capability import CAPTION_SIZE, TITLE_CENTERS, caption_center
+from edit_plan.capability import TITLE_CENTERS, caption_center, caption_size
 from edit_plan.frames import half_open, to_rate
 
 from .context import Context, NotApplicable, NotRun, Outcome
@@ -99,6 +99,9 @@ def caption_timing(ctx: Context) -> Outcome:
         want = math.ceil(max(lim.caption_min_s, chars / lim.caption_target_cps) * rate)
         least = math.ceil(max(lim.caption_flash_s, chars / lim.caption_max_cps) * rate)
         found = []
+        heard = _heard(ctx, c)
+        # a longer caption must not outlast its words by more than caption_sync allows
+        until = max((b for _, b in heard), default=0) + int(lim.caption_linger_max_s * rate) if heard else None
         if seconds < lim.caption_flash_s:
             found.append(("CAPTION_FLASH", f"on screen for {seconds:.2f} s"))
         elif seconds < lim.caption_min_s:
@@ -112,8 +115,14 @@ def caption_timing(ctx: Context) -> Outcome:
         for code, evidence in found:
             hard = code in ("CAPTION_FLASH", "CAPTION_UNREADABLE")
             out.issues.append(ctx.issue(code, "caption_timing", evidence, frames=_span(c), captions=(c.caption_id,),
-                                        data={"want_frames": want, "least_frames": least if hard else want}))
+                                        data={"want_frames": want, "least_frames": least if hard else want,
+                                              "latest_end": until}))
     return out
+
+
+def _caption_em(ctx: Context) -> float:
+    t = ctx.plan.timeline
+    return caption_size(t.width, t.height) * t.height
 
 
 def _lines(ctx: Context, text: str, em: float) -> tuple[int, int]:
@@ -133,7 +142,7 @@ def caption_lines(ctx: Context) -> Outcome:
     longest = lim.caption_line_chars_tall if _tall(ctx) else lim.caption_line_chars_wide
     most = lim.caption_max_lines_tall if _tall(ctx) else lim.caption_max_lines_wide
     for c in _captions(ctx):
-        count, width = _lines(ctx, c.text, CAPTION_SIZE * ctx.plan.timeline.height)
+        count, width = _lines(ctx, c.text, _caption_em(ctx))
         if ctx.backend != "local" and width > longest:
             out.issues.append(ctx.issue("CAPTION_LINE_LONG", "caption_lines", f"a line of {width} characters, default "
                                         f"limit {longest}", frames=_span(c), captions=(c.caption_id,)))
@@ -164,9 +173,10 @@ def safe_area(ctx: Context) -> Outcome:
     """Estimated: a plan has no text geometry, so the box comes from edit_plan's placement defaults and an average
     letter width."""
     lim, t = ctx.limits, ctx.plan.timeline
-    items = [(_span(c), c.text, caption_center(t.width, t.height), CAPTION_SIZE, {"captions": (c.caption_id,)})
+    items = [(_span(c), c.text, caption_center(t.width, t.height), _caption_em(ctx), {"captions": (c.caption_id,)})
              for c in ctx.plan.captions]
-    items += [((a, b), s.title_text, TITLE_CENTERS[s.title_position], lim.title_size, {"segments": (s.segment_id,)})
+    items += [((a, b), s.title_text, TITLE_CENTERS[s.title_position], lim.title_size * min(t.width, t.height),
+               {"segments": (s.segment_id,)})
               for a, b, s in ctx.map.titles]
     if not items:
         raise NotApplicable("the plan has no captions or titles")
@@ -181,8 +191,7 @@ def safe_area(ctx: Context) -> Outcome:
                   "top": cy + half_h - (1 - top), "bottom": bottom - (cy - half_h)}
         return ", ".join(f"{k} by {v:.1%} of the frame" for k, v in beyond.items() if v > 0.0005)
     out = Outcome(measured={"method": "estimated from placement defaults, not measured in the picture"})
-    for frames, text, center, size, ids in items:
-        em = size * t.height
+    for frames, text, center, em, ids in items:
         smallest = em / 2 if ctx.backend == "local" else em       # the local renderer shrinks text to half at most
         if over := outside(text, center, smallest, (0.0, 0.0, 0.0)):
             code, where = "TEXT_OUTSIDE_FRAME", "frame"
@@ -192,6 +201,53 @@ def safe_area(ctx: Context) -> Outcome:
             continue
         out.issues.append(ctx.issue(code, "safe_area", f"the estimated text box passes the {where}: {over}",
                                     frames=frames, confidence=0.6, **ids))
+    return out
+
+
+def _heard(ctx: Context, c) -> list[tuple[int, int]]:
+    """Timeline ranges in which any part of the caption's quoted source range is heard, joined over short holes."""
+    ref, rate, out = c.transcript_ref, ctx.map.rate, []
+    if ref is None:
+        return out
+    for s in ctx.map.audio:
+        if s.source.source_id != ref.source_id:
+            continue
+        first, end = half_open(s.segment)
+        a, b = max(first, ref.start_frame), min(end, ref.end_frame)
+        if a < b:
+            scale = rate / to_rate(s.source.frame_rate).value
+            out.append((s.start + math.floor((a - first) * scale), min(s.end, s.start + math.ceil((b - first) * scale))))
+    joined: list[tuple[int, int]] = []
+    for a, b in sorted(out):
+        if joined and a - joined[-1][1] <= ctx.limits.caption_lead_max_s * rate:
+            joined[-1] = (joined[-1][0], max(b, joined[-1][1]))
+        else:
+            joined.append((a, b))
+    return joined
+
+
+def caption_sync(ctx: Context) -> Outcome:
+    """The caption is on screen while its quoted range is heard. The quoted range is the finest position the plan has:
+    a caption that quotes a few words of a long range can still be early or late within that range."""
+    lim, rate, out = ctx.limits, float(ctx.map.rate), Outcome()
+    for c in _captions(ctx):
+        if c.transcript_ref is None:
+            continue                                       # plan_valid reports it
+        (start, end), heard = _span(c), _heard(ctx, c)
+        kw = {"frames": (start, end), "captions": (c.caption_id,)}
+        together = [(a, b) for a, b in heard if a < end and start < b]
+        if not heard:
+            out.issues.append(ctx.issue("CAPTION_NOT_HEARD", "caption_sync",
+                                        "the quoted source range is nowhere in the edit's sound", **kw))
+        elif not together:
+            where = ", ".join(f"{a} to {b - 1}" for a, b in heard)
+            out.issues.append(ctx.issue("CAPTION_OUT_OF_SYNC", "caption_sync",
+                                        f"the quoted words are heard at frames {where}, not while the caption is shown", **kw))
+        else:
+            lead, linger = (together[0][0] - start) / rate, (end - together[-1][1]) / rate
+            if lead > lim.caption_lead_max_s or linger > lim.caption_linger_max_s:
+                out.issues.append(ctx.issue("CAPTION_SYNC_LOOSE", "caption_sync", f"the caption starts {lead:.2f} s before "
+                                            f"and ends {linger:.2f} s after its quoted words (negative = inside)", **kw))
     return out
 
 
