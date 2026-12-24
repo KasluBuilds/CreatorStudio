@@ -296,6 +296,28 @@ class RealRenderTests(unittest.TestCase):
         json.dumps(r.to_dict())
         return r
 
+    def test_damaged_original_is_reported(self):
+        """ffmpeg fills the holes of a damaged file and exits with 0; the result must not look clean."""
+        dv = dict(media="video_audio", purpose="dialogue", track_id="v1", audio_track_id="a1", speaker="creator")
+        path = self.inp / "damaged.mp4"
+        shutil.copyfile(self.inp / "a2997.mp4", path)
+        rate = Rate(30000, 1001)
+        p = lambda src: plan([src], [seg("a", 0, 0, 100, src.source_id, **dv)], rate=rate)
+        self.assertNotIn("SOURCE_DECODE_ERRORS", [x.code for x in self.render(p(self.src["S2997"])).problems])
+        rows = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "packet=pos,size", "-of",
+                               "csv=p=0", str(path)], check=True, capture_output=True, text=True).stdout.split()
+        data = bytearray(path.read_bytes())
+        for row in rows[40:80]:
+            size, pos = map(int, row.strip(",").split(",")[:2])
+            data[pos:pos + size] = b"\xff" * size
+        path.write_bytes(data)
+        r = self.render(p(self.add("DAMAGED", "damaged.mp4", rate, 190)))
+        found = [x for x in r.problems if x.code == "SOURCE_DECODE_ERRORS"]
+        self.assertTrue(found, r.to_dict())
+        self.assertEqual(found[0].severity, "warning")
+        self.assertTrue(found[0].detail)
+        self.assertNotIn(str(self.tmp), found[0].detail)
+
     def frames(self, r):
         """Decoded luma planes, one per frame."""
         raw = ff("-i", r.path, "-map", "0:v", "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-")

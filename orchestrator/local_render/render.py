@@ -63,8 +63,8 @@ class _Job:
         self.tools: Tools | None = None
         self.plan_hash: str | None = None
 
-    def warn(self, code: str, message: str) -> None:
-        self.problems.append(Problem(code, "warning", message))
+    def warn(self, code: str, message: str, detail: str = "") -> None:
+        self.problems.append(Problem(code, "warning", message, detail))
 
     # ------------------------------------------------------------------
     def run(self, out_path, roots, runner) -> RenderResult:
@@ -189,9 +189,10 @@ class _Job:
             name = f"piece_{n:05d}.mp4"
             (work / "graph.txt").write_text(g.finish(ass), encoding="ascii", newline="\n")   # no command line limit
             what = f"picture frames {g.start}-{end - 1}"
-            out, _ = self.tools.run("ffmpeg", [*graph.QUIET, *g.inputs, "-/filter_complex", "graph.txt", "-map", "[out]",
-                                               *graph.video_encoder(self.profile, self.rate), "-progress", "pipe:1",
-                                               name], what=what, timeout=self.timeout(g.frames), cwd=str(work))
+            out, err = self.tools.run("ffmpeg", [*graph.QUIET, *g.inputs, "-/filter_complex", "graph.txt", "-map", "[out]",
+                                                 *graph.video_encoder(self.profile, self.rate), "-progress", "pipe:1",
+                                                 name], what=what, timeout=self.timeout(g.frames), cwd=str(work))
+            self.decode_errors(what, err)
             made = re.findall(r"^frame=\s*(\d+)", out, re.MULTILINE)
             if not made or int(made[-1]) != g.frames:
                 raise RenderError("FRAME_COUNT_MISMATCH", f"{what}: {made[-1] if made else 'no'} frames were made, "
@@ -201,6 +202,13 @@ class _Job:
         if seen != self.total:
             raise RenderError("FRAME_COUNT_MISMATCH", f"the schedule covers {seen} of {self.total} frames")
         return pieces
+
+    def decode_errors(self, what: str, err: str) -> None:
+        """ffmpeg reports a damaged original only as text and still exits with 0: silence or broken pictures fill the hole."""
+        if err.strip():
+            self.warn("SOURCE_DECODE_ERRORS", f"{what}: ffmpeg reported errors while reading the originals; the sound may have "
+                                              "holes or the picture may be broken there",
+                      self.tools.scrub("\n".join(err.strip().splitlines()[-15:]))[-2000:])
 
     def timeout(self, frames: int) -> float:
         """Generous on purpose: it stops a hung process, it does not judge a slow one."""
@@ -220,8 +228,10 @@ class _Job:
         for i in range(0, len(self.clips), AUDIO_BATCH):
             batch = [(c, self.media[c.source_id], f"clip_{n}.raw") for n, c in enumerate(self.clips[i:i + AUDIO_BATCH])]
             longest = max(c.samples for c, _, _ in batch)
-            self.tools.run("ffmpeg", graph.audio_extract(batch), what=f"sound of {batch[0][0].segment_id!r} and following",
-                           timeout=300 + 2 * longest / SAMPLE_RATE, cwd=str(work))
+            _, err = self.tools.run("ffmpeg", graph.audio_extract(batch),
+                                    what=f"sound of {batch[0][0].segment_id!r} and following",
+                                    timeout=300 + 2 * longest / SAMPLE_RATE, cwd=str(work))
+            self.decode_errors("sound of " + ", ".join(repr(c.segment_id) for c, _, _ in batch), err)
             for clip, _, name in batch:
                 raw = work / name
                 got = raw.stat().st_size // SAMPLE_BYTES if raw.exists() else 0
