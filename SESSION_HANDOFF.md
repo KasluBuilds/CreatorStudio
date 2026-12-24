@@ -4,7 +4,7 @@
 
 # Session handoff
 
-Status record dated **2026-11-18**. Baseline commit **`93a9a829e073`** on `main`.
+Status record dated **2026-12-24**. Baseline commit **`93a9a829e073`** on `main`.
 
 ## User-action gates (things Lukas must be told at a milestone)
 
@@ -26,8 +26,8 @@ Status record dated **2026-11-18**. Baseline commit **`93a9a829e073`** on `main`
 
 ## Progress (computed from PROJECT_STATUS.json)
 
-- Implementation: **43.0%**  
-- Verification: **16.5%**  
+- Implementation: **58.5%**  
+- Verification: **21.8%**  
 - 29 milestones, total weight 164. Verification never exceeds implementation. Weights are PROPOSED: drafted by an AI session and not yet reviewed by Lukas, so these figures are provisional. 
 - How to read them: *implementation* is the weighted share of milestones whose code exists (half credit if in progress); *verification* is the weighted share demonstrated at the level evidence supports. Neither measures effort, time left, or whether the product works on real footage.
 - Milestones verified on reviewed real input: 0 of 29 (none).
@@ -39,12 +39,12 @@ Status record dated **2026-11-18**. Baseline commit **`93a9a829e073`** on `main`
 | Governance | 6 | 100.0% | 37.5% |
 | Phase 0 | 5 | 100.0% | 50.0% |
 | Phase 1 | 10 | 100.0% | 50.0% |
-| Phase 2 | 22 | 59.1% | 29.5% |
+| Phase 2 | 22 | 72.7% | 36.4% |
 | Phase 3 | 21 | 47.6% | 16.7% |
-| Phase 4 | 22 | 65.9% | 19.3% |
-| Phase 5 | 26 | 23.1% | 5.8% |
+| Phase 4 | 22 | 77.3% | 25.0% |
+| Phase 5 | 26 | 84.6% | 21.2% |
 | Phase 6 | 22 | 0.0% | 0.0% |
-| Phase 7 | 8 | 0.0% | 0.0% |
+| Phase 7 | 8 | 50.0% | 25.0% |
 | Phase 8 | 6 | 0.0% | 0.0% |
 | State foundation | 6 | 100.0% | 25.0% |
 
@@ -59,8 +59,8 @@ Status record dated **2026-11-18**. Baseline commit **`93a9a829e073`** on `main`
 | M-DNA-01 | Creator DNA evidence store and confidence model | 6 | IMPLEMENTED | UNIT_ISOLATED (IN_PROGRESS) |
 | M-DNA-02 | Creator DNA learned from real recordings | 8 | NOT_STARTED | NONE (NOT_STARTED) |
 | M-DNA-03 | Creator-facing review of transcripts, speakers and traits | 3 | NOT_STARTED | NONE (NOT_STARTED) |
-| M-EDT-01 | Validated edit-plan schema and Editor planning workflow | 8 | NOT_STARTED | NONE (NOT_STARTED) |
-| M-EDT-02 | High-level validated Resolve wrapper | 8 | NOT_STARTED | NONE (NOT_STARTED) |
+| M-EDT-01 | Validated edit-plan schema and Editor planning workflow | 8 | IMPLEMENTED | UNIT_ISOLATED (IN_PROGRESS) |
+| M-EDT-02 | High-level validated Resolve wrapper | 8 | IMPLEMENTED | UNIT_ISOLATED (IN_PROGRESS) |
 | M-HRD-01 | Production hardening | 6 | NOT_STARTED | NONE (NOT_STARTED) |
 | M-INF-01 | Canonical GitHub repository and safety configuration | 3 | IMPLEMENTED | INTEGRATION (IN_PROGRESS) |
 | M-INF-02 | Governance layer and deterministic progress calculation | 3 | IMPLEMENTED | UNIT_ISOLATED (IN_PROGRESS) |
@@ -72,12 +72,12 @@ Status record dated **2026-11-18**. Baseline commit **`93a9a829e073`** on `main`
 | M-LFE-02 | Review render, QC loop and export verification | 8 | NOT_STARTED | NONE (NOT_STARTED) |
 | M-LFE-03 | First end-to-end long-form pipeline ready for real-world validation | 4 | NOT_STARTED | NONE (NOT_STARTED) |
 | M-MED-01 | Media analysis foundation | 6 | IN_PROGRESS | UNIT_ISOLATED (IN_PROGRESS) |
-| M-MED-02 | Transcription engine and time-aligned transcripts | 6 | BLOCKED | NONE (NOT_STARTED) |
+| M-MED-02 | Transcription engine and time-aligned transcripts | 6 | IN_PROGRESS | UNIT_ISOLATED (IN_PROGRESS) |
 | M-RSR-01 | Research Agent offline foundation | 6 | IMPLEMENTED | UNIT_ISOLATED (IN_PROGRESS) |
-| M-RSR-02 | Live research providers and pipeline integration | 5 | NOT_STARTED | NONE (NOT_STARTED) |
+| M-RSR-02 | Live research providers and pipeline integration | 5 | IN_PROGRESS | UNIT_ISOLATED (IN_PROGRESS) |
 | M-RSV-01 | Resolve Free scripting, bridge and MCP baseline | 5 | IMPLEMENTED | INTEGRATION (IN_PROGRESS) |
 | M-RSV-02 | Safe, validated Resolve operations | 10 | IMPLEMENTED | INTEGRATION (IN_PROGRESS) |
-| M-SFE-01 | Short-form repurposing and vertical export | 8 | NOT_STARTED | NONE (NOT_STARTED) |
+| M-SFE-01 | Short-form repurposing and vertical export | 8 | IN_PROGRESS | UNIT_ISOLATED (IN_PROGRESS) |
 | M-SHT-01 | Shot, transition and candidate detection with CLI | 5 | IMPLEMENTED | INTEGRATION (IN_PROGRESS) |
 | M-SPK-01 | Speaker attribution and Creator DNA eligibility | 4 | IMPLEMENTED | INTEGRATION (IN_PROGRESS) |
 | M-STA-01 | Persistent project state, checkpoints, handoff and recovery | 6 | IMPLEMENTED | UNIT_ISOLATED (IN_PROGRESS) |
@@ -144,12 +144,14 @@ Unresolved ownership: `creator_state`, `media_analysis`, `speaker_attribution`, 
 
 ## Next actions
 
-1. Lukas reviews the milestone weights and confirms or changes package owners.
-2. Decide Q11 (transcription engine) so M-MED-02 can start; it unblocks real-input work for Creator DNA and Creative Director.
-3. Lukas decides whether to approve the milestone weights (weights_status) and who owns the UNRESOLVED packages.
-4. Lukas to confirm, in ChatGPT, that the weekly "Phase 6 Readiness Check" automation can read the repository (public since 2026-11-17) and to report the result of its first completed run; until then its successful access is NOT VERIFIED.
-5. Deferred from wave w01 (waves/w01-acquisition-providers-review/DEFERRED.md): Research providers (M-RSR-02, offline and transport-injected) to be scheduled in a future wave after PR #32 lands or is withdrawn, and the Creator review workflow (M-DNA-03) after PR #34 lands or is withdrawn; Q30 and Q39 (review workflow shape, how the creator is identified) remain decisions for Lukas.
-6. Lukas: decide whether Resolve renders may be written into CreatorStudio\Projects (bridge output allowlist; currently only the Movies folder). Needed before long-form renders inside project folders.
+1. Main: finish T-QC-001 (#266) and T-PRD-001, then merge them; first fix the editor's too short captions, which block long captioned videos (coordination/mission-2026-12-24/MISSION.md, Remaining work).
+2. Lukas: start the in-app Resolve bridge once so that timeline_assembly can be tested live on a disposable project; this is the next step towards M-LFE-03.
+3. Lukas reviews the milestone weights and confirms or changes package owners.
+4. Decide Q11 (transcription engine) so M-MED-02 can start; it unblocks real-input work for Creator DNA and Creative Director.
+5. Lukas decides whether to approve the milestone weights (weights_status) and who owns the UNRESOLVED packages.
+6. Lukas to confirm, in ChatGPT, that the weekly "Phase 6 Readiness Check" automation can read the repository (public since 2026-11-17) and to report the result of its first completed run; until then its successful access is NOT VERIFIED.
+7. Deferred from wave w01 (waves/w01-acquisition-providers-review/DEFERRED.md): Research providers (M-RSR-02, offline and transport-injected) to be scheduled in a future wave after PR #32 lands or is withdrawn, and the Creator review workflow (M-DNA-03) after PR #34 lands or is withdrawn; Q30 and Q39 (review workflow shape, how the creator is identified) remain decisions for Lukas.
+8. Lukas: decide whether Resolve renders may be written into CreatorStudio\Projects (bridge output allowlist; currently only the Movies folder). Needed before long-form renders inside project folders.
 
 ## Where things live
 

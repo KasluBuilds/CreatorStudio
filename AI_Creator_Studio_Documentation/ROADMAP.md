@@ -98,48 +98,52 @@ Implemented 2026-11-08 in `orchestrator/creator_dna/` (details: `CREATOR_DNA.md`
 
 ## Phase 4 — Research and asset services
 
-Offline library foundations exist and are not wired into the pipeline, with no live providers: `orchestrator/research/` (M-RSR-01) and `orchestrator/assets/` (M-AST-01). The items below describe the full capability and stay open (M-RSR-02, M-AST-02).
+Foundations: `orchestrator/research/` (M-RSR-01) and `orchestrator/assets/` (M-AST-01). Since 2026-12-24 live providers exist (`research_providers`, `asset_sources`); the pipeline that uses them (`T-PRD-001`) is not on `main` yet. `[~]` below means: implemented and tested on synthetic media, not on real footage. M-RSR-02 and M-AST-02 stay open.
 
-- [ ] Implement Research Agent and source-quality rules.
-- [ ] Add topic/trend discovery and research briefs.
-- [ ] Implement Asset Agent.
-- [ ] Add rights/provenance manifest and automated rejection rules.
+- [~] Implement Research Agent and source-quality rules. (Searches public sources and rates them by rule; nobody reads the sources yet.)
+- [~] Add topic/trend discovery and research briefs. (Topic search only; no trends.)
+- [~] Implement Asset Agent. (Own library, drawn cards and charts, Wikimedia Commons; no generated images.)
+- [~] Add rights/provenance manifest and automated rejection rules. (Outside files need a named person's attestation; no real file has been attested.)
 - [ ] Create asset library indexing.
 
 ## Phase 5 — Creative planning and edit representation
 
-`orchestrator/creative_director/` (M-CRD-01) is an offline story-brief foundation. It is not the Editor Agent and not the shared edit-plan schema (M-EDT-01).
+`orchestrator/creative_director/` (M-CRD-01) is an offline story-brief foundation. The edit-plan contract is `orchestrator/edit_plan/` and the editor is `orchestrator/editor/` (M-EDT-01). `[~]` below means: implemented and tested on synthetic media, not on real footage.
 
-- [ ] Define validated edit-plan JSON schema.
-- [ ] Build Creative Director workflow.
-- [ ] Build Editor planning workflow.
-- [ ] Add source-range/frame validation.
-- [ ] Add track/operation capability validation.
-- [ ] Build high-level Resolve wrapper functions.
+- [~] Define validated edit-plan JSON schema. (`edit-plan/0.2`)
+- [~] Build Creative Director workflow. (Runs inside the pipeline; moments come from a person, a model in a session, or weak word heuristics.)
+- [~] Build Editor planning workflow.
+- [~] Add source-range/frame validation.
+- [~] Add track/operation capability validation.
+- [~] Build high-level Resolve wrapper functions. (`timeline_assembly`; run only against the in-memory fake.)
 
 ## Phase 6 — Long-form autonomous editing
 
 > **User-action gate `G-FIRST-REAL-VIDEO` (PENDING).** When Phase 6 reaches its first end-to-end long-form editing pipeline ready for real-world validation (readiness milestone `M-LFE-03` implemented: all five readiness criteria evidenced; long-form assembly alone does not fire it), tell Lukas to stop development-only work and start producing real videos, give him `AI_Creator_Studio_Documentation/FIRST_REAL_VIDEO_CHECKLIST.md`, explain safe ingestion, start validating long-form editing on the real recordings, and use the resulting long-form videos as the source for Phase 7 short-form repurposing. This is a milestone-triggered action, not an instruction to film now. The in-repository reminder is enforced by `governance validate` failing once the trigger fires, and shown by `SESSION_HANDOFF.md`. A weekly ChatGPT "Phase 6 Readiness Check" is REPORTED by Lukas as scheduled outside the repository (not verified by Claude; no completed check of the private repository is recorded; see `PROJECT_OPERATING_PROTOCOL.md` section 14).
 
-- [ ] Build new timeline from validated plan.
-- [ ] Add purposeful B-roll, graphics and captions.
-- [ ] Add audio processing workflow.
-- [ ] Add review render and QC feedback loop.
+Quality control (#266) and the pipeline (`T-PRD-001`) are implemented on branches, not on `main`. Two backends run the same plan: `local` renders with ffmpeg and makes no Resolve timeline; `resolve` builds one. `[~]` below means: implemented and tested on synthetic media, not on real footage.
+
+- [~] Build new timeline from validated plan. (Fake Resolve only; a live run is the next step.)
+- [~] Add purposeful B-roll, graphics and captions. (Placed when an asset exists; the choice is by keyword.)
+- [~] Add audio processing workflow. (Dead air, fixed music level, loudness; no noise reduction.)
+- [~] Add review render and QC feedback loop. (Local backend.)
 - [ ] Run on a real but backed-up project.
-- [ ] Verify final export automatically.
+- [~] Verify final export automatically. (Local backend.)
 
 ## Phase 7 — Short-form repurposing
 
-- [ ] Identify independent short-form moments.
-- [ ] Create hook/context/payoff structure per cutdown.
-- [ ] Add vertical reframing and safe-area checks.
-- [ ] Export TikTok/Reels/Shorts variants.
-- [ ] Verify every short stands alone.
+`orchestrator/short_form/` (M-SFE-01). `[~]` below means: implemented and tested on synthetic media, not on real footage.
+
+- [~] Identify independent short-form moments.
+- [~] Create hook/context/payoff structure per cutdown. (Chosen, not created: an idea without them is refused.)
+- [~] Add vertical reframing and safe-area checks. (No subject detection.)
+- [ ] Export TikTok/Reels/Shorts variants. (One 1080x1920 file for all three.)
+- [~] Verify every short stands alone. (Word rules only.)
 - [ ] Add selective long-form promotional variants.
 
 ## Phase 8 — Production hardening
 
-- [~] Add crash recovery and resumable jobs. (State, checkpoints and resume detection exist — see "State foundation"; automatic resumption by an orchestrator does not.)
+- [~] Add crash recovery and resumable jobs. (State, checkpoints and resume detection exist — see "State foundation"; `production run` on the branch of `T-PRD-001` continues an interrupted project, synthetic-tested.)
 - [~] Add versioned project backups and rollback. (State checkpoints exist; rollback of Resolve projects and media is not built.)
 - [ ] Add job dashboard/status reporting.
 - [ ] Add performance and cost measurement.

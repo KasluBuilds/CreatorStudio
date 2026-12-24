@@ -152,6 +152,12 @@ OmniRoute:
 
 ## 6. Change log
 
+### 2026-12-24
+- Overnight mission authorized by Lukas (record: `coordination/mission-2026-12-24/MISSION.md`). A first pipeline from footage to a checked long-form file and vertical shorts exists on the branch of `T-PRD-001`, tested on synthetic media only; it is not on `main` yet.
+- PROPOSED by the implementers, for Lukas to confirm or change: a local ffmpeg backend beside Resolve; without marked moments everything the creator said is kept; a noted pause may be shortened only when transcript and sound both show dead air; -14 LUFS for the final file; an idea for a short without its own hook is refused.
+- Still OPEN: Q11 (engine). A local Whisper adapter and measurements on one synthetic English voice exist, Croatian is unmeasured. Whether CC BY-SA pictures may be used (most Commons pictures are). Whether Resolve may render into `CreatorStudio\Projects`.
+- Problems reported to other packages, not fixed: `creative_director` can refuse its own brief when a cold open is also a callback's payoff; `media_analysis.save_transcript` refuses a second transcript that differs only in its creation time.
+
 ### 2026-11-18
 - Issue #44 (development supervisor) authorized by Lukas. DECIDED (by the lanes, within that authorization): Main is an interactive `claude` session in its own console window and workers are headless stream-json sessions; compaction of Main means a verified handoff followed by session replacement because the supervisor cannot type into Main. DECIDED: the product identity of the dashboard is Orbit, while released artifact names, package ids and file names are not renamed. PROCEDURE: Main opens pull requests for this mission and does not merge them.
 - OPEN: how to read account usage and reset windows (the worker stream carries a `rate_limit_event` that nothing parses yet; no statusLine is configured); a real MCP transport for Resolve discovery; which Resolve project is the intended one (the open project was a disposable probe, not `MCP_COMPATIBILITY_TEST`); Groq routes in OmniRoute return authentication errors; whether Claude Code works through OmniRoute; a process start-time check against PID reuse in recovery; a file lock for concurrent processes on one state directory.
