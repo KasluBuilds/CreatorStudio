@@ -1,7 +1,7 @@
 # creator_preferences
 
 Remembers what the creator says about finished videos and turns it into settings for the next one. Status: **implemented, unit-tested with
-made-up feedback; not connected to `production` and never used with real feedback.** Creator DNA (`creator_dna`) is something else: it
+made-up feedback; read by `production` through its setting `preferences`, never used with real feedback.** Creator DNA (`creator_dna`) is something else: it
 describes how the creator speaks, from recordings.
 
 ```
