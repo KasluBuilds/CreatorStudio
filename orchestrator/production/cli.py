@@ -54,18 +54,20 @@ def attribute(project: Project, by: str, *, names=None, start_s=None, end_s=None
         raise ConfigError("--by must be human:<name>: only a person can say who is speaking")
     chosen, _ = material.dialogue_items(project, load(project.dir))
     if names:
-        missing = set(names) - {i["name"] for i in chosen}
+        named = {n: material.pick(chosen, n, "--file") for n in names}
+        missing = sorted(n for n, i in named.items() if i is None)
         if missing:
-            raise ConfigError(f"not a dialogue source: {', '.join(sorted(missing))}")
-        chosen = [i for i in chosen if i["name"] in names]
+            raise ConfigError(f"not a dialogue source: {', '.join(missing)}")
+        wanted = {i["id"] for i in named.values()}
+        chosen = [i for i in chosen if i["id"] in wanted]
     if start_s is not None and start_s < 0 or None not in (start_s, end_s) and start_s >= end_s:
         raise ConfigError("--from must be 0 or more and smaller than --to")
     for i in chosen:
         length = (i["container"] or {}).get("duration_seconds")
         if length is None and end_s is None:
-            raise ConfigError(f"{i['name']}: the duration is unknown; give --from and --to")
+            raise ConfigError(f"{material.label(i)}: the duration is unknown; give --from and --to")
         if length is not None and max(start_s or 0.0, 0.0 if end_s is None else end_s - 1.0) >= length:
-            raise ConfigError(f"{i['name']} is only {length} s long")
+            raise ConfigError(f"{material.label(i)} is only {length} s long")
     if project.load_state()["stages"]["understand"]["status"] in schema.DONE_STATUSES:
         project.reopen_stage("understand", f"speaker statement by {by}")
     store = analysis.attribution_store(project)
@@ -78,7 +80,7 @@ def attribute(project: Project, by: str, *, names=None, start_s=None, end_s=None
         call = store.human_correct_span if earlier else store.human_confirm_span
         call(i["id"], a, b, kind, by, "statement given to the production command",
              person_id=None if identity == "creator" else "other-1")
-    return [i["name"] for i in chosen]
+    return [material.label(i) for i in chosen]
 
 
 def _print(res: RunResult, project: Project, out) -> int:

@@ -63,7 +63,7 @@ def _same(before, now, name: str) -> bool:
     """A named file that has disappeared is no change: its content was already used and nothing better is known."""
     if before == now:
         return True
-    if name not in FILES or not (isinstance(before, list) and isinstance(now, list)) or before[0] != now[0]:
+    if name not in FILES or not (isinstance(before, list) and isinstance(now, list) and before and now) or before[0] != now[0]:
         return False
     return all(b == n or n is None for b, n in zip(before[1], now[1]))
 

@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from creator_state.project import Project
 from creator_state.schema import STAGE_IDS
-from production import ConfigError, NeedsInput, ProductionConfig, StageFailed, changes, cli, config, run, runner, stages
+from production import ConfigError, NeedsInput, ProductionConfig, StageFailed, changes, cli, config, material, run, runner, stages
 from production.context import Context, Services, StageResult
 from production.material import speech_span
 
@@ -53,6 +53,9 @@ class RunTests(RunnerCase):
     def test_until_then_continue(self):
         self.assertEqual(run(self.project, until="research").status, "stopped")
         self.assertEqual(self.calls, list(STAGE_IDS[:3]))
+        for stage in ("research", "understand"):                 # already done: asked again, nothing more happens
+            res = run(self.project, until=stage)
+            self.assertEqual((res.status, res.stage, res.completed, len(self.calls)), ("stopped", stage, [], 3))
         self.assertEqual(run(self.project).completed, list(STAGE_IDS[3:]))
         with self.assertRaises(ValueError):
             run(self.project, until="nope")
@@ -180,6 +183,30 @@ class SpeechSpanTests(unittest.TestCase):
         self.assertEqual(speech_span(1.25, 6.0, [(1.4, 2.4)], [(0.2, 1.4)], [(1.25, 1.4), (2.4, 6.0)])[0], 1.25)
 
 
+class NameTests(unittest.TestCase):
+    def test_a_name_that_two_recordings_have_is_a_question(self):
+        pool = [{"id": f"m{n}", "name": "clip.mp4", "relative_to_source": f"{d}/clip.mp4"} for n, d in enumerate(("camera", "phone"))]
+        with self.assertRaises(NeedsInput) as cm:
+            material.pick(pool, "clip.mp4", "transcripts")
+        self.assertIn("phone/clip.mp4", cm.exception.message)
+        self.assertEqual([material.pick(pool, k, "x")["id"] for k in ("phone/clip.mp4", "m0")], ["m1", "m0"])
+        self.assertEqual(material.pick(pool[:1], "clip.mp4", "x")["id"], "m0")
+        self.assertIsNone(material.pick(pool, "other.mp4", "x"))
+
+
+class SpeakerTests(unittest.TestCase):
+    def test_a_line_that_is_partly_somebody_elses_is_nobodys(self):
+        from speaker_attribution import AttributionStore, Identity
+        for a, b, want in ((5.0, 7.0, None), (4.5, 6.6, None), (4.0, 6.6, "other"), (6.6, 9.0, "creator"), (6.5, 9.0, "creator"), (3.0, 7.0, "other")):
+            with self.subTest(other=(a, b)), tempfile.TemporaryDirectory() as d:
+                store = AttributionStore(d)
+                store.human_confirm_span("m", 0.0, 12.0, Identity.CREATOR, "human:t", "test")
+                store.human_correct_span("m", a, b, Identity.OTHER_IDENTIFIED, "human:t", "test", person_id="other-1")
+                got, why = material.speaker_of(store, "m", 4.0, 6.6)
+                self.assertEqual((got, bool(why)), (want, want is None))
+                self.assertEqual(material.speaker_of(store, "other-file", 4.0, 6.6)[0], None)
+
+
 class ChangeTests(RunnerCase):
     def test_every_setting_belongs_to_one_stage(self):
         named = [n for names in changes.READS.values() for n in names]
@@ -199,6 +226,16 @@ class ChangeTests(RunnerCase):
         marks.write_text("[1]")             # same setting, other content
         run(self.project)
         self.assertEqual(self.calls[0], "creative_plan")
+
+    def test_a_list_of_files_may_be_set_and_cleared_after_the_stage(self):
+        """Seen in review: every run crashed until the setting was put back."""
+        run(self.project)
+        engine = self.root / "a.engine.json"
+        engine.write_text("{}")
+        for files in ((str(engine),), ()):
+            config.save(self.project.dir, ProductionConfig(speech_engines=files))
+            self.calls.clear()
+            self.assertEqual((run(self.project).status, self.calls[0]), ("completed", "understand"))
 
     def test_a_file_that_is_gone_changes_nothing(self):
         srt = self.root / "a.srt"
@@ -318,7 +355,7 @@ class SpeechEngineTests(RunnerCase):
         self.assertIn("jarvis", notes[0])
         self.assertIn("not built yet", notes[0])
         self.assertEqual(self.choose(self.engine("jarvis"))[1], [])
-        self.assertIn("stand-in", self.choose(self.engine("fake", synthetic=True))[1][0])
+        self.assertEqual(self.choose(self.engine("fake", synthetic=True))[0].kind, "synthetic_fixture")   # said wherever its words are used
 
     def test_no_usable_engine_is_a_question(self):
         for files, settings in (([self.engine("english", languages=["en"])], {}), ([str(self.root / "missing.json")], {}),

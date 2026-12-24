@@ -100,11 +100,14 @@ def _run(project: Project, services: Services, until: str | None) -> RunResult:
         changes.reopen_changed(project, cfg)
         changes.set_aside(project)
     except ConfigError as exc:
-        return stop("needs_input", None, "USED_SETTINGS_DAMAGED", str(exc), f"delete {changes.USED} in the project folder")
+        return stop("needs_input", None, "USED_SETTINGS_DAMAGED", str(exc), f"delete {changes.USED} in the project folder, then reopen every finished stage whose settings you changed: "
+                    f"python -B -m creator_state reopen-stage {project.dir.name} <stage> \"<reason>\"")
     except OSError as exc:
         return stop("needs_input", None, "DELIVERABLE_IN_USE", f"an outdated deliverable could not be moved aside: {exc}",
                     "close the program that has the file open and run again")
     while (stage := schema.first_unfinished(project.load_state())) is not None:
+        if until and schema.STAGE_IDS.index(stage) > schema.STAGE_IDS.index(until):
+            return stop("stopped", until, None, f"{until} is already finished")
         try:
             project.start_stage(stage)
         except UncertainOperationError as exc:

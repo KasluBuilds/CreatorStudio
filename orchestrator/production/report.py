@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 
+from . import material as M
 from .context import Context
 
 
@@ -17,7 +18,7 @@ def _edit_lines(ctx: Context, state: dict) -> list[str]:
         return []
     d, plan = ctx.read_json("edit_plans/edit_decisions.json"), ctx.read_json("edit_plans/plan-v1.json")
     rates = {x["source_id"]: x["frame_rate"]["num"] / x["frame_rate"]["den"] for x in plan["sources"]}
-    names = {x["source_id"]: x["path"].replace("\\", "/").rsplit("/", 1)[-1] for x in plan["sources"]}
+    names = {i["id"]: M.label(i) for i in M.items(ctx.project)}
 
     def where(x) -> str:
         sid = x.get("source_id")
@@ -30,6 +31,20 @@ def _edit_lines(ctx: Context, state: dict) -> list[str]:
            f"repeated speech and {st['speech_left_out_s']:.1f} s of other speech left out"]
     out += [f"- {x['action']}: {x['reason']}{where(x)}" for x in d["decisions"]
             if x["action"] not in ("placed", "kept", "skipped", "estimated")]
+    if state["stages"]["review_iteration"]["status"] == "completed":        # a correction may have made a newer version
+        plan = ctx.read_json("edit_plans/plan-final.json")
+    used: dict = {}
+    for x in plan["segments"]:
+        if x["source_id"] in rates and x["source_in"] is not None:
+            used.setdefault(x["source_id"], []).append((x["source_in"], x["source_out"]))
+    unused = []
+    for sid, rows in M.frame_transcript(ctx.project, ctx.cfg, M.inventory(ctx.project, ctx.cfg)).items():
+        for r in rows:
+            a, b = r["start_frame"], r["end_frame"]
+            if r["speaker"] == "creator" and sum(max(0, min(b, y) - max(a, x)) for x, y in used.get(sid, ())) < 0.5 * (b - a):
+                unused.append(f"- \"{r['text']}\"{where({'source_id': sid, 'source_in': a, 'source_out': b})}")
+    if unused:
+        out += ["", "Said by the creator, but not in the video:", ""] + unused
     if any(x["action"] == "estimated" for x in d["decisions"]):
         out.append("- Caption times inside a line are estimated from the text length: the transcript has no word times")
     if d["suggestions"]:

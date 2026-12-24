@@ -23,7 +23,7 @@ SLIVER_S = 0.15
 DRIFT_S = 0.3
 MIN_LINE_S = 0.3
 CHOICE = "analysis/chosen_transcripts.json"
-AUDIO_ONLY_RATE = Fraction(25)      # frame grid for a sound-only source when no video sets one
+HEARD = "analysis/recognition_warnings.json"      # transcript id -> what the engine warned about; a transcript is recognised once and used often
 
 
 def items(project: Project) -> list[dict]:
@@ -33,6 +33,36 @@ def items(project: Project) -> list[dict]:
     return m["items"]
 
 
+def label(item: dict) -> str:
+    """How a recording is called in messages: its place in the footage folder, because two folders may hold the same name."""
+    return item.get("relative_to_source") or item["name"]
+
+
+def pick(pool: list[dict], key: str, setting: str) -> dict | None:
+    """The recording a person named: by its place in the footage folder, its id, or its bare name when only one has it."""
+    hits = [i for i in pool if key in (i["id"], i.get("relative_to_source"))] or [i for i in pool if i["name"] == key]
+    if len(hits) > 1:
+        raise NeedsInput("FILE_NAME_AMBIGUOUS", f"{setting}: {key!r} fits {', '.join(f'{label(i)} ({i['id']})' for i in hits)}",
+                         f"write the place in the footage folder or the id in {setting} instead of the bare name")
+    return hits[0] if hits else None
+
+
+def transcript_files(project: Project, cfg: ProductionConfig) -> dict[str, str]:
+    """media id -> the transcript file a person gave for it."""
+    everything = items(project)
+    pool = [i for i in everything if not i.get("duplicate_of")]
+    out: dict[str, str] = {}
+    for key, file in cfg.transcripts.items():
+        item = pick(pool, key, "transcripts") or pick(everything, key, "transcripts")
+        if item is None:
+            raise NeedsInput("TRANSCRIPT_FOR_UNKNOWN_FILE", f"transcripts names a file that is not in the inventory: {key}",
+                             "use the exact file names of the recordings in transcripts")
+        if out.get(item["id"], file) != file:
+            raise NeedsInput("FILE_NAME_AMBIGUOUS", f"transcripts gives two files for {label(item)}", "keep one of them")
+        out[item["id"]] = file
+    return out
+
+
 def dialogue_items(project: Project, cfg: ProductionConfig) -> tuple[list[dict], list[str]]:
     """(sources that carry the story, notes about media left out). Nothing is synchronised, so a separate sound recording of the
     same speech must not be used next to the camera's own sound: that would tell the story twice."""
@@ -40,14 +70,15 @@ def dialogue_items(project: Project, cfg: ProductionConfig) -> tuple[list[dict],
     notes = []
     dup = [i for i in usable if i.get("duplicate_of")]
     usable = [i for i in usable if not i.get("duplicate_of")]
-    notes += [f"{i['name']}: identical copy of another file, not used" for i in dup]
+    notes += [f"{label(i)}: identical copy of another file, not used" for i in dup]
     if cfg.dialogue_sources:
-        names = {i["name"] for i in usable}
-        missing = [n for n in cfg.dialogue_sources if n not in names]
+        named = {n: pick(usable, n, "dialogue_sources") for n in cfg.dialogue_sources}
+        missing = [n for n, i in named.items() if i is None]
         if missing:
             raise NeedsInput("DIALOGUE_SOURCE_UNKNOWN", f"not in the inventory (or without sound): {', '.join(missing)}",
                              "correct dialogue_sources in production.json")
-        chosen = [i for i in usable if i["name"] in cfg.dialogue_sources]
+        wanted = {i["id"] for i in named.values()}
+        chosen = [i for i in usable if i["id"] in wanted]
     else:
         chosen = [i for i in usable if i["media_type"] == "video"] or usable
     for i in items(project):
@@ -55,10 +86,14 @@ def dialogue_items(project: Project, cfg: ProductionConfig) -> tuple[list[dict],
             continue
         why = ("could not be read" if i["status"] != "ok" or i["audio"] is None and i["media_type"] != "image" else "has sound but is not a dialogue source" if i["audio"] else
                "has no sound" if i["media_type"] == "video" else "is a picture")
-        notes.append(f"{i['name']}: not used in this edit, because it {why}")
+        notes.append(f"{label(i)}: not used in this edit, because it {why}")
     if not chosen:
         raise NeedsInput("NO_DIALOGUE_SOURCE", "no recording with sound was found", "add footage and ingest again")
-    vfr = [i["name"] for i in chosen if i["video"] and i["video"][0]["frame_rate"]["kind"] != "constant"]
+    mute = [label(i) for i in chosen if not i["video"]]
+    if mute:
+        raise NeedsInput("NO_PICTURE", f"only sound, no picture: {', '.join(mute)}; the pipeline edits recordings that have both",
+                         "add the video recording, or name only recordings with a picture in dialogue_sources")
+    vfr = [label(i) for i in chosen if i["video"][0]["frame_rate"]["kind"] != "constant"]
     if vfr:
         raise NeedsInput("VARIABLE_FRAME_RATE", f"no exact constant frame rate: {', '.join(vfr)}; cuts would drift",
                          "convert these files to a constant frame rate yourself and ingest the converted copies")
@@ -69,27 +104,34 @@ def _seconds(value: Any) -> Fraction:
     return Fraction(repr(float(value)))
 
 
+def _frames(item: dict) -> tuple[Fraction, int]:
+    """(frame rate, number of frames) of the picture."""
+    v = item["video"][0]
+    rate = Fraction(v["frame_rate"]["fps_rational"])
+    seconds = v.get("duration_seconds") or (item["container"] or {}).get("duration_seconds")
+    frames = v.get("nb_frames") or (int(_seconds(seconds) * rate) if seconds else 0)
+    if frames < 1:
+        raise NeedsInput("DURATION_UNKNOWN", f"{label(item)}: neither frame count nor duration is known",
+                         "check the file; re-ingest with ffprobe available")
+    return rate, frames
+
+
 def inventory(project: Project, cfg: ProductionConfig, extra_sources: list[dict] = ()) -> dict:
     """The inventory in the shape `edit_plan` and `editor` read."""
     chosen, _ = dialogue_items(project, cfg)
-    video = next((i for i in chosen if i["video"]), None)
-    base = Fraction(video["video"][0]["frame_rate"]["fps_rational"]) if video else AUDIO_ONLY_RATE
+    first = chosen[0]["video"][0]
+    base = _frames(chosen[0])[0]
     sources = []
     for i in chosen:
-        v = i["video"][0] if i["video"] else None
-        rate = Fraction(v["frame_rate"]["fps_rational"]) if v else base
-        seconds = (v or {}).get("duration_seconds") or (i["container"] or {}).get("duration_seconds")
-        frames = (v or {}).get("nb_frames") or (int(_seconds(seconds) * rate) if seconds else 0)
-        if frames < 1:
-            raise NeedsInput("DURATION_UNKNOWN", f"{i['name']}: neither frame count nor duration is known",
-                             "check the file; re-ingest with ffprobe available")
+        v = i["video"][0]
+        rate, frames = _frames(i)
         sources.append({"source_id": i["id"], "path": i["path"], "frame_rate": {"num": rate.numerator, "den": rate.denominator},
                         "duration_frames": frames, "content_hash": i["file"]["sha256"] or util.sha256_file(Path(i["path"])),
-                        "origin": "creator_recording", "has_video": bool(v), "has_audio": True,
-                        "width": v and v["display_width"], "height": v and v["display_height"]})
+                        "origin": "creator_recording", "has_video": True, "has_audio": True,
+                        "width": v["display_width"], "height": v["display_height"]})
     width, height = cfg.width, cfg.height
     if width is None:
-        width, height = ((video["video"][0]["display_width"], video["video"][0]["display_height"]) if video else (1920, 1080))
+        width, height = first["display_width"], first["display_height"]
         width, height = width - width % 2, height - height % 2
     return {"sources": sources + list(extra_sources),
             "timeline": {"name": f"{project.dir.name} long form", "frame_rate": {"num": base.numerator, "den": base.denominator},
@@ -104,13 +146,33 @@ def transcripts(project: Project, cfg: ProductionConfig) -> dict:
             if choice.get(t.original.media_id) == t.original.transcript_id}
 
 
-def speaker_of(store, media_id: str, start_s: float, end_s: float) -> str | None:
-    """"creator" or "other" only on authoritative evidence that covers the range; otherwise None (unknown)."""
+def speaker_of(store, media_id: str, start_s: float, end_s: float) -> tuple[str | None, str]:
+    """("creator" or "other", "") only on authoritative evidence that covers the range; otherwise (None, why nobody is named).
+    A line of which a part belongs to somebody else is nobody's: it cannot be taken apart without word times."""
     from speaker_attribution import Channel, Identity, Status
-    r = store.resolve(media_id, Channel.SPEECH, start_s, end_s)
-    if r.status not in (Status.CONFIRMED, Status.CONFIRMED_VIA_CLUSTER):
-        return None
-    return {Identity.CREATOR: "creator", Identity.OTHER_IDENTIFIED: "other"}.get(r.identity)
+
+    def who(a: float, b: float) -> str | None:
+        r = store.resolve(media_id, Channel.SPEECH, a, b)
+        return {Identity.CREATOR: "creator", Identity.OTHER_IDENTIFIED: "other"}.get(r.identity) \
+            if r.status in (Status.CONFIRMED, Status.CONFIRMED_VIA_CLUSTER) else None
+    edges = sorted({start_s, end_s} | {t for _, e in store.all_evidence() if e.media_id == media_id and e.scope == "span"
+                                       for t in (e.start_s, e.end_s) if t is not None and start_s < t < end_s})
+    parts = {who(a, b) for a, b in zip(edges, edges[1:]) if b - a > SLIVER_S} - {None}
+    if len(parts) > 1:
+        return None, "the statements name two different speakers for this line"
+    whole = who(start_s, end_s)
+    return (whole, "") if whole else (None, "nobody has said who speaks here")
+
+
+def _speaker(store, item: dict, line, edges: tuple[float, float]) -> tuple[str | None, str]:
+    """speaker_of for one transcript line, within what the recording holds."""
+    length = (item["container"] or {}).get("duration_seconds")
+    end = line.end_s if length is None else max(line.start_s + 0.001, min(line.end_s, float(length)))    # recognition may run over the end
+    speaker, why = speaker_of(store, item["id"], line.start_s, end)
+    rate, frames = _frames(item)
+    if speaker and min(edges[1], end) > float(frames / rate) + DRIFT_S:
+        return None, "the picture ends before this line does"
+    return speaker, why
 
 
 def speech_span(start: float, end: float, quiet: list[tuple[float, float]], others: list[tuple[float, float]] = (),
@@ -157,14 +219,17 @@ def segments(project: Project, cfg: ProductionConfig) -> list[dict]:
     """Transcript segments for the Creative Director, with speaker and review status."""
     store = analysis.attribution_store(project)
     gaps = quiet_gaps(project, cfg)
-    out = []
+    out, by_id = [], {i["id"]: i for i in dialogue_items(project, cfg)[0]}
     for mid, t in transcripts(project, cfg).items():
         quiet = [(g["start_s"], g["end_s"]) for g in gaps.get(mid, ())]
         for s, (start, end) in zip(t.segments, _spans(t, quiet)):
-            o = s.original
+            speaker, why = _speaker(store, by_id[mid], s.original, (start, end))
+            if speaker:                                        # the last line may run slightly over the end
+                rate, frames = _frames(by_id[mid])
+                end = min(end, max(start + 0.001, float(frames / rate)))
             out.append({"source_id": mid, "start_s": start, "end_s": end, "text": s.text,
                         "verification": "reviewed" if s.reviewed else "unverified",
-                        "speaker": speaker_of(store, mid, o.start_s, o.end_s)})
+                        "speaker": speaker, **({"not_used_because": why} if why else {})})
     return out
 
 
@@ -173,7 +238,7 @@ def frame_transcript(project: Project, cfg: ProductionConfig, inv: dict) -> dict
     out: dict[str, list] = {}
     loaded = transcripts(project, cfg)
     store = analysis.attribution_store(project)
-    gaps = quiet_gaps(project, cfg)
+    gaps, by_id = quiet_gaps(project, cfg), {i["id"]: i for i in dialogue_items(project, cfg)[0]}
     for src in inv["sources"]:
         quiet = [(g["start_s"], g["end_s"]) for g in gaps.get(src["source_id"], ())]
         t = loaded.get(src["source_id"])
@@ -189,7 +254,7 @@ def frame_transcript(project: Project, cfg: ProductionConfig, inv: dict) -> dict
         for s, edges in zip(t.segments, _spans(t, quiet)):
             a, b = span(*edges)
             row = {"start_frame": a, "end_frame": b, "text": s.text,
-                   "speaker": speaker_of(store, src["source_id"], s.original.start_s, s.original.end_s)}
+                   "speaker": _speaker(store, by_id[src["source_id"]], s.original, edges)[0]}
             if s.original.words and s.text == s.original.text:      # a corrected wording has no word times
                 row["words"] = [dict(zip(("start_frame", "end_frame"), span(w.start_s, w.end_s)), text=w.text)
                                 for w in s.original.words]

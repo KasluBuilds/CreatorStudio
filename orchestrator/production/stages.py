@@ -27,6 +27,7 @@ MANIFEST, PLAN, FINAL_PLAN = "assets/asset_manifest.json", "edit_plans/plan-v1.j
 QC_REVIEW, QC_FINAL = "qc/review_qc.json", "qc/final_qc.json"
 LONG_FORM, CANDIDATE = "final_exports/long_form.mp4", "review_renders/final-candidate.mp4"
 SHORTS_INDEX = "short_form/shorts.json"
+NAMED = 40                    # unused lines named one by one in the report
 READING, COVERAGE = "research/reading.json", "analysis/outline_coverage.json"
 
 
@@ -51,14 +52,14 @@ def _material(ctx: Context):
     if cfg.annotations:
         try:
             rows = json.loads(Path(cfg.annotations).read_text(encoding="utf-8-sig"))
-            names = {i["name"]: i["id"] for i in M.items(ctx.project)}
-            known = {i["id"] for i in M.dialogue_items(ctx.project, cfg)[0]}
-            strange = {r["source_id"] for r in rows if r["kind"]} - known - {n for n, i in names.items() if i in known}
+            pool = M.dialogue_items(ctx.project, cfg)[0]
+            names = {key: i["id"] for key in {r["source_id"] for r in rows if r["kind"]} if (i := M.pick(pool, key, "annotations"))}
+            strange = {r["source_id"] for r in rows if r["kind"]} - set(names)
             if strange:
                 raise NeedsInput("ANNOTATIONS_INVALID", f"marks for unknown recordings: {', '.join(sorted(map(str, strange)))}",
                                  "use the source_id values of " + MOMENTS)
             kw["annotations"] = [I.Annotation(**{k: v for k, v in r.items() if k != "text"} |
-                                              {"source_id": names.get(r["source_id"], r["source_id"])})
+                                              {"source_id": names[r["source_id"]]})
                                  for r in rows if r["kind"]]
         except (OSError, ValueError, TypeError, KeyError) as exc:
             raise NeedsInput("ANNOTATIONS_INVALID", f"{type(exc).__name__}: {exc}", "correct the annotations file") from exc
@@ -133,52 +134,63 @@ def _transcriber(ctx: Context):
                          "or give a finished transcript in transcripts") from exc
     for why in passed:
         ctx.warn(f"speech engine passed over, {engine.name} is used instead: {why}")
-    if engine.kind != "ml":
-        ctx.warn(f"speech engine {engine.name} is a stand-in: its words were not recognised from the recording")
     return engine
 
 
-def _transcribe(ctx: Context, item: dict, engine) -> str:
-    """The id of the transcript to use for this recording. A saved transcript of the same file, or of the same engine version
+def _heard(ctx: Context) -> dict:
+    return ctx.read_json(M.HEARD) if (ctx.dir / M.HEARD).exists() else {}
+
+
+def _transcribe(ctx: Context, item: dict, engine, file: str | None) -> str:
+    """The transcript of this recording. Every time it is used, everything that makes its words doubtful is said again."""
+    t = _find_transcript(ctx, item, engine, file)
+    p, name = t.provenance, M.label(item)
+    if p.kind == "synthetic_fixture":
+        ctx.warn(f"transcript of {name}: speech engine {p.engine} is a stand-in: its words were not recognised from the recording")
+    if "warning(s)" in p.notes:
+        ctx.warn(f"transcript of {name}: {p.notes}")
+    for w in _heard(ctx).get(t.transcript_id, ()):
+        ctx.warn(f"speech recognition of {name}: {json.dumps(w, ensure_ascii=False)}")
+    return t.transcript_id
+
+
+def _find_transcript(ctx: Context, item: dict, engine, file: str | None):
+    """The transcript to use for this recording. A saved transcript of the same file, or of the same engine version
     (which names model and settings), is used again: recognition is slow and its result is write-once."""
     from media_analysis.transcription import load_transcript, save_transcript
     folder = analysis.workspace(ctx.project) / "transcripts"
     saved = [load_transcript(p) for p in sorted(folder.glob(f"{item['id']}.*.transcript.json"))]
-    file = ctx.cfg.transcripts.get(item["name"])
     if file:
-        from transcription_engines import import_transcript
-        t = import_transcript(file, item["id"], duration_s=(item["container"] or {}).get("duration_seconds"),
-                              language=ctx.cfg.language)
-        if "warning(s)" in t.provenance.notes:
-            ctx.warn(f"transcript of {item['name']}: {t.provenance.notes}")
+        from transcription_engines import EngineError, import_transcript
+        try:
+            t = import_transcript(file, item["id"], duration_s=(item["container"] or {}).get("duration_seconds"),
+                                  language=ctx.cfg.language)
+        except EngineError as exc:
+            raise NeedsInput("TRANSCRIPT_INVALID", f"transcript of {M.label(item)}: {exc}", "correct the file, or name another one in transcripts") from exc
         if not any(x.transcript_id == t.transcript_id and x.segments == t.segments for x in saved):
-            ctx.op(f"import-transcript:{t.transcript_id}", f"import a transcript for {item['name']}",
+            ctx.op(f"import-transcript:{t.transcript_id}", f"import a transcript for {M.label(item)}",
                    lambda: save_transcript(folder, t))
-        return t.transcript_id
+        return t
     provider = engine()
     if provider is None:
         if saved:
-            return max(saved, key=lambda t: t.provenance.created_at).transcript_id
-        raise NeedsInput("NO_TRANSCRIPT", f"{item['name']} has no transcript and no speech engine is configured",
+            return max(saved, key=lambda t: t.provenance.created_at)
+        raise NeedsInput("NO_TRANSCRIPT", f"{M.label(item)} has no transcript and no speech engine is configured",
                          "set speech_engines (engine files), whisper_model (a local model file) or transcripts (an SRT, VTT or JSON file) in production.json")
     for t in saved:
         p = t.provenance
         if (p.engine, p.version, t.requested_language) == (provider.name, provider.version, ctx.cfg.language):
-            return t.transcript_id
+            return t
     t = analysis.transcribe(ctx.project, item["id"], provider, language=ctx.cfg.language)["transcript"]
-    for w in (getattr(provider, "last_run", None) or {}).get("warnings", ()):
-        ctx.warn(f"speech recognition of {item['name']}: {json.dumps(w, ensure_ascii=False)}")
-    return t.transcript_id
+    ctx.write_json(M.HEARD, {**_heard(ctx), t.transcript_id: list((getattr(provider, "last_run", None) or {}).get("warnings", ()))})
+    return t
 
 
 def understand(ctx: Context) -> StageResult:
     """Original check, analysis copy, quiet gaps, shot boundaries, transcript, speaker attribution, evidence index."""
     from media_analysis.scene_detection import FfmpegSceneDetector
     chosen, notes = M.dialogue_items(ctx.project, ctx.cfg)
-    strange = set(ctx.cfg.transcripts) - {i["name"] for i in M.items(ctx.project)}
-    if strange:
-        raise NeedsInput("TRANSCRIPT_FOR_UNKNOWN_FILE", f"transcripts names files that are not in the inventory: {', '.join(sorted(strange))}",
-                         "use the exact file names of the recordings in transcripts")
+    files = M.transcript_files(ctx.project, ctx.cfg)
     for n in notes:
         ctx.warn(n)
     used, engine = {}, lru_cache(None)(lambda: _transcriber(ctx))      # chosen once, and only when a recording needs it
@@ -186,7 +198,7 @@ def understand(ctx: Context) -> StageResult:
         analysis.analyze_audio(ctx.project, item["id"])
         if item["video"]:
             analysis.detect_scenes(ctx.project, item["id"], FfmpegSceneDetector())
-        used[item["id"]] = _transcribe(ctx, item, engine)
+        used[item["id"]] = _transcribe(ctx, item, engine, files.get(item["id"]))
     ctx.write_json(M.CHOICE, used)
     segs = M.segments(ctx.project, ctx.cfg)
     if not segs:
@@ -194,9 +206,13 @@ def understand(ctx: Context) -> StageResult:
     if not any(s["speaker"] == "creator" for s in segs):
         raise NeedsInput("SPEAKER_UNKNOWN", "nobody has said who speaks in this footage, so nothing may be used as the creator's words",
                          f"python -B -m production attribute {ctx.dir.name} --all --by human:<name>")
-    unknown = sum(s["speaker"] is None for s in segs)
+    lost, called = [s for s in segs if s["speaker"] is None], {i["id"]: M.label(i) for i in chosen}
+    unknown = len(lost)
     if unknown:
-        ctx.warn(f"{unknown} of {len(segs)} transcript segments have no confirmed speaker and will not be used as dialogue")
+        ctx.warn(f"{unknown} of {len(segs)} transcript segments will not be used as dialogue"
+                 + (f"; the first {NAMED} are named here, all are in analysis/content_map.json" if unknown > NAMED else ""))
+    for s in lost[:NAMED]:
+        ctx.warn(f"not used, {called[s['source_id']]} {s['start_s']:.1f}-{s['end_s']:.1f} s, \"{s['text']}\": {s['not_used_because']}")
     raw = sum(s["verification"] != "reviewed" for s in segs)
     if raw:
         ctx.warn(f"{raw} of {len(segs)} transcript segments were not reviewed by a person; captions may quote recognition errors")
@@ -205,7 +221,7 @@ def understand(ctx: Context) -> StageResult:
     analysis.evaluate_eligibility(ctx.project, ids)
     analysis.prepare_dna_handoff(ctx.project, media_ids=ids)
     ctx.write_json("analysis/content_map.json", {
-        "segments": segs, "notes": ctx.notes, "sources": [{"id": i["id"], "name": i["name"]} for i in chosen]})
+        "segments": segs, "notes": ctx.notes, "sources": [{"id": i["id"], "name": M.label(i)} for i in chosen]})
     return StageResult((*analysis.outputs(ctx.project), "analysis/content_map.json", M.CHOICE),
                        f"{len(chosen)} recording(s), {len(segs)} transcript segments, {len(segs) - unknown} with a known speaker, "
                        f"{len(segs) - raw} reviewed")
@@ -524,7 +540,7 @@ def _subject_hints(ctx: Context, brief, inv: dict) -> dict:
 
 
 def short_form(ctx: Context) -> StageResult:
-    """Every short is rendered and checked on its own. One that fails is left out and reported, it does not stop the others."""
+    """Every short is rendered and checked on its own. One that fails stays in review_renders/ and is reported; the others go on."""
     if not ctx.cfg.shorts:
         return StageResult(summary="shorts are switched off for this project", skipped=True)
     from short_form import ShortsConfig, derive_shorts
@@ -539,7 +555,7 @@ def short_form(ctx: Context) -> StageResult:
         ctx.write_json(f"{rel}/plan.json", s.plan.to_dict())
         try:
             path = ctx.op(f"short-{s.concept_id}", f"render short {s.concept_id}",
-                          lambda: _render_local(ctx, s.plan, f"{rel}/candidate.mp4", "final"), str)
+                          lambda: _render_local(ctx, s.plan, f"review_renders/short-{s.concept_id}.mp4", "final"), str)
             report = _qc(ctx, s.plan, path, "final", "local")
             _write_qc(ctx, f"{rel}/qc.json", report)
             _require_pass(report, f"short {s.concept_id}")

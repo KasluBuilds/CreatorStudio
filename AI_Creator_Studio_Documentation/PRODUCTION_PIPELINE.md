@@ -31,6 +31,9 @@ python -B -m production status <slug>
 |---|---|
 | `NO_SPEECH_ENGINE` | A configured engine cannot run; the message names the reason of each. |
 | `NO_TRANSCRIPT` | Set `speech_engines=["jarvis.engine.json"]` for an engine of another project (`orchestrator/transcription_engines/ENGINE_PROTOCOL.md`), `whisper_model=<local model file>`, or `transcripts={"clip.mp4": "clip.srt"}`. Croatian recognition is to come from the J.A.R.V.I.S. project; it does not exist yet. The first engine that can run is used, and the report names those passed over. |
+| `TRANSCRIPT_INVALID` | The transcript file is missing, damaged or does not fit the recording. |
+| `FILE_NAME_AMBIGUOUS` | Two recordings have the same file name: write the place in the footage folder (`phone/clip.mp4`) instead. |
+| `NO_PICTURE` | A recording with sound only cannot be edited yet. |
 | `SPEAKER_UNKNOWN` | Who speaks? Only a person may say so, and nothing counts as the creator's words before that. |
 | `STORY_NOT_PLANNABLE` | The planner found no moment to build on. Fill in a copy of `analysis/moments-to-mark.json` and set `annotations=<file>`. A Claude session may propose the marks with `annotator` set to `model:<name>`; the pipeline itself calls no language model. |
 | `RESOLVE_UNCERTAIN` | A Resolve step may or may not have happened. Look, record the answer, then continue. It is never repeated blindly. |
@@ -49,7 +52,7 @@ python -B -m production status <slug>
 | resolve_assembly | `timeline_assembly` | backend `resolve` only: the timeline, read back and compared with the plan. Skipped with a reason for backend `local` |
 | review_iteration | `local_render` or Resolve, `quality_control` | review copy, checked and corrected up to `max_qc_rounds` renders |
 | long_form_delivery | the same | `final_exports/long_form.mp4`. It gets there only after passing the final check; a refused file stays in `review_renders/`. When an earlier stage is done again, the old deliverables move to `superseded/<time>/` |
-| short_form | `short_form`, `local_render`, `quality_control` | vertical shorts; an idea without its own hook, payoff or context is refused with the reason |
+| short_form | `short_form`, `local_render`, `quality_control` | vertical shorts; an idea without its own hook, payoff or context is refused with the reason, and a short that fails its check stays in `review_renders/` |
 | completion | `creator_state` | proof that the originals are unchanged, and `REPORT.md` |
 
 ## Two backends
@@ -61,6 +64,7 @@ python -B -m production status <slug>
 
 - With `annotations`, the edit follows the story plan built on the moments a person or model marked.
 - Without them everything the creator said is kept in recording order, and only measured dead air and exact restarts are removed. Word heuristics alone may not throw speech away.
+- A line is left out when nobody has said who speaks, when statements name two speakers for it, or when the picture ends before it does. The report names each such line, and also every line of the creator that the story plan did not choose.
 - The edges of every recognised line are moved to where the measured sound begins and ends, so a pause that the recogniser counted to a sentence can be shortened. The saved transcript is not changed. A pause or a restart in the middle of a line is only suggested in `REPORT.md`, because there are no word times.
 - Words are never written or reordered inside a sentence. Captions quote the transcript, and the report says how many lines nobody has reviewed.
 

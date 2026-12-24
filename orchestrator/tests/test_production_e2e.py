@@ -259,6 +259,69 @@ class EndToEndTests(unittest.TestCase):
             self.assertEqual(res.code, "SPEAKER_UNKNOWN", res)
             time.sleep(1.1)
         self.assertEqual(len(calls), 1)
+        # what makes the words doubtful is said at every use, also when the engine is gone
+        saved = next((project.dir / "analysis").rglob("recognition_warnings.json"))
+        key = next(iter(json.loads(saved.read_text(encoding="utf-8"))))
+        saved.write_text(json.dumps({key: [{"code": "SPEECH_WITHOUT_TEXT", "at_s": 7.0}]}), encoding="utf-8")
+        self.assertEqual(self.cli("attribute", "asr", "--all", "--by", "human:tester")[0], 0)
+        self.assertEqual(self.cli("run", "asr", "--until", "understand")[0], 0)
+        notes = "\n".join(json.loads((project.dir / "analysis/content_map.json").read_text(encoding="utf-8"))["notes"])
+        self.assertIn("is a stand-in", notes)
+        self.assertIn("SPEECH_WITHOUT_TEXT", notes)
+
+    def small(self, slug, files, *steps, transcripts=None):
+        """A project of short clips, taken to the plan. `files`: place -> (lines, seconds of picture). Returns (exit code, text, kept lines)."""
+        folder, given = self.root / slug, {}
+        for place, (lines, picture) in files.items():
+            path = folder / place
+            path.parent.mkdir(parents=True, exist_ok=True)
+            on = "+".join(f"between(t,{a},{b})" for a, b, _ in lines)
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"testsrc2=s=320x180:r=25:d={picture}", "-f", "lavfi", "-i", "sine=f=220:r=48000:d=12",
+                            "-af", f"volume='0.5*({on})':eval=frame", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", str(path)], check=True, timeout=60)
+            srt = self.root / f"{slug}-{len(given)}.srt"
+            srt.write_text("\n".join(f"{n}\n{stamp(a)} --> {stamp(b)}\n{t}\n" for n, (a, b, t) in enumerate(lines, 1)), encoding="utf-8")
+            given[place] = str(srt)
+        given = given if transcripts is None else transcripts(given)
+        self.assertEqual(self.cli("start", str(folder), "--project", slug, "--title", slug, "--no-run", "--set", "transcripts=" + json.dumps(given))[0], 0)
+        for step in steps:
+            code, text = self.cli(step[0], slug, *step[1:], "--by", "human:tester")
+            self.assertEqual(code, 0, text)
+        code, text = self.cli("run", slug, "--until", "plan_validation")
+        base = self.root / "Projects" / slug
+        if code:
+            return code, text, None
+        plan = json.loads((base / "edit_plans/plan-v1.json").read_text(encoding="utf-8"))
+        content = json.loads((base / "analysis/content_map.json").read_text(encoding="utf-8"))
+        kept = [s["text"] for s in content["segments"] if any(x["source_id"] == s["source_id"] and x["source_in"] / 25 <= s["start_s"] + 0.1 and x["source_out"] / 25 >= s["end_s"] - 0.1
+                                                              for x in plan["segments"] if x["purpose"] == "dialogue")]
+        return code, "\n".join(content["notes"]), kept
+
+    def test_no_line_is_lost_without_being_named(self):
+        """Seen in review: speech after the last picture and a last line that runs over the end vanished; somebody else's line stayed."""
+        a, b, c = (0.6, 3.4, "Kako rastu bukovače?"), (4.0, 6.6, "Prvo namočimo slamu u vrućoj vodi."), (9.2, 11.6, "Na kraju kanta bude puna gljiva.")
+        everything = ("attribute", "--all")
+        code, notes, kept = self.small("dark", {"talk.mp4": ([a, b, c], 8)}, everything)
+        self.assertEqual((code, kept), (0, [a[2], b[2]]), notes)
+        self.assertIn(f'"{c[2]}": the picture ends before', notes)
+        code, notes, kept = self.small("over", {"talk.mp4": ([a, b, (9.2, 12.3, c[2])], 12)}, everything)
+        self.assertEqual((code, kept), (0, [a[2], b[2], c[2]]), notes)
+        self.assertNotIn("not used", notes)
+        code, notes, kept = self.small("guest", {"talk.mp4": ([a, b, c], 12)}, everything, ("attribute", "--all", "--other", "--from", "5", "--to", "7"))
+        self.assertEqual((code, kept), (0, [a[2], c[2]]), notes)
+        self.assertIn(f'"{b[2]}": the statements name two different speakers', notes)
+
+    def test_two_recordings_with_the_same_name(self):
+        one = [(0.6, 3.4, "Kako rastu bukovače?"), (4.0, 6.6, "Prvo namočimo slamu.")]
+        two = [(1.0, 4.0, "Ovo je druga kamera."), (6.0, 9.0, "Ovdje govorim nešto drugo.")]
+        files = {"camera/clip.mp4": (one, 12), "phone/clip.mp4": (two, 12)}
+        code, text, _ = self.small("twins", files, ("attribute", "--all"), transcripts=lambda g: {"clip.mp4": g["camera/clip.mp4"]})
+        self.assertEqual((code, "FILE_NAME_AMBIGUOUS" in text), (2, True), text)
+        given = {"camera/clip.mp4": str(self.root / "twins-0.srt"), "phone/clip.mp4": str(self.root / "twins-1.srt")}
+        self.assertEqual(self.cli("set", "twins", "transcripts=" + json.dumps(given))[0], 0)
+        code, text = self.cli("run", "twins", "--until", "understand")
+        self.assertEqual(code, 0, text)
+        rows = json.loads((self.root / "Projects/twins/analysis/content_map.json").read_text(encoding="utf-8"))
+        self.assertEqual(sorted(s["text"] for s in rows["segments"]), sorted(t for _, _, t in one + two))
 
     def question_srt(self):
         words = self.root / "question.srt"
