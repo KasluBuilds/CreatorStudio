@@ -47,7 +47,7 @@ python -B -m production status <slug>
 | plan_validation | `editor`, `edit_plan` | the validated edit plan and the reason for every edit decision |
 | resolve_assembly | `timeline_assembly` | backend `resolve` only: the timeline, read back and compared with the plan. Skipped with a reason for backend `local` |
 | review_iteration | `local_render` or Resolve, `quality_control` | review copy, checked and corrected up to `max_qc_rounds` renders |
-| long_form_delivery | the same | `final_exports/long_form.mp4`, checked again |
+| long_form_delivery | the same | `final_exports/long_form.mp4`. It gets there only after passing the final check; a refused file stays in `review_renders/` |
 | short_form | `short_form`, `local_render`, `quality_control` | vertical shorts; an idea without its own hook, payoff or context is refused with the reason |
 | completion | `creator_state` | proof that the originals are unchanged, and `REPORT.md` |
 
@@ -77,4 +77,5 @@ A setting that belongs to a finished stage takes effect only after that stage is
 - Quality control checks what can be measured. Whether the story, the jokes and the promise work needs a person watching.
 - Creator DNA is read when `dna_store` is set, and never updated by the pipeline. Learning needs the creator's review.
 - Speech recognition cuts segments at uncertain places and drops repetitions; captions and restart detection inherit that. Croatian recognition quality is unknown.
+- The final sound is levelled to -14 LUFS, an implementer default; the loudness target is still open (`EDITING_ENGINE.md`).
 - One run at a time per project. Stages run one after another.

@@ -162,9 +162,11 @@ class EndToEndTests(unittest.TestCase):
         fake.current = "Synthetic"
         res = run(project, services=Services(resolve_adapter=lambda: fake))
         self.assertEqual(res.status, "completed", (res, "\n".join(project.log.tail(15))))
-        self.assertEqual(list(fake.projects["Synthetic"]["timelines"]), ["res long form r1"])
-        self.assertEqual([p.name for p in exports.iterdir()], ["res-r1.mp4"])
-        self.assertEqual(digest(exports / "res-r1.mp4"), digest(project.dir / "final_exports/long_form.mp4"))
+        (name,) = fake.projects["Synthetic"]["timelines"]
+        self.assertRegex(name, r"^res long form r1-[0-9a-f]{8}$")
+        (export,) = exports.iterdir()
+        self.assertRegex(export.name, r"^res-r1-[0-9a-f]{8}\.mp4$")
+        self.assertEqual(digest(export), digest(project.dir / "final_exports/long_form.mp4"))
         self.assertEqual(json.loads((project.dir / "qc/final_qc.json").read_text(encoding="utf-8"))["verdict"], "pass")
         self.assertEqual(project.load_state()["stages"]["resolve_assembly"]["status"], "completed")
         self.assertEqual(digest(self.video), self.before)

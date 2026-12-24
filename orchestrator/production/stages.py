@@ -22,7 +22,7 @@ MOMENTS = "analysis/moments-to-mark.json"
 DRAFT, NEEDS = "edit_plans/draft-plan.json", "edit_plans/asset_needs.json"
 MANIFEST, PLAN, FINAL_PLAN = "assets/asset_manifest.json", "edit_plans/plan-v1.json", "edit_plans/plan-final.json"
 QC_REVIEW, QC_FINAL = "qc/review_qc.json", "qc/final_qc.json"
-LONG_FORM, REVIEW_COPY = "final_exports/long_form.mp4", "review_renders/review.mp4"
+LONG_FORM, CANDIDATE = "final_exports/long_form.mp4", "review_renders/final-candidate.mp4"
 SHORTS_INDEX = "short_form/shorts.json"
 
 
@@ -252,11 +252,18 @@ def plan_validation(ctx: Context) -> StageResult:
                        f"valid for backend {ctx.cfg.backend}: {len(res.plan.segments)} segments, hash {plan_hash(res.plan)[:16]}")
 
 
+def _version(plan, round_no: int) -> str:
+    from edit_plan import plan_hash
+    return f"r{round_no}-{plan_hash(plan)[:8]}"
+
+
 def _resolve_version(ctx: Context, plan, round_no: int):
-    """The plan as it is built in Resolve: its own timeline and its own export file, so a revision never touches an earlier one."""
+    """The plan as it is built in Resolve: its own timeline, state folder and export file for every round and every content, so
+    neither a revision nor a run after reopening a stage touches an earlier one."""
     from edit_plan import ExportTarget
-    return replace(plan, timeline=replace(plan.timeline, name=f"{plan.timeline.name} r{round_no}"),
-                   exports=(ExportTarget("out", ctx.cfg.resolve_output_dir, f"{ctx.dir.name}-r{round_no}"),))
+    v = _version(plan, round_no)
+    return replace(plan, timeline=replace(plan.timeline, name=f"{plan.timeline.name} {v}"),
+                   exports=(ExportTarget("out", ctx.cfg.resolve_output_dir, f"{ctx.dir.name}-{v}"),))
 
 
 def _resolve_args(ctx: Context, plan, round_no: int) -> tuple:
@@ -266,7 +273,7 @@ def _resolve_args(ctx: Context, plan, round_no: int) -> tuple:
         from resolve_executor.live import LiveResolveAdapter
         adapter = LiveResolveAdapter()
     return (_resolve_version(ctx, plan, round_no), adapter), {
-        "project_name": ctx.cfg.resolve_project, "state_dir": str(ctx.path(f"resolve/r{round_no}/x").parent),
+        "project_name": ctx.cfg.resolve_project, "state_dir": str(ctx.path(f"resolve/{_version(plan, round_no)}/x").parent),
         "media_roots": sorted({str(Path(s.path).parent) for s in plan.sources}), "output_roots": [ctx.cfg.resolve_output_dir],
         "transcript": _transcript(ctx)}
 
@@ -285,6 +292,8 @@ def _assemble(ctx: Context, plan, round_no: int):
     args, kw = _resolve_args(ctx, plan, round_no)
     res = assemble(*args, **kw, create_project=ctx.cfg.resolve_create_project)
     _resolve_outcome(ctx, res, f"resolve/assembly-r{round_no}.json", f"timeline version {round_no}")
+    for n in res.notices:
+        ctx.warn(f"Resolve timeline: {n}")
     return res
 
 
@@ -295,7 +304,7 @@ def _render_resolve(ctx: Context, plan, round_no: int) -> str:
     res = render_timeline(*args, **kw)
     _resolve_outcome(ctx, res, f"resolve/render-r{round_no}.json", f"render of version {round_no}")
     target = ctx.path(f"review_renders/review-r{round_no}.mp4")
-    shutil.copyfile(Path(ctx.cfg.resolve_output_dir) / f"{ctx.dir.name}-r{round_no}.mp4", target)
+    shutil.copyfile(Path(ctx.cfg.resolve_output_dir) / f"{ctx.dir.name}-{_version(plan, round_no)}.mp4", target)
     return str(target)
 
 
@@ -313,6 +322,8 @@ def _render_local(ctx: Context, plan, rel: str, profile: str) -> Path:
                       loudness=LoudnessTarget() if profile == "final" else None)
     if not res.ok:
         raise StageFailed("RENDER_FAILED", f"{rel} could not be rendered", [str(p) for p in res.problems])
+    for p in res.problems:
+        ctx.warn(f"{rel}: {p.code}: {p.message}")
     return out
 
 
@@ -372,14 +383,15 @@ def long_form_delivery(ctx: Context) -> StageResult:
     plan = _plan_from(ctx, FINAL_PLAN)
     if ctx.cfg.backend == "local":
         ctx.op(f"final-render-{plan_hash(plan)[:12]}", "render the long-form video",
-               lambda: _render_local(ctx, plan, LONG_FORM, "final"), str)
+               lambda: _render_local(ctx, plan, CANDIDATE, "final"), str)
     else:       # Resolve's own full-size render of exactly this plan already passed review
         rounds = ctx.read_json("qc/review_rounds.json")["rounds"]
         good = [x["render_path"] for x in rounds if x["plan_hash"] == plan_hash(plan) and x["render_path"]]
-        shutil.copyfile(good[-1], ctx.path(LONG_FORM))
-    report = _qc(ctx, plan, ctx.dir / LONG_FORM, "final")
+        shutil.copyfile(good[-1], ctx.path(CANDIDATE))
+    report = _qc(ctx, plan, ctx.dir / CANDIDATE, "final")
     outputs = _write_qc(ctx, QC_FINAL, report)
     _require_pass(report, "the final video")
+    ctx.path(CANDIDATE).replace(ctx.path(LONG_FORM))        # final_exports/ holds only files that passed
     credits = ctx.read_json(MANIFEST).get("attribution_text") or ""
     ctx.write_json("final_exports/delivery.json", {
         "file": LONG_FORM, "plan_hash": plan_hash(plan), "backend": ctx.cfg.backend,
@@ -400,10 +412,11 @@ def short_form(ctx: Context) -> StageResult:
         ctx.write_json(f"{rel}/plan.json", s.plan.to_dict())
         try:
             path = ctx.op(f"short-{s.concept_id}", f"render short {s.concept_id}",
-                          lambda: _render_local(ctx, s.plan, f"{rel}/{s.concept_id}.mp4", "final"), str)
+                          lambda: _render_local(ctx, s.plan, f"{rel}/candidate.mp4", "final"), str)
             report = _qc(ctx, s.plan, path, "final", "local")
             _write_qc(ctx, f"{rel}/qc.json", report)
             _require_pass(report, f"short {s.concept_id}")
+            path.replace(ctx.path(f"{rel}/{s.concept_id}.mp4"))
         except StageFailed as exc:
             failed.append({"concept_id": s.concept_id, "reason": str(exc), "details": list(exc.details)})
             ctx.warn(f"short {s.concept_id} was not delivered: {exc}")
