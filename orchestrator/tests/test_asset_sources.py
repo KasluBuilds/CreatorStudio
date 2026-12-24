@@ -27,7 +27,7 @@ from asset_sources import AssetSourceError, HttpsTransport, WikimediaCommonsProv
 from asset_sources import __main__ as cli
 from asset_sources import commons, fontmetrics, graphics
 from asset_sources.probe import probe
-from asset_sources.resolver import match, search_words, _parse_need
+from asset_sources.resolver import _parse_need, match, name_problem, private_words, search_words
 from assets import (AssetLibrary, AssetRecord, AssetRequest, Category, Evidence, MediaType, RightsBasis, State,
                     TransportRequest, TransportResponse, UseContext, Watermark)
 from assets.acquisition import classify
@@ -137,9 +137,21 @@ class CommonsTests(unittest.TestCase):
                 if name not in ("nc", "sa"):
                     self.assertEqual(c.claimed_license_name, "")
                     self.assertTrue(details["11"]["licence_problem"])
-        for author in ("Unknown author", "voir ci-dessous / see below", "Own work", ""):
+        for author in ("Unknown author", "voir ci-dessous / see below", "Own work", "", "Photo by unknown", "no author",
+                       "Not provided", "n.a.", "N/A", "Eigenes Werk", "vlastito djelo"):
             (c,), _, _ = parse(page(meta={**BY4, "Artist": author}))
             self.assertIn("ATTRIBUTION_TEXT_MISSING", classify(c, UseContext(), TODAY).reasons, author)
+
+        self.assertEqual(parse(page(meta={**BY4, "Artist": "Na Li"}))[0][0].creator, "Na Li")
+
+    def test_usage_terms_must_state_the_same_licence(self):
+        for terms, name in (("Creative Commons Attribution 4.0", "CC-BY-4.0"), ("CC BY 4.0", "CC-BY-4.0"),
+                            ("Creative Commons Attribution 4.0 International", "CC-BY-4.0"), ("Attribution-NonCommercial 4.0", ""),
+                            ("Creative Commons Attribution-Share Alike 4.0", ""), ("Creative Commons Attribution 3.0", ""),
+                            ("All rights reserved", "")):
+            (c,), _, _ = parse(page(meta={**BY4, "Artist": "Ana", "UsageTerms": terms}))
+            self.assertEqual(c.claimed_license_name, name, terms)
+        self.assertEqual(commons._from_usage_terms("Creative Commons Zero, Public Domain Dedication"), "CC0-1.0")
 
     def test_cc0_and_deed_url(self):
         (c,), _, _ = parse(page(meta={"LicenseShortName": "CC0", "License": "cc0", "Artist": "Ana",
@@ -246,8 +258,15 @@ class LayoutTests(unittest.TestCase):
         both = graphics.parse_diagram("Izbor: Slama: jeftina; brza | Piljevina: prinos")
         self.assertEqual((both["title"], both["left"], both["right"]["items"]),
                          ("Izbor", {"title": "Slama", "items": ["jeftina", "brza"]}, ["prinos"]))
-        for text in ("supporting picture for an explanation; topic words: straw, yield", "a = 1 kg; b = 2 g", "a|b|c", ""):
+        for text in ("Show the -> icon", "supporting picture for an explanation; topic words: straw, yield", "a = 1 kg; b = 2 g", "a|b|c", ""):
             self.assertIsNone(graphics.parse_diagram(text))
+
+    def test_thousands_are_never_read_as_decimals(self):
+        for value in ("1.200", "1,200", "12.500", "1234,567"):
+            with self.subTest(value), self.assertRaises(AssetSourceError) as e:
+                graphics._number(value)
+            self.assertEqual(e.exception.code, "CHART_VALUE_AMBIGUOUS")
+        self.assertEqual([graphics._number(v)[1] for v in ("0,125", "1.2", "1200", 1.234, "2,50")], [0.125, 1.2, 1200, 1.234, 2.5])
 
     def test_finished_picture_is_checked(self):
         c = graphics.Canvas((1920, 1080))
@@ -317,6 +336,13 @@ class RealPictureTests(unittest.TestCase):
         with self.assertRaises(AssetSourceError) as e:
             graphics.title_card("Drugo", self.dir / "a.png")
         self.assertEqual(e.exception.code, "OUTPUT_EXISTS")
+        mine = self.dir / "x.provenance.json"
+        mine.write_text("mine", encoding="utf-8")
+        with self.assertRaises(AssetSourceError):
+            graphics.title_card("Drugo", self.dir / "x.png")
+        with self.assertRaises(AssetSourceError):
+            graphics.write_provenance(graphics.GeneratedGraphic(str(self.dir / "x.png"), "", 1, 1, False, {}))
+        self.assertEqual((mine.read_text(encoding="utf-8"), (self.dir / "x.png").exists()), ("mine", False))
 
     def test_probe_real_media(self):
         def make(name, *args):
@@ -408,13 +434,28 @@ class ResolverTests(unittest.TestCase):
             self.assertEqual((s["origin"], s["rights"], s["is_still"], s["has_audio"]), ("graphic", "generated_local", True, False))
             self.assertLessEqual(len(s["source_id"]), 32)
         self.assertEqual(res.manifest["assets"][0]["provenance"]["parameters"]["title"], "Žarulja")
-        def no_drawing(args, **kw):
-            self.assertNotEqual(args[0], "ffmpeg", "drawn twice")
-            return fake_tools()(args, **kw)
-        again = self.run_needs(*needs, runner=no_drawing)
-        self.assertEqual(manifest_to_sources(again.manifest), first)
+        files = sorted(p.name for p in (self.work / "generated").iterdir())
+        self.assertEqual(manifest_to_sources(self.run_needs(*needs).manifest), first)
+        self.assertEqual(sorted(p.name for p in (self.work / "generated").iterdir()), files)
         Path(first[0]["path"]).write_bytes(b"changed")
         self.assertIn("GENERATED_FILE_CHANGED", self.codes(self.run_needs(needs[0]).outcomes[0]))
+
+    def test_a_planted_picture_is_never_taken_as_drawn(self):
+        res = self.run_needs(need("t", "title_card", title="Naslov"))
+        path = Path(res.manifest["assets"][0]["path"])
+        foreign = png(5, 5)
+        path.write_bytes(foreign)
+        path.with_suffix(".provenance.json").write_text(json.dumps({"sha256": hashlib.sha256(foreign).hexdigest()}), encoding="utf-8")
+        o = self.run_needs(need("t", "title_card", title="Naslov")).outcomes[0]
+        self.assertEqual((o.status, self.codes(o)), ("unmet", ["GENERATED_FILE_CHANGED"]))
+        path.unlink()
+        o = self.run_needs(need("t", "title_card", title="Naslov")).outcomes[0]       # a false record alone is no better
+        self.assertEqual(self.codes(o), ["GENERATED_FILE_CHANGED"])
+        planted = self.work / "generated" / (res.outcomes[0].asset_id + ".png")
+        path.with_suffix(".provenance.json").unlink()
+        planted.write_bytes(foreign)
+        (a,) = self.run_needs(need("t", "title_card", title="Naslov")).manifest["assets"]
+        self.assertEqual((a["content_hash"], a["provenance"]["parameters"]["title"]), (hashlib.sha256(png()).hexdigest(), "Naslov"))
 
     def test_vague_diagram_is_unmet_not_invented(self):
         o = self.run_needs(need("d", "diagram", description="supporting picture for an explanation; topic words: yield")).outcomes[0]
@@ -447,10 +488,19 @@ class ResolverTests(unittest.TestCase):
 
     def test_attestations_that_do_not_count(self):
         o = self.run_needs(need(), library=str(self.folder())).outcomes[0]
-        for change in ({"verifier": "Claude"}, {"verifier": " "}, {"note": ""}, {"fingerprint": "0" * 64}, {"watermark_checked": False},
+        for change in ({"verifier": "Claude"}, {"verifier": " "}, {"note": "\ud800"}, {"method": "human_review"}, {"note": ""}, {"fingerprint": "0" * 64}, {"watermark_checked": False},
                        {"method": "automated"}, {"asset_id": "other"}, {"extra": 1}):
             res = self.run_needs(need(), attestations=self.signed(o, **change))
             self.assertEqual((res.outcomes[0].status, len(res.problems)), ("quarantined", 1), change)
+            self.assertIs(AssetLibrary(self.work / "library").get(o.asset_id).watermark_status, Watermark.UNCHECKED)
+
+    def test_the_attesting_name_must_look_like_a_person(self):
+        for name in ("claude_1", "Gemini", "Copilot", "codex", "openai", "LLM", "coordinator", "worker", "rev-269", "x", "Ana",
+                     "Claude Code", "ClaudeCode Session2", "Review Worker", "Ai Tanaka", "12 34"):
+            self.assertTrue(name_problem(name), name)
+        self.assertIn("'Ai'", name_problem("Ai Tanaka"))
+        for name in ("Ana Kovač", "Đuro O'Brien", "Dev Patel", "Na Li"):
+            self.assertEqual(name_problem(name), "", name)
 
     def test_files_without_rights_or_relation(self):
         d = self.folder()
@@ -520,10 +570,24 @@ class ResolverTests(unittest.TestCase):
 
     def test_private_words_and_descriptions_stay_here(self):
         n = _parse_need(need(description="Ana's kitchen", keywords=["Ana Kovač", "jam", "plum", "jar", "lid"]), 0)
-        self.assertEqual(search_words(n, ["ana kovac"]), ["jam", "plum", "jar"])
+        self.assertEqual(search_words(n, private_words(["ana kovac"])), ["jam", "plum", "jar"])
         t, p = self.outside()
         o = self.run_needs(need(description="Ana's kitchen", keywords=[]), providers=[p]).outcomes[0]
         self.assertEqual((self.codes(o), t.urls), (["NO_SEARCH_WORDS"], []))
+        private = ["Bo", "J.K.", "Ana Kovač", "mycelium club", "Ivana"]
+        words = ["Bo mushrooms", "Bo2024", "BoFarm", "J K", "JK", "ana_kovac", "AnaKovac", "Ana2024", "A\u200bna", "Kovačeva farma",
+                 "KOVAČ", "kova-č", "mycelium_club mushroom", "myceliumclub", "Ivanin vrt"]
+        for word in words:
+            t, p = self.outside()
+            o = self.run_needs(need(keywords=[word]), providers=[p], private_terms=private).outcomes[0]
+            self.assertEqual((self.codes(o), t.urls), (["NO_SEARCH_WORDS"], []), word)
+        t, p = self.outside()
+        self.run_needs(need(keywords=["bowl", "Bo mushrooms", "oak_log"]), providers=[p], private_terms=private)
+        self.assertIn("gsrsearch=bowl+oak+log+filetype", t.urls[0])
+        for bad in ("Ana", ["--"], [7], None):
+            with self.assertRaises(AssetSourceError) as e:
+                self.run_needs(need(), private_terms=bad)
+            self.assertEqual(e.exception.code, "PRIVATE_TERMS_INVALID")
 
     def test_a_broken_provider_or_need_affects_only_itself(self):
         class Bad:
@@ -536,6 +600,24 @@ class ResolverTests(unittest.TestCase):
         self.assertEqual(res.problems[0]["code"], "PROVIDER_FAILED")
         self.assertNotIn("abcdefgh", json.dumps(res.to_dict()))
         self.assertTrue(all(o.reasons for o in res.outcomes))
+
+    def test_unstorable_or_strange_data_affects_only_its_need(self):
+        bars = lambda v: {"type": "bars", "items": [{"label": "a", "value": v}, {"label": "b", "value": 1}]}
+        bad = [need("a", "label", description="\ud800"), need("b", "label", title="x\ud800"), need("c", keywords=["\ud800"]),
+               need("d", "diagram", data={1: "x", "type": "steps"}), need("e", "diagram", data=bars(10**5000)),
+               need("\ud800"), need("f", "\ud800"), need("g", "diagram", data={"type": "steps", "items": ["\ud800", "b"]})]
+        res = self.run_needs(*bad, need("t", "title_card", title="Naslov"))
+        self.assertEqual([o.status for o in res.outcomes], ["unmet"] * len(bad) + ["satisfied"])
+        json.dumps(res.to_dict(), ensure_ascii=False).encode("utf-8")
+
+    def test_picture_size_warnings(self):
+        for size, wanted in (((1080, 1920), ["DOES_NOT_FILL_FRAME"]), ((640, 360), ["LOW_RESOLUTION"]), ((3840, 2160), [])):
+            lib = str(self.folder())
+            tools = fake_tools({"width": size[0], "height": size[1]})
+            o = self.run_needs(need(), library=lib, runner=tools).outcomes[0]
+            signed = self.signed(o) if o.attestation_template else None
+            res = self.run_needs(need(), library=lib, runner=tools, attestations=signed)
+            self.assertEqual(res.manifest["assets"][0]["warnings"], wanted)
 
     def test_wrong_paths_and_damaged_state_are_loud(self):
         def code(**kw):

@@ -34,8 +34,9 @@ _MIMES = {m: t - {"image/gif"} for m, t in DEFAULT_CONTENT_TYPES.items()}      #
 _META = ("LicenseShortName", "LicenseUrl", "License", "UsageTerms", "Artist", "Attribution", "AttributionRequired",
          "Credit", "ObjectName", "ImageDescription", "NonFree", "Restrictions")
 # Seen live: "voir ci-dessous / see below" in the author field. A pointer or "own work" credits nobody.
-_NO_AUTHOR = re.compile(r"^\W*(?:unknown|anonymous|n/?a|own work)\b|\b(?:see|voir|siehe|vidi)\s+(?:below|above|description|"
-                        r"ci-dessous|unten|beschreibung|ispod|opis)", re.I)
+_NO_AUTHOR = re.compile(r"^\W*(?:n/?a|n\.\s?a\.?)\W*$|\b(?:unknown|anonymous|unbekannt|nepoznat\w*|no author|not (?:provided|given|stated)|"
+                        r"own work|eigenes werk|vlastito djelo|(?:see|voir|siehe|vidi)\s+(?:below|above|description|"
+                        r"ci-dessous|unten|beschreibung|ispod|opis))\b", re.I)
 _CC_PATH = re.compile(r"/(?:licenses/(by(?:-sa|-nd|-nc|-nc-sa|-nc-nd)?)/(\d\.\d)|publicdomain/(zero)/1\.0)"
                       r"(?:/|/deed(?:\.[A-Za-z-]+)?|/legalcode(?:\.[A-Za-z-]+)?)?")
 _CC_NAME = re.compile(r"CC-(BY(?:-SA|-ND|-NC|-NC-SA|-NC-ND)?)-(\d\.\d)")
@@ -46,6 +47,7 @@ def search_terms(request: AssetRequest) -> str:
     """Plain words only: no search operators, and nothing that looks like an address, link, path or long number.
     The project slug of the request is never used."""
     raw = " ".join(request.keywords) if request.keywords else request.description
+    raw = "".join(c for c in raw if unicodedata.category(c) != "Cf")         # a hidden character must not split a word
     words = [w for w in raw.split() if not re.search(r"[@\\/]|\d{5,}|www\.", w)]
     text = re.sub(r"[^\w\s-]|_", " ", unicodedata.normalize("NFC", " ".join(words)))
     return " ".join(w.strip("-") for w in text.split() if w.strip("-"))[:120].strip()
@@ -117,6 +119,18 @@ def _from_url(url: str) -> str:
     return "CC0-1.0" if m[3] else f"CC-{m[1].upper()}-{m[2]}"
 
 
+def _from_usage_terms(text: str) -> str:
+    """The licence a written-out name stands for ("Creative Commons Attribution-Share Alike 4.0")."""
+    t = re.sub(r"[^a-z0-9.]", "", text.lower())
+    if re.fullmatch(r"(?:creativecommonszero|cc0)(?:1\.0)?(?:universal)?(?:publicdomaindedication)?(?:licen[sc]e)?", t):
+        return "CC0-1.0"
+    m = re.fullmatch(r"(?:creativecommons)?attribution(noncommercial)?(sharealike|noderiv(?:ative)?s?)?(\d\.\d)"
+                     r"(?:generic|unported|international)?(?:licen[sc]e)?", t)
+    if not m:
+        return _from_name(text)
+    return "CC-BY" + ("-NC" if m[1] else "") + ("" if not m[2] else "-SA" if m[2] == "sharealike" else "-ND") + "-" + m[3]
+
+
 def licence_text_url(name: str) -> str:
     """The canonical legal page of a licence name produced by this module."""
     if name == "CC0-1.0":
@@ -141,6 +155,8 @@ def read_licence(meta: dict[str, str]) -> tuple[str, str]:
         return "", "licence URL is missing or is not the page of an unported Creative Commons licence"
     if a != b or (code and _from_name(code) != a):
         return "", "licence fields contradict each other"
+    if meta.get("UsageTerms", "").strip() and _from_usage_terms(meta["UsageTerms"]) != a:
+        return "", f"usage terms do not state the same licence: {meta['UsageTerms'][:80]!r}"
     return a, ""
 
 

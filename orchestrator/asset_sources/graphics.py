@@ -250,12 +250,17 @@ def check_png(data: bytes, canvas: Canvas) -> None:
             raise AssetSourceError("RENDER_CHECK_FAILED", "a text line is wider than measured")
 
 
+def provenance_path(png: Path | str) -> Path:
+    return Path(png).with_suffix(".provenance.json")
+
+
 def _render(canvas: Canvas, out: Path, template: str, parameters: dict, runner: Optional[Runner]) -> GeneratedGraphic:
     out = Path(out)
     if out.suffix.lower() != ".png":
         raise AssetSourceError("OUTPUT_NOT_PNG", out.name)
-    if out.exists():
-        raise AssetSourceError("OUTPUT_EXISTS", f"{out.name} exists and is not overwritten")
+    for p in (out, provenance_path(out)):
+        if p.exists():
+            raise AssetSourceError("OUTPUT_EXISTS", f"{p.name} exists and is not overwritten")
     fmt = "rgba" if canvas.alpha else "rgb24"
     source = f"color=c=0x{canvas.background}@{0 if canvas.alpha else 1}:s={canvas.w}x{canvas.h}:r=1,format={fmt}"
     with tempfile.TemporaryDirectory(prefix="graphic-") as tmp:
@@ -446,10 +451,15 @@ def _bars(c: Canvas, title: str, unit: str, items: list[tuple[str, str, float]])
 def _number(value: Any) -> tuple[str, float]:
     """(text exactly as supplied, value). Accepts a number, or text such as "12,5"."""
     if isinstance(value, bool) or not isinstance(value, (int, float, str)):
-        raise AssetSourceError("CHART_VALUE_INVALID", f"{value!r} is not a number")
+        raise AssetSourceError("CHART_VALUE_INVALID", f"a value of type {type(value).__name__} is not a number")
+    if isinstance(value, int) and not 0 <= value < 10**12:
+        raise AssetSourceError("CHART_VALUE_INVALID", "bars need numbers from zero to below 10^12")
     shown = value.strip() if isinstance(value, str) else str(value)
     if isinstance(value, str) and not re.fullmatch(r"\d{1,12}(?:[.,]\d{1,6})?", shown):
         raise AssetSourceError("CHART_VALUE_INVALID", f"{shown[:30]!r} is not a plain number from zero upwards")
+    if isinstance(value, str) and re.fullmatch(r"0*[1-9]\d*[.,]\d{3}", shown):
+        raise AssetSourceError("CHART_VALUE_AMBIGUOUS", f"{shown!r} may mean thousands or a decimal; write it without a "
+                                                        "thousands separator, or with another number of decimals")
     v = float(shown.replace(",", "."))
     if not math.isfinite(v) or v < 0 or len(shown) > 16:
         raise AssetSourceError("CHART_VALUE_INVALID", f"{shown[:30]!r}: bars need finite numbers from zero upwards")
@@ -508,7 +518,9 @@ def parse_diagram(text: str) -> Optional[dict]:
     title, _, body = text.rpartition(": ") if "|" not in text else ("", "", text)
     if "->" in text or "\u2192" in text:
         title, _, body = text.partition(": ") if ": " in text.split("->")[0].split("\u2192")[0] else ("", "", text)
-        return {"type": "steps", "title": title.strip(), "items": [s.strip() for s in re.split(r"->|\u2192", body)]}
+        items = [s.strip() for s in re.split(r"->|\u2192", body)]
+        # "Show the -> icon" is a sentence with an arrow in it: two steps count only under a title.
+        return {"type": "steps", "title": title.strip(), "items": items} if title.strip() or len(items) > 2 else None
     if "|" in text:
         halves = text.split("|")
         if len(halves) != 2 or halves[0].count(": ") not in (1, 2) or halves[1].count(": ") != 1:
@@ -526,7 +538,13 @@ def parse_diagram(text: str) -> Optional[dict]:
 
 
 def write_provenance(graphic: GeneratedGraphic) -> Path:
-    """`<name>.provenance.json` beside the picture."""
-    p = Path(graphic.path).with_suffix(".provenance.json")
-    p.write_text(json.dumps(graphic.provenance, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
+    """`<name>.provenance.json` beside the picture. An existing record is never replaced."""
+    p = provenance_path(graphic.path)
+    text = json.dumps(graphic.provenance, indent=2, ensure_ascii=False) + "\n"
+    try:
+        with open(p, "x", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+    except FileExistsError:
+        if p.read_bytes() != text.encode("utf-8"):
+            raise AssetSourceError("OUTPUT_EXISTS", f"{p.name} exists with other content and is not overwritten") from None
     return p
