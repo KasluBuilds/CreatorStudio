@@ -25,7 +25,7 @@ class ShortsConfig:
     handle_before_s: float = 0.10           # extra picture and room tone, never reaching into neighbouring speech
     handle_after_s: float = 0.25
     captions: bool = True
-    max_caption_chars: int = 16             # one line at the caption size of edit_plan.capability on 1080 px width
+    max_caption_chars: int = 15             # one line at the caption size of edit_plan.capability on 1080 px width
     min_caption_s: float = 0.6
     hook_title: bool = False                # show the concept's label as a title at the start
     hook_title_s: float = 2.5

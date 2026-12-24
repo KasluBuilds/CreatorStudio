@@ -241,6 +241,14 @@ class AgainstEachOther(unittest.TestCase):
         r = run(rows, pairs=((0, 1), (3, 4)))
         self.assertEqual((len(r.shorts), sum(codes(r).values(), [])), (1, ["DUPLICATE"]))
 
+    def test_neighbours_that_round_into_each_other_are_no_duplicates(self):
+        rows = STORY[1:4] + [(24.02, 28, "Can a wooden hinge survive one hundred openings?"),
+                             (28.5, 33, "This hinge broke after exactly twelve openings.")]
+        t = make_transcript(rows)
+        t["v1"][2]["end_frame"] = 601                        # rounded up; the next row starts at 600, rounded down
+        r = run(rows, transcript=t, pairs=((0, 1), (3, 4)))
+        self.assertEqual((len(r.shorts), r.rejected), (2, ()))
+
     def test_limit_keeps_the_best(self):
         r = run(cfg=ShortsConfig(max_shorts=1))
         self.assertEqual(sum(codes(r).values(), []), ["LOWER_RANKED"])
@@ -343,9 +351,9 @@ class Framing(unittest.TestCase):
                 self.assertLessEqual(540 - w / 2 + pan, 0, size)
                 self.assertGreaterEqual(540 + w / 2 + pan, 1080, size)
 
-    def frame(self, size, *hints, end=100):
+    def frame(self, size, *hints, end=100, unhinted=0):
         piece = FR.Piece(0, end, tuple(FR.Hint(a, b, F(x), max(F(0), F(x) - F(w) / 2), min(F(1), F(x) + F(w) / 2))
-                                       for a, b, x, w in hints))
+                                       for a, b, x, w in hints), unhinted)
         return FR.frame_piece(piece, size, VERTICAL, max_travel=F(1, 10))
 
     def test_vertical_source_needs_no_crop(self):
@@ -369,7 +377,7 @@ class Framing(unittest.TestCase):
         self.assertIn("SUBJECT_DOES_NOT_FIT", dict(f.flags))
 
     def test_partly_known_position(self):
-        f = self.frame((1920, 1080), (0, 60, "0.5", "0.1"))
+        f = self.frame((1920, 1080), (0, 60, "0.5", "0.1"), unhinted=40)
         self.assertEqual(f.basis, "subject_hint_partial")
         self.assertIn("40 of 100", dict(f.flags)["FRAMING_PARTLY_UNCHECKED"])
 
@@ -381,6 +389,13 @@ class Framing(unittest.TestCase):
         self.assertEqual(got, [(248, 362, 341), (362, 506, 0), (506, 606, -341)])
         self.assertIn("SUBJECT_MOVES", s.flags())
         self.assertEqual([x.record_in for x in s.plan.segments], [0, 114, 258])
+
+    def test_move_during_a_pause_gives_two_clean_framings(self):
+        hints = {"v1": [{"start_s": 0, "end_s": 14.5, "x": 0.4, "width": 0.05}, {"start_s": 14.5, "end_s": 20, "x": 0.7, "width": 0.05}]}
+        s = next(x for x in run(hints=hints).shorts if x.plan.segments[0].source_in == 248)
+        self.assertEqual([(x.source_in, x.source_out, x.transform.pan_px) for x in s.plan.segments],
+                         [(248, 362, 341), (362, 606, -683)])
+        self.assertIn("106 of 244", next(f["message"] for f in s.checks["flags"] if f["code"] == "FRAMING_PARTLY_UNCHECKED"))
 
     def test_bad_hints_are_reported_and_not_used(self):
         r = run(hints={"v1": [{"start_s": 0, "end_s": 50, "x": 1.5}, {"start_s": 5}, None]})

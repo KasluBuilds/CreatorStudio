@@ -38,6 +38,7 @@ class Piece:
     start: int
     end: int
     hints: tuple[Hint, ...] = ()
+    unhinted: int = 0                   # frames without a known subject position
 
 
 @dataclass(frozen=True)
@@ -94,17 +95,31 @@ def _within(hints: Sequence[Hint], a: int, b: int) -> tuple[Hint, ...]:
     return tuple(h for h in hints if h.start < b and a < h.end)
 
 
+def _unhinted(hints: Sequence[Hint], a: int, b: int) -> int:
+    """Frames of `[a, b)` for which no hint says where the subject is."""
+    n, reach = b - a, a
+    for h in sorted(hints, key=lambda h: h.start):
+        lo, hi = max(h.start, reach), min(h.end, b)
+        if hi > lo:
+            n -= hi - lo
+            reach = hi
+    return n
+
+
 def split_for_subject(start: int, end: int, pauses: Sequence[tuple[int, int]], hints: Sequence[Hint], *,
                       window: Fraction, max_travel: Fraction, min_piece: int) -> list[Piece]:
     """Cut `[start, end)` where the subject has moved by more than `max_travel`, only in the middle of a pause.
 
     A piece shorter than `min_piece` frames is joined to its neighbour as long as the subject still fits one window;
-    a subject that moves while someone is speaking is never followed by cutting the speech."""
-    cuts = [c for c in ((a + b) // 2 for a, b in pauses) if start < c < end]
-    bounds = [start, *cuts, end]
+    a subject that moves while someone is speaking is never followed by cutting the speech. Positions that are only
+    known for the pause around a cut do not count when there are others: that is where the subject is on its way."""
+    inner = [(a, b) for a, b in pauses if start < (a + b) // 2 < end]
+    bounds = [start, *((a + b) // 2 for a, b in inner), end]
+    speech = list(zip([start, *(b for _, b in inner)], [*(a for a, _ in inner), end]))
     out: list[Piece] = []
-    for a, b in zip(bounds, bounds[1:]):
-        here = _within(hints, a, b)
+    for a, b, (from_, to) in zip(bounds, bounds[1:], speech):
+        here = _within(hints, from_, to) or _within(hints, a, b)
+        unknown = _unhinted(hints, a, b)
         if out:
             prev = out[-1]
             both = tuple(dict.fromkeys(prev.hints + here))
@@ -112,20 +127,10 @@ def split_for_subject(start: int, end: int, pauses: Sequence[tuple[int, int]], h
             same = not prev.hints or not here or _travel(both) <= max_travel
             lo, hi = _extent(both) if both else (Fraction(0), Fraction(0))
             if same or (short and hi - lo <= window):
-                out[-1] = Piece(prev.start, b, both)
+                out[-1] = Piece(prev.start, b, both, prev.unhinted + unknown)
                 continue
-        out.append(Piece(a, b, here))
+        out.append(Piece(a, b, here, unknown))
     return out
-
-
-def _covered(piece: Piece) -> int:
-    n, reach = 0, piece.start
-    for h in sorted(piece.hints, key=lambda h: h.start):
-        a, b = max(h.start, reach), min(h.end, piece.end)
-        if b > a:
-            n += b - a
-            reach = b
-    return n
 
 
 def frame_piece(piece: Piece, size: tuple[int, int], frame: tuple[int, int], *, max_travel: Fraction) -> Framing:
@@ -163,9 +168,8 @@ def frame_piece(piece: Piece, size: tuple[int, int], frame: tuple[int, int], *, 
         flags.append(("SUBJECT_MOVES", "the subject moves without a pause to cut in; one fixed framing covers all "
                                        "known positions"))
     basis = "subject_hint"
-    missing = piece.end - piece.start - _covered(piece)
-    if missing > 0:
+    if piece.unhinted:
         basis = "subject_hint_partial"
-        flags.append(("FRAMING_PARTLY_UNCHECKED", f"{missing} of {piece.end - piece.start} frames have no subject "
+        flags.append(("FRAMING_PARTLY_UNCHECKED", f"{piece.unhinted} of {piece.end - piece.start} frames have no subject "
                                                   "position"))
     return result("fill", basis, zoom, pan)

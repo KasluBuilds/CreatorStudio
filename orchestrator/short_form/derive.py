@@ -67,7 +67,7 @@ def derive_shorts(brief: Any, inventory: Mapping[str, Any], transcript: Mapping[
     candidates: list[Candidate] = []
     for concept in plain["short_concepts"]:
         cid = concept["concept_id"]
-        if not _ID.match(cid):
+        if not _ID.fullmatch(cid):
             rejected.append(Rejected(cid, (Reason("CONCEPT_ID_INVALID", "the id cannot be used in a plan id"),)))
             continue
         try:
@@ -190,6 +190,7 @@ def _hints(hints: Any, sources: Mapping[str, Source], cfg: ShortsConfig, problem
     out: dict[str, list[Hint]] = {}
     for sid, items in hints.items():
         if sid not in sources:
+            problems.append(Reason("HINT_INVALID", f"hints for {sid!r} ignored: it is not a usable creator recording"))
             continue
         for n, h in enumerate(items if isinstance(items, (list, tuple)) else (items,)):
             try:

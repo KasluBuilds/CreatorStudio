@@ -336,7 +336,8 @@ def evaluate(concept: Mapping[str, Any], moments: Sequence[Mapping[str, Any]], s
 def duplicate_of(c: Candidate, chosen: Sequence[Candidate]) -> Reason | None:
     for o in chosen:
         if o.source.source_id == c.source.source_id and any(
-                a.speech_start < b.speech_end and b.speech_start < a.speech_end for a in c.spans for b in o.spans):
+                min(a.speech_end, b.speech_end) - max(a.speech_start, b.speech_start) > ALIGN_FRAMES
+                for a in c.spans for b in o.spans):
             return Reason("DUPLICATE", f"it uses the same footage as {o.concept_id}, which scores higher or is not "
                                        "promotional")
         if difflib.SequenceMatcher(None, c.words, o.words, autojunk=False).ratio() >= NEAR_DUPLICATE:
