@@ -71,6 +71,7 @@ def main(argv: Optional[Sequence[str]] = None, *, connect: Callable[[], ResolveA
     prep, problems = prepare(plan, media_roots=a.media_root or source_dirs(plan), **options)
     if prep is not None:
         try:
+            state.check_location(a.state_dir, prep.policy.allowed_media_roots)
             state.check_binding(a.state_dir, prep.plan_hash, prep.project_name)
         except state.StateError as exc:
             problems = [problem(exc.code, exc.message)]

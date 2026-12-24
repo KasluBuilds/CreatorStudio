@@ -16,6 +16,7 @@ import time
 from dataclasses import dataclass, replace
 from typing import Any, Callable, Mapping, Optional, Sequence
 
+from edit_plan import plan_hash
 from resolve_executor import operations as ops
 from resolve_executor.adapter import ResolveAdapter
 from resolve_executor.errors import AdapterError, FailureClass
@@ -24,7 +25,7 @@ from resolve_executor.probe import Prober, ffprobe
 from resolve_executor.render import output_path
 
 from . import state
-from .prepare import Prepared, prepare, problem
+from .prepare import Prepared, prepare, problem, title_timeline
 from .readback import READBACK_LIMITS, Difference, ReadbackError, read_back
 
 
@@ -57,11 +58,13 @@ class TimelineRenderResult:
     differences: tuple[Difference, ...] = ()
     problems: tuple[dict[str, Any], ...] = ()
     uncertain: tuple[dict[str, Any], ...] = ()
+    notices: tuple[dict[str, Any], ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return {"ok": self.ok, "status": self.status, "plan_hash": self.plan_hash,
                 "outputs": [dict(o) for o in self.outputs], "differences": [d.to_dict() for d in self.differences],
-                "problems": [dict(p) for p in self.problems], "uncertain": [dict(u) for u in self.uncertain]}
+                "problems": [dict(p) for p in self.problems], "uncertain": [dict(u) for u in self.uncertain],
+                "notices": [dict(n) for n in self.notices]}
 
 
 class _Stop(Exception):
@@ -81,7 +84,9 @@ class _Session:
                  prober: Prober = ffprobe) -> None:
         self.prep = prep
         self.dir = os.path.abspath(state_dir)
+        self.unread: set[str] = set()
         try:
+            state.check_location(self.dir, prep.policy.allowed_media_roots)
             self.bound = state.check_binding(self.dir, prep.plan_hash, prep.project_name)
             self.journal = state.open_journal(self.dir)
         except state.StateError as exc:
@@ -100,11 +105,25 @@ class _Session:
 
     def compare(self, done: Any, code: str, message: str) -> None:
         try:
-            found = read_back(self.ex, self.prep, done)
+            found = read_back(self.ex, self.prep, done, self.unread)
         except ReadbackError as exc:
             raise _Stop("failed", [problem("READBACK_FAILED", f"the timeline could not be read back: {exc}")]) from exc
         if found:
             raise _Stop("differs", [problem(code, message)], found)
+
+    def notices(self) -> tuple[dict[str, Any], ...]:
+        return self.prep.notices + tuple(problem("AUDIO_START_UNREADABLE", "Resolve returned no source start for the "
+                                                 "sound of this segment; it was not compared", item)
+                                         for item in sorted(self.unread))
+
+    def write_error(self, exc: OSError) -> _Stop:
+        """The journal could not be written. If an operation was sent and has no result, a person must look."""
+        try:
+            self.stop_if_uncertain()
+        except _Stop as stop:
+            return stop
+        return _Stop("failed", [problem("STATE_WRITE_FAILED", "the state directory could not be written "
+                                        f"({type(exc).__name__}: {exc})")])
 
     def stop_unless_ok(self, r: OperationResult, item: str) -> None:
         if r.outcome is Outcome.UNCERTAIN or r.failure is FailureClass.UNCERTAIN_PREVIOUS_ATTEMPT:
@@ -130,29 +149,55 @@ def assemble(plan: Any, adapter: ResolveAdapter, *, project_name: str, state_dir
     is refused by the executor when the name exists)."""
     prep, problems = prepare(plan, project_name=project_name, media_roots=media_roots, output_roots=output_roots,
                              transcript=transcript, create_project=create_project)
-    if prep is None:
-        return AssemblyResult(False, "refused", None, problems=tuple(problems))
     rows: list[dict[str, Any]] = []
+
+    def work(s: _Session) -> None:
+        _build(s, rows)
+
+    if prep is None:
+        result = AssemblyResult(False, "refused", None, problems=tuple(problems))
+    else:
+        session, stop = _guarded(prep, adapter, state_dir, sleep, ffprobe, work)
+        notices = session.notices() if session else prep.notices
+        if stop is None:
+            result = AssemblyResult(True, "assembled", prep.plan_hash, tuple(rows), notices=notices, readback_done=True)
+        else:
+            result = AssemblyResult(False, stop.status, prep.plan_hash, tuple(rows), stop.differences, stop.problems,
+                                    notices, stop.uncertain)
+    return _record("assemble", result, plan, project_name, state_dir, media_roots)
+
+
+def _guarded(prep: Prepared, adapter: ResolveAdapter, state_dir: str, sleep: Callable[[float], None], prober: Prober,
+             work: Callable[[_Session], None]) -> tuple[Optional[_Session], Optional[_Stop]]:
+    """Open the state directory and do the work: (session, None) on success, else why it stopped."""
     session: Optional[_Session] = None
     try:
-        session = _Session(prep, adapter, state_dir, sleep)
-        _build(session, rows)
-        result = AssemblyResult(True, "assembled", prep.plan_hash, tuple(rows), notices=prep.notices,
-                                readback_done=True)
+        session = _Session(prep, adapter, state_dir, sleep, prober)
+        work(session)
+        return session, None
     except _Stop as stop:
-        result = AssemblyResult(False, stop.status, prep.plan_hash, tuple(rows), stop.differences, stop.problems,
-                                prep.notices, stop.uncertain)
+        return session, stop
     except OSError as exc:
-        # The journal or a checkpoint could not be written. An operation that was sent stays open in the journal.
-        result = AssemblyResult(False, "failed", prep.plan_hash, tuple(rows), notices=prep.notices, problems=(
-            problem("STATE_WRITE_FAILED", f"the state directory could not be written ({type(exc).__name__}: {exc})"),))
-    if session is not None and session.bound:
-        try:
-            state.write_json(os.path.join(session.dir, state.REPORT_FILE), result.to_dict())
-        except OSError as exc:
-            result = replace(result, notices=result.notices + (
-                problem("REPORT_NOT_WRITTEN", f"{state.REPORT_FILE}: {type(exc).__name__}: {exc}"),))
-    return result
+        if session is None:
+            return None, _Stop("refused", [problem("STATE_UNREADABLE", f"the state directory cannot be used ({exc})")])
+        return session, session.write_error(exc)
+
+
+def _record(call: str, result: Any, plan: Any, project_name: str, state_dir: str, media_roots: Sequence[str]) -> Any:
+    """Write the result as the directory's last report, unless the directory is not this plan's."""
+    folder = os.path.abspath(state_dir)
+    try:
+        state.check_location(folder, media_roots)
+        if not state.check_binding(folder, plan_hash(plan), project_name):
+            return result
+    except (state.StateError, AttributeError, TypeError, ValueError):       # another plan's directory, or no plan at all
+        return result
+    try:
+        state.write_json(os.path.join(folder, state.REPORT_FILE), {"call": call, **result.to_dict()})
+        return result
+    except OSError as exc:
+        return replace(result, notices=result.notices + (
+            problem("REPORT_NOT_WRITTEN", f"{state.REPORT_FILE} still holds an older result ({type(exc).__name__}: {exc})"),))
 
 
 def _build(s: _Session, rows: list[dict[str, Any]]) -> None:
@@ -165,15 +210,24 @@ def _build(s: _Session, rows: list[dict[str, Any]]) -> None:
         if not r.ok:
             code = "PROJECT_NOT_OPEN" if r.failure is FailureClass.IDENTITY_MISMATCH else "PREFLIGHT_READ_FAILED"
             raise _Stop("refused", [problem(code, f"{r.message}. {r.recovery}", "project")])
+        titles = {title_timeline(x.op): x.key for x in prep.steps if isinstance(x.op, ops.PlaceTitle)}
+        present = [t for t in titles if t in r.evidence["timelines"]]
         if f"{prep.prefix}:tl:create" in s.done:
             s.compare(s.done, "RESUME_STATE_DIFFERS",
                       "the timeline is not what the finished operations left behind (edited by hand, or the project was "
-                      "not saved); nothing was sent. Repair the listed items by hand and run again, or delete the "
-                      "timeline and start over with a new state directory")
+                      "not saved); nothing was sent. Repair the listed items by hand, save the project and run again. "
+                      f"Or start over with a new state directory: first delete by hand the timeline {name!r} and the "
+                      f"nested title timelines of this plan (now: {', '.join(map(repr, present)) or 'none'})")
         elif name in r.evidence["timelines"]:
             raise _Stop("refused", [problem("TIMELINE_EXISTS", f"timeline {name!r} exists and this state directory has "
                                             "no record of completing it; it is not touched. Rename one of them, or "
                                             "delete it by hand if it is a leftover of a failed attempt", "timeline")])
+        leftover = [t for t in present if titles[t] not in s.done]
+        if leftover:
+            raise _Stop("refused", [problem(
+                "TITLE_TIMELINE_LEFTOVER", "nested title timelines of an earlier attempt at this plan are still in the "
+                f"project, and Resolve titles are not built over them: {', '.join(map(repr, leftover))}. Delete them by "
+                "hand in the media pool, save the project and run again with the same state directory", "titles")])
     if not s.bound:
         state.bind(s.dir, prep.plan_hash, prep.project_name, name)
         s.bound = True
@@ -181,7 +235,13 @@ def _build(s: _Session, rows: list[dict[str, Any]]) -> None:
     for step in prep.steps:
         r = s.ex.execute(step.op)
         rows.append(_row(step.group, step.item, step.op, r))
-        s.stop_unless_ok(r, step.item)
+        try:
+            s.stop_unless_ok(r, step.item)
+        except _Stop as stop:
+            if stop.status == "failed" and isinstance(step.op, ops.PlaceTitle):
+                stop.problems += (problem("TITLE_TIMELINE_LEFTOVER", "before running again, delete the nested timeline "
+                                          f"{title_timeline(step.op)!r} by hand in the media pool if it exists", step.item),)
+            raise
         s.done.add(step.key)
         if isinstance(step.op, ops.SaveProject):          # the last step of its group
             _checkpoint(s, step.group, name)
@@ -217,13 +277,11 @@ def render_timeline(plan: Any, adapter: ResolveAdapter, *, project_name: str, st
     export that finished before is only checked again. The first export that fails ends the call."""
     prep, problems = prepare(plan, project_name=project_name, media_roots=media_roots, output_roots=output_roots,
                              transcript=transcript)
-    if prep is None:
-        return TimelineRenderResult(False, "refused", None, problems=tuple(problems))
     outputs: list[dict[str, Any]] = []
-    try:
+
+    def work(s: _Session) -> None:
         if not prep.renders:
             raise _Stop("refused", [problem("NO_EXPORTS", "the plan has no export targets")])
-        s = _Session(prep, adapter, state_dir, sleep, prober)
         s.stop_if_uncertain()
         if not s.done.issuperset(x.key for x in prep.steps):
             raise _Stop("refused", [problem("NOT_ASSEMBLED", "this state directory has no complete assembly of the plan; "
@@ -231,13 +289,18 @@ def render_timeline(plan: Any, adapter: ResolveAdapter, *, project_name: str, st
         s.compare(s.done, "TIMELINE_DIFFERS", "the timeline is no longer equal to the plan; nothing was rendered")
         for step in prep.renders:
             _render(s, step, timeout_seconds, outputs)
-        return TimelineRenderResult(True, "rendered", prep.plan_hash, tuple(outputs))
-    except _Stop as stop:
-        return TimelineRenderResult(False, stop.status, prep.plan_hash, tuple(outputs), stop.differences, stop.problems,
-                                    stop.uncertain)
-    except OSError as exc:
-        return TimelineRenderResult(False, "failed", prep.plan_hash, tuple(outputs), problems=(
-            problem("STATE_WRITE_FAILED", f"the state directory could not be written ({type(exc).__name__}: {exc})"),))
+
+    if prep is None:
+        result = TimelineRenderResult(False, "refused", None, problems=tuple(problems))
+    else:
+        session, stop = _guarded(prep, adapter, state_dir, sleep, prober, work)
+        notices = session.notices() if session else prep.notices
+        if stop is None:
+            result = TimelineRenderResult(True, "rendered", prep.plan_hash, tuple(outputs), notices=notices)
+        else:
+            result = TimelineRenderResult(False, stop.status, prep.plan_hash, tuple(outputs), stop.differences,
+                                          stop.problems, stop.uncertain, notices)
+    return _record("render_timeline", result, plan, project_name, state_dir, media_roots)
 
 
 def _render(s: _Session, step: Any, timeout_seconds: int, outputs: list[dict[str, Any]]) -> None:

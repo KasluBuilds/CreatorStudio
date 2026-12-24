@@ -16,7 +16,7 @@ from edit_plan import (SCHEMA_VERSION, Caption, EditPlan, ExportTarget, Marker, 
                        SourceEntry, TimelineSettings, Track, Transform, TranscriptRange, Transition)
 from resolve_executor import AdapterError, Executor, FailureClass
 from resolve_executor.fake import FakeResolve, FakeTimeline, fake_probe
-from resolve_executor.journal import JOURNAL_FILE
+from resolve_executor.journal import JOURNAL_FILE, Journal
 from timeline_assembly import StateError, assemble, prepare, render_timeline, resolve_uncertain
 from timeline_assembly.__main__ import main
 from timeline_assembly.state import REPORT_FILE, STATE_FILE
@@ -122,6 +122,12 @@ class Case(unittest.TestCase):
         for code in codes:
             self.assertIn(code, [p["code"] for p in result.problems])
         json.dumps(result.to_dict())          # serialisable as it is
+
+    def report(self):
+        return json.loads(Path(self.state, REPORT_FILE).read_text("utf-8"))
+
+    def titles(self):
+        return [n for n in self.adapter.projects[PROJECT]["timelines"] if n.startswith("Title ")]
 
     def assertUntouched(self):
         self.assertEqual(self.sent(), Counter())
@@ -232,11 +238,12 @@ class GateTests(Case):
         self.build()
         before, journal, binding = self.sent(), Path(self.state, JOURNAL_FILE), Path(self.state, STATE_FILE)
         good = journal.read_bytes()
-        for tail in (b'{"event": "beg', b"\xff\xfe\n", b"not json\n"):
+        for tail in (b'{"event": "beg', b"\xff\xfe\n", b"not json\n", b"null\n"):
             journal.write_bytes(good + tail)
             r = self.build()
             self.assertStatus(r, "refused")
-            self.assertIn(r.problems[0]["code"], ("JOURNAL_CORRUPT", "STATE_UNREADABLE"))
+            self.assertEqual(r.problems[0]["code"], "JOURNAL_CORRUPT")
+            self.assertEqual(self.report()["status"], "refused")          # not the "assembled" of the call before
         journal.write_bytes(good[:-1])                 # complete record, no line end: the next one would be glued on
         self.assertStatus(self.build(), "refused", "JOURNAL_CORRUPT")
         journal.write_bytes(good)
@@ -249,6 +256,12 @@ class GateTests(Case):
         binding.write_text(text, "utf-8")
         self.assertStatus(self.build(), "assembled")
         self.assertEqual(self.sent(), before)
+
+    def test_state_directory_inside_a_media_root(self):
+        inner = os.path.join(self.media, "state")
+        self.assertStatus(self.build(state_dir=inner), "refused", "STATE_IN_MEDIA_ROOT")
+        self.assertFalse(os.path.exists(inner))
+        self.assertEqual(self.adapter.calls, [])
 
     def test_media_at_another_rate_stops_before_the_first_cut(self):
         self.adapter.media_files[self.b]["fps"] = "25"
@@ -406,6 +419,52 @@ class FaultTests(Case):
             self.build()
         self.assertStatus(self.build(), "assembled")
 
+    def test_starting_over_names_the_leftover_titles(self):
+        self.build()
+        timelines, left = self.adapter.projects[PROJECT]["timelines"], self.titles()
+        self.assertEqual(len(left), 4)
+        del timelines["Cut"]
+        r = self.build()
+        self.assertStatus(r, "differs", "RESUME_STATE_DIFFERS")
+        self.assertTrue(all(t in r.problems[0]["message"] for t in left))
+        before = self.sent()
+        r = self.build(state_dir=self.state + "-2")
+        self.assertStatus(r, "refused", "TITLE_TIMELINE_LEFTOVER")
+        self.assertTrue(all(t in r.problems[0]["message"] for t in left))
+        self.assertEqual(self.sent(), before)
+        self.assertEqual(self.titles(), left)                             # named, never deleted
+        for t in left:
+            del timelines[t]
+        self.assertStatus(self.build(state_dir=self.state + "-2"), "assembled")
+
+    def test_title_created_but_not_placed(self):
+        self.adapter.faults = {"append": [None] * 3 + ["false"]}          # three segments, then the first title
+        r = self.build()
+        self.assertStatus(r, "failed", "OPERATION_FAILED", "TITLE_TIMELINE_LEFTOVER")
+        left = self.titles()
+        self.assertEqual(len(left), 1)
+        self.assertIn(left[0], r.problems[1]["message"])
+        before = self.sent()
+        r = self.build()
+        self.assertStatus(r, "refused", "TITLE_TIMELINE_LEFTOVER")
+        self.assertIn(left[0], r.problems[0]["message"])
+        self.assertEqual(self.sent(), before)
+        del self.adapter.projects[PROJECT]["timelines"][left[0]]
+        self.assertStatus(self.build(), "assembled")
+
+    def test_result_that_cannot_be_recorded_is_uncertain_at_once(self):
+        original = Journal.append
+
+        def full_disk(journal, event, **fields):
+            if event == "finish" and fields["kind"] == "append_segment":
+                raise OSError("disk full")
+            return original(journal, event, **fields)
+
+        with mock.patch.object(Journal, "append", full_disk):
+            r = self.build()
+        self.assertStatus(r, "blocked_uncertain", "OPERATION_UNCERTAIN")
+        self.assertEqual([u["kind"] for u in r.uncertain], ["append_segment"])
+
     def test_disk_error_is_a_coded_failure(self):
         with mock.patch("timeline_assembly.state.Journal.append", side_effect=OSError("disk full")):
             self.assertStatus(self.build(), "failed", "STATE_WRITE_FAILED")
@@ -424,6 +483,8 @@ class ReadbackTests(Case):
         self.assertEqual(sorted((d.code, d.item) for d in r.differences), sorted(expected))
         self.assertStatus(self.render(state_dir=state), "differs", "TIMELINE_DIFFERS")
         self.assertEqual(self.sent()["add_render_job"], 0)
+        last = json.loads(Path(state, REPORT_FILE).read_text("utf-8"))
+        self.assertEqual((last["call"], last["status"]), ("render_timeline", "differs"))
 
     def item(self, t, track, at):
         return next(i for i in t.items[track] if i["start"] == BASE + at)
@@ -439,6 +500,9 @@ class ReadbackTests(Case):
         self.check(lambda t: self.item(t, "video1", 0).update(media_id=None), ("ITEM_MEDIA", "segments/s1"))
         self.check(lambda t: self.item(t, "video2", 100).update(media_id=media()["a.mp4"]), ("ITEM_MEDIA", "segments/t1"))
         self.check(lambda t: self.item(t, "video1", 100).update(source_start=201), ("ITEM_SOURCE_START", s2))
+        self.check(lambda t: self.item(t, "audio1", 100).update(source_start=201), ("ITEM_SOURCE_START", s2))
+        for key, value in (("Opacity", 0.0), ("RotationAngle", 90.0), ("CropLeft", 10.0)):
+            self.check(lambda t: self.item(t, "video1", 0)["props"].update({key: value}), ("ITEM_TRANSFORM", "segments/s1"))
         self.check(lambda t: self.item(t, "video1", 100)["props"].update(ZoomX=1.0), ("ITEM_TRANSFORM", s2))
         self.check(lambda t: self.item(t, "video1", 0)["props"].update(Pan=3.0), ("ITEM_TRANSFORM", "segments/s1"))
         self.check(lambda t: t.markers.pop(100), ("MARKER_MISSING", "markers/m2"))
@@ -469,6 +533,26 @@ class ReadbackTests(Case):
             r = self.build()
         self.assertStatus(r, "differs", "TIMELINE_DIFFERS")
         self.assertEqual([(d.code, d.item) for d in r.differences], [("ITEM_TRANSFORM", "segments/s1")])
+
+    def test_sound_from_the_wrong_place(self):
+        plan = self.plan(segments=(seg("s1", 0, 0, 260, media="audio", track_id="a1", audio_track_id=None),), markers=())
+        original = self.adapter.append
+
+        def elsewhere(name, infos):
+            return original(name, [{**i, "start": i["start"] + 200, "end": i["end"] + 200} if i["media_type"] == 2 else i
+                                   for i in infos])
+
+        with mock.patch.object(self.adapter, "append", elsewhere):
+            r = self.build(plan)
+        self.assertStatus(r, "differs", "TIMELINE_DIFFERS")
+        self.assertEqual([(d.code, d.item, d.actual) for d in r.differences], [("ITEM_SOURCE_START", "segments/s1", 200)])
+
+    def test_unreadable_audio_start_is_named(self):
+        self.build()
+        self.item(self.tl(), "audio1", 0)["source_start"] = None
+        r = self.build()
+        self.assertStatus(r, "assembled")
+        self.assertEqual([n["item"] for n in r.notices if n["code"] == "AUDIO_START_UNREADABLE"], ["segments/s1"])
 
     def test_unreadable_timeline_is_not_success(self):
         self.build()
@@ -527,6 +611,8 @@ class CliTests(Case):
         prep, _ = prepare(self.plan(), project_name=PROJECT, media_roots=(self.media,), output_roots=(self.out,),
                           transcript=TRANSCRIPT)
         self.assertEqual(len(data["operations"]), len(prep.steps))
+        inside = self.cli("--state-dir", os.path.join(self.media, "state"))[1]
+        self.assertEqual(inside["problems"][0]["code"], "STATE_IN_MEDIA_ROOT")
         self.assertFalse(os.path.exists(self.state))
 
     def test_bad_input(self):

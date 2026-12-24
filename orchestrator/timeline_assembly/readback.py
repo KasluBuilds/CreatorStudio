@@ -19,12 +19,14 @@ from edit_plan.frames import to_rate
 from .prepare import ExpectedItem, Prepared
 
 TRANSFORM_KEYS = ("ZoomX", "ZoomY", "Pan", "Tilt")
+# No plan sets these, so every picture must have Resolve's defaults.
+UNTOUCHED = {"RotationAngle": 0.0, "Opacity": 100.0, "CropLeft": 0.0, "CropRight": 0.0, "CropTop": 0.0, "CropBottom": 0.0}
 READBACK_LIMITS = (
-    "source offset of audio items (the executor treats only the picture's source start as reliable)",
+    "the source start of an audio item for which Resolve returns none (named in the notice AUDIO_START_UNREADABLE)",
     "source end frame (Resolve's readback of it is unreliable; the item length is compared instead)",
     "size and position of titles and captions (only text, track, start and end are read)",
     "whether video and audio parts are linked (they are not)",
-    "rotation, crop, opacity, clip enabled/disabled, colour, Fusion effects, audio level, transitions",
+    "clip enabled/disabled, flip, crop softness, 3D rotation, colour, Fusion effects, audio level, transitions",
     "the pixels and the sound: only a render checked by quality_control can show those",
 )
 
@@ -59,8 +61,9 @@ def _place(kind: str, index: int, item: dict[str, Any]) -> dict[str, Any]:
     return {"track": f"{kind}{index}", "start": item.get("start"), "end": item.get("end"), "name": item.get("name")}
 
 
-def read_back(ex: Executor, prep: Prepared, done: Collection[str]) -> list[Difference]:
-    """Every difference between the finished requests in `done` and what Resolve reports."""
+def read_back(ex: Executor, prep: Prepared, done: Collection[str], unread: set[str]) -> list[Difference]:
+    """Every difference between the finished requests in `done` and what Resolve reports. Audio items whose source start
+    Resolve does not return are added to `unread`."""
     name = prep.plan.timeline.name
     project = ex.execute(ops.InspectProject("readback:project"))
     if not project.ok:
@@ -77,7 +80,7 @@ def read_back(ex: Executor, prep: Prepared, done: Collection[str]) -> list[Diffe
     items = [i for i in prep.items if i.key in done]
     out += _timeline(prep, done, items, snap.evidence["timeline"])
     try:
-        out += _items(ex, name, done, items, snap.evidence["tracks"], {m["id"]: m.get("path") or "" for m in media})
+        out += _items(ex, name, done, items, snap.evidence["tracks"], {m["id"]: m.get("path") or "" for m in media}, unread)
     except AdapterError as exc:
         raise ReadbackError(exc.message) from exc
     out += _markers(prep, done, snap.evidence["markers"])
@@ -117,7 +120,7 @@ def _timeline(prep: Prepared, done: Collection[str], items: list[ExpectedItem], 
 
 
 def _items(ex: Executor, name: str, done: Collection[str], items: list[ExpectedItem],
-           tracks: dict[str, list[dict[str, Any]]], paths: dict[Any, str]) -> list[Difference]:
+           tracks: dict[str, list[dict[str, Any]]], paths: dict[Any, str], unread: set[str]) -> list[Difference]:
     out: list[Difference] = []
     left = {track: list(found) for track, found in tracks.items()}
     for want in items:
@@ -141,14 +144,16 @@ def _items(ex: Executor, name: str, done: Collection[str], items: list[ExpectedI
             continue
         if not path or normalise(path) != normalise(want.path):
             out.append(Difference("ITEM_MEDIA", want.item, want.path, path))
+        if want.track_kind == "audio" and got.get("source_start") is None:
+            unread.add(want.item)
+        elif got.get("source_start") != want.source_start:
+            out.append(Difference("ITEM_SOURCE_START", want.item, want.source_start, got.get("source_start")))
         if want.track_kind != "video":
             continue
-        if got.get("source_start") != want.source_start:
-            out.append(Difference("ITEM_SOURCE_START", want.item, want.source_start, got.get("source_start")))
         if want.transform_key is None or want.transform_key in done:
             zoom, pan, tilt = want.transform
-            props = ex.adapter.item_properties(name, "video", want.track_index, want.start, TRANSFORM_KEYS)
-            expect = dict(zip(TRANSFORM_KEYS, (zoom, zoom, pan, tilt)))
+            expect = {**dict(zip(TRANSFORM_KEYS, (zoom, zoom, pan, tilt))), **UNTOUCHED}
+            props = ex.adapter.item_properties(name, "video", want.track_index, want.start, tuple(expect))
             if not all(_close(props.get(k), v) for k, v in expect.items()):
                 out.append(Difference("ITEM_TRANSFORM", want.item, expect, props))
     for track, extra in left.items():

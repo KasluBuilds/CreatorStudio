@@ -7,11 +7,11 @@ from __future__ import annotations
 
 import json
 import os
-from typing import Any, Iterator, Optional
+from typing import Any, Iterator, Optional, Sequence
 
 from resolve_executor.executor import Executor
 from resolve_executor.journal import JOURNAL_FILE, Journal
-from resolve_executor.validation import Policy
+from resolve_executor.validation import Policy, inside
 
 STATE_FILE = "assembly_state.json"
 REPORT_FILE = "assembly_report.json"
@@ -54,8 +54,23 @@ class CachedJournal(Journal):
 
     def records(self) -> Iterator[dict[str, Any]]:
         if self._cache is None:
-            self._cache = list(super().records())
+            self._cache = self._load()
         return iter(self._cache)
+
+    def _load(self) -> list[dict[str, Any]]:
+        """Like the base class, but a line that is JSON and not a record (`null`) counts as damage too."""
+        out: list[dict[str, Any]] = []
+        if os.path.isfile(self.path):
+            with open(self.path, "rb") as fh:
+                for n, line in enumerate(fh, 1):
+                    if not line.strip():
+                        continue
+                    try:
+                        rec = json.loads(line.decode("utf-8"))
+                    except ValueError:
+                        rec = None
+                    out.append(rec if isinstance(rec, dict) else {"event": "corrupt", "line": n})
+        return out
 
     def append(self, event: str, **fields: Any) -> dict[str, Any]:
         self.records()
@@ -72,6 +87,14 @@ def write_json(path: str, data: Any) -> None:
         fh.flush()
         os.fsync(fh.fileno())
     os.replace(tmp, path)
+
+
+def check_location(state_dir: str, media_roots: Sequence[str]) -> None:
+    """Journal, report and checkpoints are never written beside the originals."""
+    real = [os.path.realpath(r) for r in media_roots]
+    if inside(state_dir, media_roots) or inside(os.path.realpath(state_dir), real):
+        raise StateError("STATE_IN_MEDIA_ROOT", f"the state directory {state_dir} lies inside a media root; nothing is "
+                                                f"written beside the originals. Choose another directory")
 
 
 def read_binding(state_dir: str) -> Optional[dict[str, Any]]:

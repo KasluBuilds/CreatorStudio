@@ -41,13 +41,18 @@ a plan error.
 |---|---|---|
 | `assembled`, `rendered` | every step finished and the readback / file check found no difference | |
 | `refused` | a gate stopped the call before any change | fix what `problems` says |
-| `failed` | an operation did not succeed; its effect is known | fix the cause, call again with the same arguments |
+| `failed` | an operation did not succeed; its effect is known | fix the cause, call again with the same arguments. After a failed title first delete the nested timeline that `problems` names (`TITLE_TIMELINE_LEFTOVER`) |
 | `blocked_uncertain` | an operation may or may not have reached Resolve | inspect as `uncertain[].inspect` says, make the call in `uncertain[].record_with`, call again |
-| `differs` | the timeline is not what the plan, or the finished steps, say | see `differences`; repair by hand, or delete the timeline and use a new state directory |
+| `differs` | the timeline is not what the plan, or the finished steps, say | see `differences`; repair by hand and save the project, or start over (below) |
 
 ## Rules
 * **One state directory per plan and project.** Another plan hash or project is refused, and so is a damaged journal.
-  `assembly_report.json` there is the last result.
+  `assembly_report.json` there is the last result of `assemble` or `render_timeline` (field `call`) for this plan and
+  project. Not written: a call that finds another plan's or project's directory, or an unreadable `assembly_state.json`.
+  A state directory inside a media root is refused.
+* **Starting over** with the same plan: delete by hand, in Resolve, the timeline AND the nested title timelines
+  (`Title <plan id>-<hash>-...` in the media pool), then use a new state directory. Titles left over are detected and
+  named before the first change; nothing in Resolve is ever deleted automatically.
 * **Resume.** A finished operation is never sent again (executor idempotency keys). Before a resumed run sends
   anything, the finished part is compared with Resolve, so a lost, moved, foreign or wrongly placed item stops the run
   instead of being built upon. This also catches a wrong answer given to `resolve_uncertain`.
@@ -63,14 +68,16 @@ a plan error.
 
 ## What the readback compares
 Timeline rate, size, start frame and timecode, end frame; track counts; each used file once in the media pool at the
-plan's rate; per item track, start, end, media file; source start of video items; Zoom, Pan and Tilt of every picture
-(identity when the plan states none); title and caption text; marker frame, colour, name, note, duration; anything on
+plan's rate; per item track, start, end, media file; source start of video and audio items; Zoom, Pan and Tilt of every picture
+(identity when the plan states none); rotation, opacity and crop at their defaults; title and caption text; marker frame, colour, name, note, duration; anything on
 the timeline that is not in the plan.
 
 It **cannot see** (`readback_cannot_see` in the result):
 * size and position of titles and captions: they are sent, but the adapter only reads the text back;
-* the source offset of audio items, and source end frames (not reliable on this Resolve build);
-* rotation, crop, opacity, disabled clips, colour, Fusion effects, audio level, transitions;
+* the source start of an audio item for which Resolve returns none (notice `AUDIO_START_UNREADABLE` names it), and source
+  end frames (not reliable on this Resolve build). Whether a live Resolve returns the source start of audio items
+  correctly is NOT TESTED; if it does not, assembly reports `differs`;
+* disabled clips, flip, colour, Fusion effects, audio level, transitions;
 * the picture and sound themselves: only a render can show those.
 
 ## Known limits
@@ -94,7 +101,7 @@ It **cannot see** (`readback_cannot_see` in the result):
 3. Every `append_segment` record holds all items of the track; a shorter record would stop the quadratic growth.
 
 ## Observed (offline)
-`cd orchestrator && python -B -I -m unittest discover -s tests -p test_timeline_assembly.py`: 37 tests, OK, 11 to
+`cd orchestrator && python -B -I -m unittest discover -s tests -p test_timeline_assembly.py`: 43 tests, OK, 11 to
 28 s depending on what else the machine does. They include a crash before every single operation followed by a resume, with the number of each kind of mutation
 equal to an uninterrupted run. One ad hoc run with 300 segments against `FakeResolve`: 610 operations in 9 to 21 s, a
 47 MB journal, 1.5 to 5.6 s for a repeated call.
