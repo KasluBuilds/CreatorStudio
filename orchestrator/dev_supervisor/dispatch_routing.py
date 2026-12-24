@@ -112,9 +112,12 @@ def occupancy(workers: Iterable[Any], task_id: Any, provider: Any, model: Any, r
     """The concurrency arguments of ``decide_worker_dispatch`` from recorded workers. A LOST worker counts: its process
     may still be alive. ``exclude`` is the worker that is being restarted."""
     busy = [w for w in workers if (w.active or w.status == WorkerStatus.LOST) and w.worker_id != exclude]
+    same = next((w for w in busy if w.task_id == task_id), None)
+    conflict = (f"duplicate assignment: {same.worker_id} ({same.status}) already holds {task_id}" if same is not None
+                else path_conflict(str(task_id), [w.task_id for w in busy], registry))
     return {"active_workers": len(busy), "max_workers": limits[0],
             "route_workers": sum(1 for w in busy if (w.provider, w.model) == (provider, model)), "max_per_route": limits[1],
-            "conflict": path_conflict(str(task_id), [w.task_id for w in busy], registry)}
+            "conflict": conflict}
 
 
 def decide_worker_dispatch(*, provider: Any, model: Any, active_workers: int, state_dir: PathLike,
