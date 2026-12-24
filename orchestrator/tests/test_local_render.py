@@ -546,7 +546,11 @@ class RealRenderTests(unittest.TestCase):
     def test_failures_leave_nothing_behind(self):
         S = self.src["S25"]
         ok = plan((S,), (seg("a", 0, 0, 10, "S25"),))
-        before = set(Path(tempfile.gettempdir()).glob("local-render-*"))
+        own = self.tmp / "own temp"         # other renders on this machine use the shared one at the same time
+        own.mkdir()
+        p = mock.patch.object(tempfile, "tempdir", str(own))
+        p.start()
+        self.addCleanup(p.stop)
         listing = sorted(self.out.iterdir())
 
         def fail(code, p=ok, name="x.mp4", **kw):
@@ -581,7 +585,7 @@ class RealRenderTests(unittest.TestCase):
         with self.assertRaises(KeyboardInterrupt):
             render_plan(ok, self.out / "x.mp4", allowed_output_roots=[self.out], runner=stop(KeyboardInterrupt(), "concat"))
         self.assertEqual(sorted(self.out.iterdir()), listing)
-        self.assertEqual(set(Path(tempfile.gettempdir()).glob("local-render-*")), before)
+        self.assertEqual(list(own.iterdir()), [])
         first = self.render(ok)
         r = render_plan(ok, first.path, allowed_output_roots=[self.out])
         self.assertEqual(codes(r), ["OUTPUT_EXISTS"])
