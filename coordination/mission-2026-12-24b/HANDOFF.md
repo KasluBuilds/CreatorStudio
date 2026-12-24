@@ -14,10 +14,11 @@ and asks. That works on generated recordings from 12 seconds to 10 minutes. How 
 
 1. **Head of `main`:** see `git log -1 origin/main`. The tested state is `1b98ef1`; after it came #286 and #287. The status records are #288, merged after this record.
 2. **Merged:** #266, #273 to #287 (see the log in `MISSION.md`) and #289, this record. After it, if their gates pass: #288 (status records), #290 and #291 (one README
-   sentence each) and small pull requests that close finished tasks. `gh pr list` shows what is still open.
+   sentence each, merged), #292 (a speaker statement says which earlier one it replaces) and small pull requests that close finished tasks one by one.
+   A finished task that is still ACTIVE in `ACTIVE_TASKS.json` only lacks that closing. `gh pr list` shows what is still open.
 3. **Open and not of this mission:** #34 (another session's Creator DNA core) and #31 (rules for ChatGPT). Neither was touched.
-4. **Branches and worktrees:** 169 worktrees and about 200 remote branches, nearly all from earlier missions. None was deleted, the 14 older ones with
-   uncommitted files are unchanged. This mission's worktrees: `t-prd-001-*`, `t-prd-002-*`, `t-prd-003-*`, `t-dev-079-*`, `t-dsh-003-*`,
+4. **Branches and worktrees:** 169 worktrees and about 200 remote branches, nearly all from earlier missions. None was deleted or changed. 15 older ones hold
+   uncommitted files (counted at 20:45); `pr124` (336 files), `dev-supervisor-main-terminal-host` (6) and `t-gov-003-final-closeout` (4) need a decision. This mission's worktrees: `t-prd-001-*`, `t-prd-002-*`, `t-prd-003-*`, `t-dev-079-*`, `t-dsh-003-*`,
    `t-rsr-003-*`, `t-scr-001-*`, `t-dna-003-*`, `t-sfe-001-*`, `t-qc-001-*`, `t-edt-003-*`, `t-trn-001-*`; all clean and pushed.
 5. **43.0 % against 58.5 %:** the same calculation on an old and on an updated record. Orbit was right about the record; the record was old (`MISSION.md`).
 6. **Progress now:** 67.1 % implementation and 26.4 % verification as soon as #288 is merged; until then `main` records 58.5 % and 20.9 %. The rule counts every started milestone as one half, which is generous. The
