@@ -9,6 +9,9 @@ from .build import build_outline, compare_with_transcript, to_markdown
 from .model import Outline, OutlineError, check
 
 
+SAID = {"covered": "words found", "partly": "some words", "missing": "no words found", "look_yourself": "look yourself"}
+
+
 def _read(path):
     return json.loads(Path(path).read_text(encoding="utf-8-sig"))
 
@@ -51,8 +54,8 @@ def main(argv=None) -> int:
                 t = _read(a.transcript)
                 for r in compare_with_transcript(o, t["segments"] if isinstance(t, dict) else t):
                     at = f" (from {r['first_place_s']:.0f} s)" if r["first_place_s"] is not None else ""
-                    print(f"{r['state']:13} {r['question']}{at}" + (f"; not heard: {', '.join(r['facts_not_heard'])}" if r["facts_not_heard"] else ""))
-                return 0
+                    print(f"{SAID[r['state']]:14} {r['question']}{at}" + (f"; not heard: {', '.join(r['facts_not_heard'])}" if r["facts_not_heard"] else ""))
+                return 1 if any(f.level == "error" for f in findings) else 0
     except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
