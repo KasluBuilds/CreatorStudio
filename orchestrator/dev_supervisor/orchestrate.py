@@ -130,14 +130,18 @@ class Ports:
 
 
 class _ToTest:
-    """The worker registry as the test scanner sees it: of the driven tasks only the current worker of one in stage TEST."""
+    """The worker registry as the test scanner sees it: of the driven tasks only the current worker of the one that
+    entered stage TEST first. One runner works at a time anyway, and a waiting task is not evaluated on every pass."""
 
     def __init__(self, orch: "Orchestrator") -> None:
         self._o = orch
 
     @property
     def workers(self) -> Dict[str, Worker]:
-        wanted = {t: e.get("worker_id") if e["stage"] == "TEST" else None for t, e in self._o.doc["tasks"].items()}
+        tasks = self._o.doc["tasks"]
+        first = min((e["updated"], t) for t, e in tasks.items() if e["stage"] == "TEST")[1] if any(
+            e["stage"] == "TEST" for e in tasks.values()) else None
+        wanted = {t: e.get("worker_id") if t == first else None for t, e in tasks.items()}
         return {k: w for k, w in self._o.registry.workers.items() if wanted.get(w.task_id, k) == k}
 
 
@@ -475,8 +479,17 @@ class Orchestrator:
         out = self.sup.stdout_path(w)
         return log_facts(tail(out), tail(out.with_name(f"run-{w.restart_count}.stderr.log")))
 
+    def _ahead(self, e: Dict[str, Any]) -> str:
+        """Approved tasks go to main one after another: each merge moves the base, so tests run side by side would be lost."""
+        lane = sorted((x["review"]["at"], t) for t, x in self.doc["tasks"].items()
+                      if x["stage"] in ("CHECK", "TEST", "PUBLISH", "REVIEW", "MERGE", "CLOSING")
+                      and (x.get("review") or {}).get("verdict") == "APPROVE" and x["review"]["diff"] == x["diff"])
+        return lane[0][1] if lane and e["task_id"] in [t for _, t in lane[1:]] else ""
+
     def _do_check(self, e: Dict[str, Any]) -> str:
         """Commit complete, changed files inside the owned paths, base contained. Then the head is fixed for the tests."""
+        if self._ahead(e):
+            return self._wait(e, f"merge queue: {self._ahead(e)} is integrated first")
         self._txt(self.git(["fetch", "--quiet", "origin"]))
         ok, why = self.sup.check_worktree(e["worktree"], e["branch"])
         if not ok:
@@ -570,6 +583,8 @@ class Orchestrator:
         return self.git(["merge-base", "--is-ancestor", e["head"], self.origin])[0] == 0
 
     def _do_merge(self, e: Dict[str, Any]) -> str:
+        if self._ahead(e):
+            return self._wait(e, f"merge queue: {self._ahead(e)} is integrated first")
         if not self._merged(e):                                          # else: merged before a crash could record it
             if not self._same(e) or e["review"]["diff"] != e["diff"]:
                 return self._go(e, "CHECK", "the branch or the base changed after the tests or the review")
@@ -580,6 +595,7 @@ class Orchestrator:
             if r.get("outcome") != "MERGED" or not self._merged(e):
                 if r.get("outcome") == "MERGED":
                     detail = f"the gate reported a merge, but {self.origin} does not contain it"
+                self._txt(self.git(["fetch", "--quiet", "origin"]))
                 # A base that moved is not the task's fault (another task merged): CHECK merges it in and the tests run again.
                 behind = self._wt(e)(["merge-base", "--is-ancestor", self.origin, "HEAD"])[0] != 0
                 kind = "base_moved" if behind else "merge_refused"

@@ -70,7 +70,9 @@ elif task == "T-CYC-002":                       # the first run is killed by the
         time.sleep(120)
     (scratch / "beta.found").write_text(Path("beta/mod.py").read_text())
     commit("beta/mod.py", GOOD)
-elif task == "T-CYC-003":                       # wrong on purpose; repaired only when the prompt carries the test output
+elif task == "T-CYC-003":                       # the first route answers a simulated HTTP 503 every time; then the module is
+    if model == "sim/route-a":                  # wrong on purpose, repaired only when the prompt carries the test output
+        finish(False, "API Error: 503 service unavailable (SIMULATED)", 1)
     commit("alpha/extra.py", GOOD if "AssertionError" in prompt else GOOD.replace("42", "41"))
 elif task == "T-CYC-004":                       # no docstring; corrected only when the prompt carries the review findings
     if run == 1:
@@ -78,10 +80,6 @@ elif task == "T-CYC-004":                       # no docstring; corrected only w
         while not (scratch / "gamma.go").exists():
             time.sleep(0.02)
     commit("gamma/mod.py", GOOD if "docstring" in prompt else GOOD.split("\\n\\n\\n", 1)[1])
-elif task == "T-CYC-005":                       # the first route answers a simulated HTTP 503 every time
-    if model == "sim/route-a":
-        finish(False, "API Error: 503 service unavailable (SIMULATED)", 1)
-    commit("delta/mod.py", GOOD)
 finish(True, "done", 0)
 '''
 
@@ -198,7 +196,7 @@ class Sandbox:
         self.integrator = self.tmp / "integrator"             # the gate merges here, never in a worker's worktree
         if not template:
             self.init(tasks)
-        self.clock, self.refusals, self.merge_calls, self.before_merge = Clock(), [], 0, None
+        self.clock, self.refusals, self.merge_calls, self.before_merge, self.approved = Clock(), [], 0, None, set()
 
     def init(self, tasks):
         subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(self.origin)], check=True, env=GIT_ENV)
@@ -206,7 +204,7 @@ class Sandbox:
         for k, v in (("user.name", "sandbox"), ("user.email", "sandbox@example.invalid"), ("core.autocrlf", "false"), ("gc.auto", "0")):
             git(self.repo, "config", k, v)
         (self.repo / "tests").mkdir()
-        for mod in ("alpha.mod", "alpha.extra", "beta.mod", "gamma.mod", "delta.mod"):
+        for mod in ("alpha.mod", "alpha.extra", "beta.mod", "gamma.mod"):
             (self.repo / "tests" / f"test_{mod.replace('.', '_')}.py").write_text(
                 f"import unittest\n\nfrom {mod} import value\n\n\nclass T(unittest.TestCase):\n    def test_value(self):\n"
                 "        self.assertEqual(value(), 42)\n", encoding="utf-8")
@@ -239,11 +237,13 @@ class Sandbox:
     def review(self, w, e):
         r = subprocess.run([sys.executable, "-B", str(self.scripts / "review.py"), w.worktree, "origin/main", e["head"]],
                            capture_output=True, text=True, check=True, env=GIT_ENV)
-        return json.loads(r.stdout)
+        verdict = json.loads(r.stdout)
+        self.approved |= {verdict["diff"]} if verdict["verdict"] == "APPROVE" else set()
+        return verdict
 
     def merge(self, e):
-        """The LOCAL gate of the disposable repository: it checks the pushed branch, the base, the approval of a review
-        process it starts itself and the sealed test evidence, then makes a real merge commit and pushes it."""
+        """The LOCAL gate of the disposable repository: it checks the pushed branch, the base, the verdict it saw from
+        the review process for this diff and the sealed test evidence, then makes a real merge commit and pushes it."""
         self.merge_calls += 1
         if self.before_merge:
             self.before_merge(e)
@@ -255,7 +255,7 @@ class Sandbox:
             why = "the pushed head differs"
         elif subprocess.run(["git", "-C", str(self.integrator), "merge-base", "--is-ancestor", "origin/main", head], env=GIT_ENV).returncode:
             why = "the branch is behind main"
-        elif self.review(SimpleNamespace(worktree=str(self.integrator)), e)["verdict"] != "APPROVE":
+        elif integrate.diff_hash(integrate.real_git_runner(self.integrator), "origin/main", head) not in self.approved:
             why = "not approved"
         elif not self.evidence_ok(e["task_id"], head, e["diff"]):
             why = "no test evidence for this head"
@@ -287,7 +287,7 @@ class Sandbox:
         return StateStore(self.state, create=False).read("orchestrate")
 
     def events(self):
-        return StateStore(self.state, create=False).read_events()[0]
+        return [{"kind": e["kind"], "ts": e["ts"], **(e.get("data") or {})} for e in StateStore(self.state, create=False).read_events()[0]]
 
     def skip_waits(self):
         """Move the clock to the end of the earliest recorded waiting time, if nothing else is left to do now."""
@@ -309,13 +309,12 @@ ROUTES = [("sim/route-a", "gemini", 2, ["implementation"]), ("sim/route-b", "gro
 
 
 class AcceptanceTests(unittest.TestCase):
-    """One run of five tasks with real processes, judged by git history and the durable state only."""
+    """One run of four tasks with real processes, judged by git history and the durable state only."""
 
     @classmethod
     def setUpClass(cls):
         cls.addClassCleanup(cls.stop_processes)
         cls.box = box = Sandbox(cls, [
-            task(5, ["delta/"], "delta_mod", priority=1),
             task(3, ["alpha/extra.py"], "alpha_extra", priority=8),        # inside alpha/, so it must wait for task 1
             task(4, ["gamma/"], "gamma_mod", priority=5, depends=["T-CYC-002"]),
             task(2, ["beta/"], "beta_mod", priority=9),
@@ -333,9 +332,11 @@ class AcceptanceTests(unittest.TestCase):
             git(box.integrator, "commit", "-qm", "unrelated change")
             git(box.integrator, "push", "-q", "origin", "main")
         box.before_merge = another_developer
-        end = time.time() + 100
+        end = time.time() + 170
         while time.time() < end:
             moved = orch.step()
+            if os.environ.get("CYCLE_TRACE"):
+                print(round(time.time() - end + 170, 1), moved, flush=True)
             doc = box.document()
             if cls.first is None:
                 cls.first = doc
@@ -377,13 +378,13 @@ class AcceptanceTests(unittest.TestCase):
         return [r for r in self.doc["recoveries"] if r["task_id"] == tid and r["kind"] == kind]
 
     def test_every_task_is_really_merged_and_closed_and_the_queue_is_empty(self):
-        self.assertEqual({t: e["stage"] for t, e in self.doc["tasks"].items()}, {f"T-CYC-00{n}": "DONE" for n in range(1, 6)})
+        self.assertEqual({t: e["stage"] for t, e in self.doc["tasks"].items()}, {f"T-CYC-00{n}": "DONE" for n in range(1, 5)})
         self.assertEqual(self.doc["queue"], [])
-        self.assertEqual(sorted(self.merges), [f"T-CYC-00{n}" for n in range(1, 6)])        # one merge commit per task
-        self.assertEqual(sum(" Merge T-CYC" in line for line in self.log_git), 5)
+        self.assertEqual(sorted(self.merges), [f"T-CYC-00{n}" for n in range(1, 5)])        # one merge commit per task
+        self.assertEqual(sum(" Merge T-CYC" in line for line in self.log_git), 4)
         reg = json.loads(git(self.box.origin, "show", "main:ACTIVE_TASKS.json"))
         self.assertEqual({t["status"] for t in reg["tasks"]}, {"COMPLETED"})
-        for f in ("alpha/mod.py", "alpha/extra.py", "beta/mod.py", "gamma/mod.py", "delta/mod.py"):
+        for f in ("alpha/mod.py", "alpha/extra.py", "beta/mod.py", "gamma/mod.py"):
             self.assertIn("return 42", git(self.box.origin, "show", "main:" + f))
         for t, sha in self.merges.items():
             self.assertEqual(self.doc["tasks"][t]["merge_commit"], sha)
@@ -417,7 +418,6 @@ class AcceptanceTests(unittest.TestCase):
         why = {q["task_id"]: " ".join(q["reasons"]) for q in self.first["queue"]}
         self.assertIn("path conflict: alpha/extra.py is also owned by T-CYC-001", why["T-CYC-003"])
         self.assertIn("waits for T-CYC-002", why["T-CYC-004"])
-        self.assertIn("worker slot", why["T-CYC-005"])
         for later, earlier in (("T-CYC-003", "T-CYC-001"), ("T-CYC-004", "T-CYC-002")):
             first_commit = git(self.box.origin, "log", "--reverse", "--format=%H", f"--grep={later}: run", "main").splitlines()[0]
             self.assertIn(self.merges[earlier], git(self.box.origin, "rev-list", first_commit).splitlines())   # it started from that merge
@@ -432,8 +432,8 @@ class AcceptanceTests(unittest.TestCase):
         (_, a), (_, b) = self.ev("launch_done", "T-CYC-001")[:2]
         self.assertGreaterEqual(parse_iso(b["ts"]) - parse_iso(a["ts"]), 119)
         self.assertEqual(self.recoveries("T-CYC-001", "rate_limited")[0]["retry_after"], 120)
-        self.assertEqual((self.box.scratch / "T-CYC-005.runs").read_text().split(), ["sim/route-a"] * 3 + ["sim/route-b"])
-        r = self.recoveries("T-CYC-005", "unavailable")
+        self.assertEqual((self.box.scratch / "T-CYC-003.runs").read_text().split(), ["sim/route-a"] * 3 + ["sim/route-b"] * 2)
+        r = self.recoveries("T-CYC-003", "unavailable")
         self.assertEqual([x["action"] for x in r], ["retry", "retry", "fallback"])
         self.assertEqual((r[-1]["from"], r[-1]["to"]), ("gemini/sim/route-a", "groq/sim/route-b"))
 
@@ -693,7 +693,15 @@ class _DriverCases(unittest.TestCase):
         self.make(lambda cwd, run, model: (None, ""), tasks=two, limits=(2, 1))
         for _ in range(4):
             self.orch.step()
+        self.assertEqual(self.orch.queue()[0], [])
         self.assertEqual(sorted(self.launcher.models), ["sim/route-a", "sim/route-b"])
+
+    def test_a_free_slot_is_needed_and_the_higher_priority_goes_first(self):
+        self.make(tasks=[task(1, ["alpha/"], "alpha_mod", priority=1), task(2, ["beta/"], "beta_mod", priority=2)], limits=(1, 1))
+        self.orch.step()
+        doc = self.box.document()
+        self.assertEqual(list(doc["tasks"]), ["T-CYC-002"])
+        self.assertEqual(doc["queue"][0]["reasons"], ["waiting for a worker slot (1 of 1 in use)"])
 
     def test_the_plan_writes_nothing_and_names_the_next_step_and_the_reasons(self):
         self.make(tasks=[task(1, ["alpha/"], "alpha_mod"), task(3, ["alpha/extra.py"], "alpha_extra")])
@@ -710,21 +718,27 @@ class _DriverCases(unittest.TestCase):
         self.assertEqual(before, {p: p.read_bytes() for p in self.box.state.rglob("*") if p.is_file()})
 
 
+def setUpModule():
+    """The failure cases start now and run side by side with the acceptance run; ``DriverTests`` collects them."""
+    def one(name):
+        result = unittest.TestResult()
+        DriverTests.Cases(name).run(result)
+        return result
+    pool = ThreadPoolExecutor(6)
+    unittest.addModuleCleanup(pool.shutdown)
+    DriverTests.results = {n: pool.submit(one, n) for n in unittest.defaultTestLoader.getTestCaseNames(DriverTests.Cases)}
+
+
 class DriverTests(unittest.TestCase):
-    Cases = _DriverCases
+    Cases, results = _DriverCases, {}
 
     def test_failure_paths(self):
-        names = unittest.defaultTestLoader.getTestCaseNames(self.Cases)
-
-        def one(name):
-            result = unittest.TestResult()
-            self.Cases(name).run(result)
-            return result
-        with ThreadPoolExecutor(8) as pool:
-            for name, result in zip(names, pool.map(one, names)):
-                with self.subTest(name):
-                    self.assertEqual(result.testsRun, 1)
-                    self.assertTrue(result.wasSuccessful(), "\n".join(t for _, t in result.errors + result.failures))
+        self.assertGreater(len(self.results), 15)
+        for name, future in self.results.items():
+            with self.subTest(name):
+                result = future.result()
+                self.assertEqual(result.testsRun, 1)
+                self.assertTrue(result.wasSuccessful(), "\n".join(t for _, t in result.errors + result.failures))
 
 
 del _DriverCases                       # not collected a second time by the loader
