@@ -8,10 +8,13 @@ from __future__ import annotations
 
 import math
 import sys
+import tempfile
 from array import array
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from operator import mul
-from typing import Iterable, Sequence
+from pathlib import Path
+from typing import Any, Iterable, Sequence
 
 from edit_plan.capability import TITLE_CENTERS, caption_center
 
@@ -21,6 +24,8 @@ from .plan_map import Span
 from .render_checks import frames_of
 
 GRID = 32                    # cells along the longer side of the frame
+FINE = 480                   # shorter side, in pixels, where letters and thin lines must stay visible
+WORKERS = 4                  # ffmpeg processes at a time; each decodes a few frames or seconds
 MIN_REGION_S = 0.5           # shorter parts are named for a person
 MIN_CELLS = 100              # fewer free cells (text over the picture, a small inset) say too little
 RATE, STEP = 8000, 160       # sound: 20 ms steps
@@ -50,6 +55,16 @@ def compare_cells(seen: Sequence[int], planned: Sequence[int]) -> Difference:
     return Difference(corr, math.sqrt(max(vs, vp) * (1 - max(0.0, corr) ** 2)))
 
 
+# Fine detail per cell: a mean hides it (white letters with a black outline average to grey)
+_DETAIL = ("scale=w=480:h=480:force_original_aspect_ratio=increase:force_divisible_by=2,format=gray,split[x][y];"
+           "[y]gblur=sigma=2[z];[x][z]blend=all_mode=difference")
+
+
+def extra_detail(seen: Sequence[int], planned: Sequence[int]) -> bool:
+    """Much more fine detail than the original in a good part of the picture. Only more counts: a copy may lose detail."""
+    return sum(a > b + 12 for a, b in zip(seen, planned)) > 0.08 * len(seen)
+
+
 class _Pictures:
     """The render's grid frames, and the planned picture of a segment made from its original."""
 
@@ -59,22 +74,56 @@ class _Pictures:
         self.gw = GRID if t.width >= t.height else max(2, round(GRID * t.width / t.height))
         self.gh = GRID if t.height > t.width else max(2, round(GRID * t.height / t.width))
         self.size = self.gw * self.gh
-        raw = ctx.raw(ctx.path, f"[0:V:0]scale={self.gw}:{self.gh}:flags=area,format=gray[o]", "rawvideo")
-        self.frames = [raw[i:i + self.size] for i in range(0, len(raw) - self.size + 1, self.size)]
+        k = FINE / min(t.width, t.height)
+        self.fw, self.fh = max(2, round(t.width * k)), max(2, round(t.height * k))
+        self.texts = self._texts()
+        self.text_frames = {(x["start"] + x["end"]) // 2 for x in self.texts}
+        fine = sorted(self.text_frames | {(r.start + r.end) // 2 for r in ctx.map.pictures if r.top is None})
+        small = f"scale={self.gw}:{self.gh}:flags=area,format=gray"
+        graph = (f"[0:V:0]split=3[a][b][e];[a]{small}[c];[b]{_DETAIL},{small}[d];[c][d]vstack[o];"
+                 f"[e]select='{'+'.join(f'eq(n,{f})' for f in fine) or '0'}',scale={self.fw}:{self.fh},format=gray[p]")
+        raw, extra = self._decode(ctx.path, graph)
+        both, full = 2 * self.size, self.fw * self.fh
+        shots = [raw[i:i + both] for i in range(0, len(raw) - both + 1, both)]
+        self.frames, self.details = [x[:self.size] for x in shots], [x[self.size:] for x in shots]
+        self.fine = {f: extra[i * full:(i + 1) * full] for i, f in enumerate(fine) if (i + 1) * full <= len(extra)}
         self._planned: dict = {}
 
-    def planned(self, span: Span, frame: int) -> tuple[list[bytes], list[int]] | None:
-        """(the original's frames around this moment, placed as planned; the cells the picture fills), or None."""
+    def _decode(self, path: str, graph: str, **window: Any) -> tuple[bytes, bytes]:
+        with tempfile.TemporaryDirectory(prefix="qc-") as folder:
+            second = Path(folder) / "fine.raw"
+            raw = self.ctx.raw(path, graph, "rawvideo", second=str(second), **window)
+            return raw, second.read_bytes() if second.is_file() else b""
+
+    def _texts(self) -> list[dict[str, Any]]:
+        """Every planned caption and title: where it stands (centre, y from the bottom), its letter height, its id."""
+        ctx, t = self.ctx, self.ctx.plan.timeline
+        out = [{"start": a, "end": b, "kind": "segments", "id": s.segment_id, "text": s.title_text,
+                "center": TITLE_CENTERS[s.title_position], "em": ctx.limits.title_size * min(t.width, t.height)}
+               for a, b, s in ctx.map.titles]
+        return out + [{"start": c.record_in, "end": c.record_in + c.duration_frames, "kind": "captions", "id": c.caption_id,
+                       "text": c.text, "center": caption_center(t.width, t.height), "em": caption_em(ctx)}
+                      for c in ctx.plan.captions]
+
+    def planned(self, span: Span, frame: int) -> tuple[list[bytes], list[int], list[bytes], list[bytes], bytes] | None:
+        """The original's frames around this moment, placed as planned: (small pictures, the cells the picture fills, fine
+        detail per cell, full pictures, the full mask); the last two only for frames with text. None = not readable."""
         key = (span.segment.segment_id, frame)
         if key not in self._planned:
             self._planned[key] = self._place(span, frame)
         return self._planned[key]
 
+    def fetch(self, wanted: Iterable[tuple[Span, int]]) -> None:
+        """Fill the cache several at a time."""
+        with ThreadPoolExecutor(WORKERS) as pool:
+            list(pool.map(lambda x: self.planned(*x), wanted))
+
     def _place(self, span: Span, frame: int):
+        gw, gh, fine = self.gw, self.gh, frame in self.text_frames
         src, tf = span.source, span.segment.transform
         zoom, pan, tilt = (tf.zoom_permille / 1000, tf.pan_px, tf.tilt_px) if tf else (1.0, 0, 0)
-        k = 320 / max(self.w, self.h)                      # working size; placement errors stay far below one cell
-        cw, ch = max(2, round(self.w * k)), max(2, round(self.h * k))
+        cw, ch = self.fw, self.fh                          # working size; placement errors stay far below one cell
+        k = cw / self.w
         put = f"overlay=x='(W-w)/2+{pan * k:.3f}':y='(H-h)/2-{tilt * k:.3f}'"
         # below the picture comes a white copy of it: the cells the picture covers
         graph = (f"[0:V:0]scale=iw*sar:ih,setsar=1,split=4[p][q][r][s];"
@@ -83,36 +132,39 @@ class _Pictures:
                  f"[p]scale=w={cw * zoom:.2f}:h={ch * zoom:.2f}:force_original_aspect_ratio=decrease[pic];"
                  f"[q]scale=w={cw * zoom:.2f}:h={ch * zoom:.2f}:force_original_aspect_ratio=decrease,"
                  "drawbox=t=fill:color=white[area];"
-                 f"[k1][pic]{put}[a];[k2][area]{put}[b];[a]scale={self.gw}:{self.gh}:flags=area[c];"
-                 f"[b]scale={self.gw}:{self.gh}:flags=area[d];[c][d]vstack,format=gray[o]")
+                 f"[k1][pic]{put},split=3[a][e][g];[k2][area]{put},split[b][h];[a]scale={gw}:{gh}:flags=area,format=gray[c];"
+                 f"[b]scale={gw}:{gh}:flags=area,format=gray[d];[e]{_DETAIL},scale={gw}:{gh}:flags=area,format=gray[f];"
+                 "[c][d][f]vstack=inputs=3[o];[g]format=gray[g1];[h]format=gray[h1];"
+                 + ("[g1][h1]vstack[p]" if fine else "[g1][h1]vstack,scale=2:2[p]"))
         rate = src.frame_rate.num / src.frame_rate.den
         start = None if src.is_still else max(0.0, float(span.source_time(frame, self.ctx.map.rate)) - 1.5 / rate)
         try:
-            raw = self.ctx.raw(src.path, graph, "rawvideo", start_s=start, frames=1 if src.is_still else 3)
+            raw, extra = self._decode(src.path, graph, start_s=start, frames=1 if src.is_still else 3)
         except NotRun:
             return None
-        both = 2 * self.size
-        shots = [raw[i:i + both] for i in range(0, len(raw) - both + 1, both)]
+        size = gw * gh
+        shots = [raw[i:i + 3 * size] for i in range(0, len(raw) - 3 * size + 1, 3 * size)]
         if not shots:
             return None
-        return [s[:self.size] for s in shots], [i for i, v in enumerate(shots[0][self.size:]) if v > 200]
+        return ([x[:size] for x in shots], [i for i, v in enumerate(shots[0][size:2 * size]) if v > 200],
+                [x[2 * size:] for x in shots],
+                [extra[i:i + cw * ch] for i in range(0, len(extra) - 2 * cw * ch + 1, 2 * cw * ch)] if fine else [],
+                extra[cw * ch:2 * cw * ch] if fine else b"")
 
-    def text_rows(self, frame: int) -> list[tuple[range, tuple[str, ...], tuple[str, ...]]]:
-        """Rows that planned text may cover at this frame, with room for a renderer that draws it larger."""
+    def text_rows(self, frame: int, height: int | None = None) -> list[range]:
+        """Rows (of `height`, else of the grid) that planned text may cover at this frame, with room for a renderer that
+        draws it larger."""
+        gh = height or self.gh
         ctx, t, out = self.ctx, self.ctx.plan.timeline, []
-        items = [(c.record_in, c.record_in + c.duration_frames, c.text, caption_center(t.width, t.height)[1],
-                  caption_em(ctx), (), (c.caption_id,)) for c in ctx.plan.captions]
-        items += [(a, b, s.title_text, TITLE_CENTERS[s.title_position][1],
-                   ctx.limits.title_size * min(t.width, t.height), (s.segment_id,), ()) for a, b, s in ctx.map.titles]
-        for a, b, text, y, em, segments, captions in items:
-            if a <= frame < b:
-                half = text_lines(ctx, text, em)[0] * ctx.limits.text_line_height_em * em / t.height * 0.75
-                out.append((range(max(0, math.floor((1 - y - half) * self.gh)),
-                                  min(self.gh, math.ceil((1 - y + half) * self.gh))), segments, captions))
+        for x in self.texts:
+            if x["start"] <= frame < x["end"]:
+                y = x["center"][1]
+                half = text_lines(ctx, x["text"], x["em"])[0] * ctx.limits.text_line_height_em * x["em"] / t.height * 0.75
+                out.append(range(max(0, math.floor((1 - y - half) * gh)), min(gh, math.ceil((1 - y + half) * gh))))
         return out
 
     def free(self, frame: int, cells: Iterable[int] | None = None) -> list[int]:
-        rows = {r for rows, _, _ in self.text_rows(frame) for r in rows}
+        rows = {r for rows in self.text_rows(frame) for r in rows}
         return [i for i in (range(self.size) if cells is None else cells) if i // self.gw not in rows]
 
     def difference(self, frame: int, planned, cells: list[int]) -> Difference:
@@ -144,7 +196,8 @@ def picture_content(ctx: Context) -> Outcome:
             regions[-1][1] = r.end
         else:
             regions.append([r.start, r.end, r.top])
-    samples: list[tuple[int, list, list]] = []             # (region number, [(frame, cells, difference)], all planned)
+    samples: list[tuple[int, list, list]] = []             # (region number, [(frame, planned, cells, difference)], dark)
+    chosen: list[tuple[int, list[int], int, list]] = []
     for n, (a, b, top) in enumerate(regions):
         b = min(b, last)                                   # a short file is reported by frame_count
         if top is None:
@@ -156,16 +209,32 @@ def picture_content(ctx: Context) -> Outcome:
             out.for_person.append(f"Picture of {sid} at {m.timecode(a)} is too short to be compared with the original.")
             continue
         count = 3 if len(usable) < 10 * m.rate else 5
-        frames = [usable[int((i + 0.5) * len(usable) / count)] for i in range(count)]
+        frames = []
+        for i in range(count):                             # a frame that is read for its text anyway serves as the sample
+            part = usable[i * len(usable) // count:(i + 1) * len(usable) // count]
+            frames.append(next((f for f in part if f in pics.text_frames), part[len(part) // 2]))
         # nearly black frames: a detector for wholly black ones misses them when something small is on top
         dark = _runs((f for f in usable if f not in black and _dark(pics, f)), join=6)
         frames += [(x + y) // 2 for x, y in dark[:20]]
-        found = []
+        chosen.append((n, frames, count, dark))
+    wanted = {(regions[n][2].segment.segment_id, f): (regions[n][2], f) for n, frames, _, _ in chosen for f in frames}
+    for f in pics.text_frames:
+        top = next((r.top for r in m.pictures if r.start <= f < r.end), None)
+        if top is not None and f < last:
+            wanted[(top.segment.segment_id, f)] = (top, f)
+    pics.fetch(wanted.values())
+    for n, frames, count, dark in chosen:
+        top = regions[n][2]
+        sid, found = top.segment.segment_id, []
         for f in frames:
             planned = pics.planned(top, f)
             cells = pics.free(f, planned[1]) if planned else []
             if len(cells) >= MIN_CELLS:
-                found.append((f, planned[0], cells, pics.difference(f, planned[0], cells)))
+                d = pics.difference(f, planned[0], cells)
+                if not d.clear and all(extra_detail([pics.details[f][i] for i in cells], [x[i] for i in cells])
+                                       for x in planned[2]):
+                    d = Difference(0.0, 255.0)
+                found.append((f, planned[0], cells, d))
         if not found:
             missing.append(sid)
             continue
@@ -204,41 +273,84 @@ def _dark(pics: _Pictures, frame: int) -> bool:
 
 
 def _empty_picture(ctx: Context, pics: _Pictures, out: Outcome, cid: str, a: int, b: int) -> None:
-    """Where the plan has no footage the frame is black apart from planned text."""
+    """Where the plan has no footage the frame is black apart from planned text. Every frame is judged by its cells, and
+    the middle one by its pixels too, because a thin line or small text hardly changes a cell."""
     inner = range(a + 1, b - 1) if b - a > 2 else range(a, b)
     lit = []
     for f in inner:
         cells = pics.free(f)
         if cells and sum(pics.frames[f][i] > 40 for i in cells) > 0.05 * len(cells):
             lit.append(f)
+    f, spots = (a + b) // 2, 0
+    if f in pics.fine and f not in lit:
+        w, h, pixels = pics.fw, pics.fh, pics.fine[f]
+        rows = {r for rows in pics.text_rows(f, h) for r in rows}
+        dark_rows = [pixels[y * w:(y + 1) * w] for y in range(h) if y not in rows]
+        spots = sum(v > 60 for row in dark_rows for v in row)
+        if spots > 0.0005 * w * max(1, len(dark_rows)):
+            lit = sorted([*lit, f])
     for x, y in _runs(lit, join=3):
         out.issues.append(ctx.issue("PICTURE_IN_GAP", cid, "a picture is shown where the plan has none", frames=(x, y),
                                     confidence=0.9))
 
 
+def text_share(seen: Sequence[int], planned: Sequence[int], shift: float) -> float:
+    """Share of pixels that differ strongly. Single pixels, not a mean: the letters and their outline may average to
+    exactly the background's grey."""
+    return sum(abs(a - b - shift) > 40 for a, b in zip(seen, planned)) / max(1, len(seen))
+
+
 def _text_visible(ctx: Context, pics: _Pictures, out: Outcome, cid: str) -> None:
     """Planned text must change the picture where it stands, compared with the original without text."""
-    m = ctx.map
-    items = [(a, b, "segments", s.segment_id) for a, b, s in m.titles]
-    items += [(c.record_in, c.record_in + c.duration_frames, "captions", c.caption_id) for c in ctx.plan.captions]
-    for a, b, kind, name in items:
-        f = (a + b) // 2
-        if f >= len(pics.frames):
-            continue
-        region = next(r for r in m.pictures if r.start <= f < r.end)
-        planned = ([bytes(pics.size)], range(pics.size)) if region.top is None else pics.planned(region.top, f)
-        rows = next(r for r, segments, captions in pics.text_rows(f) if name in segments + captions)
-        band = [i for i in (planned[1] if planned else ()) if i // pics.gw in rows]
-        rest = pics.free(f, planned[1]) if planned else []
-        if any(x <= f < y for x, y in m.mixes) or not band or len(rest) < MIN_CELLS:
+    m, t = ctx.map, ctx.plan.timeline
+    items = [x for x in pics.texts if (x["start"] + x["end"]) // 2 < len(pics.frames)]
+    w, h = pics.fw, pics.fh
+
+    def judge(item: dict[str, Any]) -> float | None:
+        """How much of the text box differs, beyond what differs beside it; None = cannot be measured."""
+        f, text, (cx, cy), em = (item["start"] + item["end"]) // 2, item["text"], item["center"], item["em"]
+        top = next(r.top for r in m.pictures if r.start <= f < r.end)
+        if f not in pics.fine or any(x <= f < y for x, y in m.mixes):
+            return None
+        seen, full, mask = pics.fine[f], [bytes(w * h)], b""
+        if top is not None:
+            placed = pics.planned(top, f)
+            if placed is None or not placed[3]:
+                return None
+            full, mask = placed[3], placed[4]
+        lines, letters = text_lines(ctx, text, em)
+        half_w = min(0.5, letters * ctx.limits.text_char_width_em * em / t.width / 2)
+        half_h = lines * ctx.limits.text_line_height_em * em / t.height / 2
+        columns = range(int((cx - half_w) * w), max(1, int((cx + half_w) * w)))
+        box = range(max(0, int((1 - cy - half_h) * h)), min(h, math.ceil((1 - cy + half_h) * h)))
+        taken = {r for rows in pics.text_rows(f, h) for r in rows}
+        beside = [y for y in range(h) if y not in taken and min(abs(y - box.start), abs(y - box.stop)) < 3 * len(box)]
+        # around a smaller picture a lower track's may show; only the pixels the picture fills are known then
+        known = mask if sum(s.start <= f < s.end for s in m.video) > 1 else b""
+
+        def cells(rows: Iterable[int]) -> list[int]:
+            return [i for y in rows for i in range(y * w + columns.start, y * w + columns.stop)
+                    if not known or known[i] > 200]
+        inside, outside = cells(box), cells(beside)
+        if len(inside) < 0.5 * len(box) * len(columns) or len(outside) < len(columns):
+            return None
+        best = None
+        for p in full:
+            diffs = sorted(seen[i] - p[i] for i in outside)
+            shift = diffs[len(diffs) // 2]
+            noise = text_share([seen[i] for i in outside], [p[i] for i in outside], shift)
+            if best is None or noise < best[0]:
+                best = (noise, text_share([seen[i] for i in inside], [p[i] for i in inside], shift))
+        return None if best[0] > 0.1 else best[1] - 2 * best[0]
+    shares = [judge(x) for x in items]
+    for item, share in zip(items, shares):
+        a, b, kind, name = item["start"], item["end"], item["kind"], item["id"]
+        if share is None:
             out.for_person.append(f"Whether the text of {name} at {m.timecode(a)} is visible could not be measured.")
-            continue
-        seen = pics.frames[f]
-        best = min(planned[0], key=lambda p: sum(abs(seen[i] - p[i]) for i in rest))
-        noise = sorted(abs(seen[i] - best[i]) for i in rest)[int(0.95 * len(rest))]
-        if noise <= 6 and max(abs(seen[i] - best[i]) for i in band) < max(8, 2 * noise):
+        elif share < 0.03:
             out.issues.append(ctx.issue("TEXT_NOT_VISIBLE", cid, "the picture is the original's where the text should be",
                                         frames=(a, b), confidence=0.8, **{kind: (name,)}))
+    out.measured["text_shares"] = {i["id"]: None if x is None else round(x, 3) for i, x in zip(items, shares)}
 
 
 # -------------------------------------------------------------------- sound
@@ -317,6 +429,10 @@ def sound_content(ctx: Context) -> Outcome:
     pad = [[0.0] * reach + b + [0.0] * (reach + 1) for b in render]
     rate, per_s = float(m.rate), RATE / STEP
     out, missing, compared, late = Outcome(), [], [], []
+    jobs = [(r.spans, a, b) for r in m.sounds if r.spans and (r.end - r.start) / rate >= MIN_REGION_S
+            for a, b in _chunks(r, rate)]
+    with ThreadPoolExecutor(WORKERS) as pool:
+        levels = dict(zip([(a, b) for _, a, b in jobs], pool.map(lambda j: _planned_sound(ctx, *j), jobs)))
     for r in m.sounds:
         ids = tuple(s.segment.segment_id for s in r.spans)
         length = (r.end - r.start) / rate
@@ -333,10 +449,8 @@ def sound_content(ctx: Context) -> Outcome:
             out.for_person.append(f"Sound of {', '.join(ids)} at {m.timecode(r.start)} is too short to be compared with "
                                   "the original.")
             continue
-        parts = max(1, math.ceil(length / CHUNK_S))
-        for k in range(parts):
-            a, b = (r.start + (r.end - r.start) * x // parts for x in (k, k + 1))
-            planned = _planned_sound(ctx, r.spans, a, b)
+        for a, b in _chunks(r, rate):
+            planned = levels[(a, b)]
             if planned is None:
                 missing.append(ids[0])
                 continue
@@ -365,6 +479,12 @@ def sound_content(ctx: Context) -> Outcome:
     if missing and not out.issues:
         raise NotRun("the sound could not be compared with the original: " + ", ".join(dict.fromkeys(missing)))
     return out
+
+
+def _chunks(region, rate: float) -> list[tuple[int, int]]:
+    length = region.end - region.start
+    parts = max(1, math.ceil(length / rate / CHUNK_S))
+    return [(region.start + length * k // parts, region.start + length * (k + 1) // parts) for k in range(parts)]
 
 
 def _planned_sound(ctx: Context, spans: Sequence[Span], a: int, b: int) -> list[list[float]] | None:
