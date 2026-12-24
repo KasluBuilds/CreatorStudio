@@ -300,7 +300,7 @@ def title_card(title: str, out: Path | str, *, subtitle: str = "", size: tuple[i
     u, margin, tall = c.u, c.w * 0.1, c.h > c.w
     head = fit(title, c.w - 2 * margin, largest=128 * u, smallest=56 * u, max_lines=6 if tall else 3, bold=True)
     sub = fit(subtitle, c.w - 2 * margin, largest=50 * u, smallest=34 * u, max_lines=4 if tall else 2) if subtitle else None
-    gap_rule, gap_sub = 64 * u, 62 * u
+    gap_rule, gap_sub = 64 * u, 84 * u
     total = 10 * u + gap_rule + head.height + (gap_sub + sub.height if sub else 0)
     y = (c.h - total) / 2
     c.box(margin, y, 132 * u, 10 * u, ACCENT)
@@ -354,7 +354,7 @@ def _steps(c: Canvas, title: str, items: list[str]) -> None:
         h = min(max(b.height for b in blocks) + 96 * u, (bottom - top - gap * (n - 1)) / n)
     else:
         w = min((c.w - 2 * margin - gap * (n - 1)) / n, 560 * u)
-        blocks = fit_all(items, w - 56 * u, largest=46 * u, smallest=26 * u, max_lines=5)
+        blocks = fit_all(items, w - 56 * u, largest=46 * u, smallest=30 * u, max_lines=5)
         h = max(b.height for b in blocks) + 2 * r + 150 * u
     if max(b.height for b in blocks) + (56 * u if tall else 2 * r + 100 * u) > h or n * h + (n - 1) * gap > bottom - top and tall \
             or h > bottom - top:
