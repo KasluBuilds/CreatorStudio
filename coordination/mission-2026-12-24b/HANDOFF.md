@@ -66,7 +66,7 @@ recordings from 12 seconds to 10 minutes. How good the result is on a real recor
 ## Continue
 
 ```powershell
-cd C:\Users\Korisnik\CreatorStudio
+cd <the CreatorStudio folder>
 git switch main; git pull --ff-only
 cd orchestrator
 python -B -m unittest tests.test_production_e2e                 # acceptance, about 8 minutes in one process
