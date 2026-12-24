@@ -176,6 +176,7 @@ class TestProvider(TempCase):
     def test_unavailable_reasons_are_specific(self):
         cases = {"MODEL_MISSING": dict(model=self.dir / "none.bin"),
                  "MODEL_INVALID": dict(model=self.file("junk.bin", b"not a model at all")),
+                 "MODEL_PATH_UNSUPPORTED": dict(model=write_model(self.dir / "ggml-č.bin")),
                  "FILTER_MISSING": dict(fake=FakeFfmpeg(has_filter=False)),
                  "LANGUAGE_UNSUPPORTED": dict(model=write_model(self.dir / "en.bin", 51864))}
         for code, kw in cases.items():
@@ -295,6 +296,7 @@ class TestImport(TempCase):
         self.assertCode("IMPORT_MALFORMED", self.load, "b.srt",
                         "1\n00:00:05,000 --> 00:00:06,000\na\n\n2\n00:00:01,000 --> 00:00:02,000\nb\n")
         self.assertCode("IMPORT_EMPTY", self.load, "c.srt", "\n")
+        self.assertCode("IMPORT_MALFORMED", self.load, "d.srt", "1\n" + "9" * 400 + ":00:05,000 --> 00:00:06,000\na\n")
 
     def test_overlap_zero_length_and_empty_cues_are_reported(self):
         t = self.load("a.srt", "1\n00:00:01,000 --> 00:00:03,000\na\n\n2\n00:00:02,000 --> 00:00:02,000\nb\n\n"
@@ -434,8 +436,12 @@ class TestCommandLine(TempCase):
     def test_errors_are_coded_not_tracebacks(self):
         wav = write_wav(self.dir / "a.wav", [(1, 1)])
         self.assertIn("MODEL_MISSING", self.cli("transcribe", wav, "--model", self.dir / "no.bin", "--out", self.dir)[2])
-        broken = self.file("x.transcript.json", '{"schema": "media_analysis.transcript/1"}')
-        self.assertIn("BAD_TRANSCRIPT_FILE", self.cli("evaluate", "--reference", broken, "--hypothesis", "a=b.srt")[2])
+        for content in ('{"schema": "media_analysis.transcript/1"}', "[]"):
+            broken = self.file("x.transcript.json", content)
+            self.assertIn("BAD_TRANSCRIPT_FILE", self.cli("evaluate", "--reference", broken, "--hypothesis", "a=b.srt")[2])
+        self.file("y.run.json", '{"audio_s": "long"}')
+        self.assertIn("BAD_RUN_FILE", self.cli("evaluate", "--reference", self.file("r.srt", SRT), "--hypothesis",
+                                               f"a={self.dir / 'y.transcript.json'}")[2])
         self.assertIn("BAD_SETTING", self.cli("evaluate", "--reference", self.file("r.srt", SRT), "--hypothesis", "b")[2])
 
 
@@ -454,6 +460,26 @@ class TestInstalledFfmpeg(TempCase):
         self.assertTrue(p.capabilities().available, p.capabilities().reason)
         message = self.assertCode("MODEL_LOAD_FAILED", transcribe_wav, p, wav, "v")
         self.assertNotIn("failed to open", message)                   # the escaped path did reach whisper.cpp
+
+    @unittest.skipUnless(shutil.which("ffprobe"), "ffprobe is not installed")
+    def test_through_the_project_pipeline(self):
+        from creator_state import ingest
+        from creator_state.project import Project
+        from media_analysis import pipeline
+        folder = self.dir / "Incoming" / "trip"
+        folder.mkdir(parents=True)
+        write_wav(folder / "talk.wav", [(2, 1), (0.5, 0), (2, 1)])
+        ingest.ingest(self.dir, "trip", project_slug="trip")
+        project = Project(self.dir / "Projects" / "trip")
+        media_id = ingest.load_manifest(project)["items"][0]["id"]
+        pipeline.begin(project)
+        provider = FfmpegWhisperProvider(write_model(self.dir / "m.bin"), "hr", ffmpeg="ffmpeg", runner=FakeFfmpeg())
+        result = pipeline.transcribe(project, media_id, provider)
+        saved = load_transcript(result["path"])
+        self.assertEqual(saved, result["transcript"])
+        self.assertEqual(saved.segments[0].text, "text from 0")
+        self.assertIsNotNone(saved.audio_copy_id)
+        self.assertRegex(saved.provenance.version, r"m\.bin\+sha256-[0-9a-f]{64}")
 
 
 if __name__ == "__main__":

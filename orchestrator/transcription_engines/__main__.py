@@ -61,7 +61,26 @@ def _import(args) -> int:
 
 def _load(path: str) -> Transcript:
     """A saved transcript, or any file the importer reads."""
-    return load_transcript(path) if path.endswith(TRANSCRIPT_SUFFIX) else import_transcript(path, "evaluated")
+    if not path.endswith(TRANSCRIPT_SUFFIX):
+        return import_transcript(path, "evaluated")
+    try:
+        return load_transcript(path)
+    except (KeyError, TypeError, AttributeError) as exc:      # load_transcript expects a file it wrote itself
+        raise EngineError("BAD_TRANSCRIPT_FILE", f"{Path(path).name}: {type(exc).__name__} {exc}") from exc
+
+
+def _load_run(path: str) -> dict:
+    """Runtime, audio length and memory from the report that `transcribe` writes beside its transcript."""
+    if not path.endswith(TRANSCRIPT_SUFFIX):
+        return {}
+    run_file = Path(path[:-len(TRANSCRIPT_SUFFIX)] + RUN_SUFFIX)
+    if not run_file.is_file():
+        return {}
+    run = read_json(run_file)
+    keys = ("audio_s", "runtime_s", "peak_memory_bytes")
+    if not isinstance(run, dict) or any(type(run.get(k)) not in (int, float, type(None)) for k in keys):
+        raise EngineError("BAD_RUN_FILE", f"{run_file.name} is not a run report")
+    return {k: run.get(k) for k in keys}
 
 
 def _evaluate(args) -> int:
@@ -70,10 +89,7 @@ def _evaluate(args) -> int:
         name, sep, path = item.partition("=")
         if not sep or not name:
             raise EngineError("BAD_SETTING", f"--hypothesis needs name=file, got {item!r}")
-        run_file = Path(path[:-len(TRANSCRIPT_SUFFIX)] + RUN_SUFFIX) if path.endswith(TRANSCRIPT_SUFFIX) else None
-        run = read_json(run_file) if run_file and run_file.is_file() else {}
-        if not isinstance(run, dict):
-            raise EngineError("BAD_RUN_FILE", f"{run_file.name} is not a run report")
+        run = _load_run(path)
         extra = {"fillers": [f.strip() for f in args.fillers.split(",") if f.strip()]} if args.fillers else {}
         results.append(evaluate(reference, _load(path), name=name, audio_s=args.audio_duration or run.get("audio_s"),
                                 runtime_s=run.get("runtime_s"), peak_memory_bytes=run.get("peak_memory_bytes"), **extra))
@@ -117,8 +133,8 @@ def main(argv: list[str] | None = None) -> int:
         return {"transcribe": _transcribe, "import": _import, "evaluate": _evaluate}[args.command](args)
     except MediaAnalysisError as exc:
         print(f"error: {exc}", file=sys.stderr)
-    except (KeyError, TypeError) as exc:            # only from load_transcript on a damaged file
-        print(f"error: BAD_TRANSCRIPT_FILE: {type(exc).__name__} {exc}", file=sys.stderr)
+    except OSError as exc:
+        print(f"error: OUTPUT_FAILED: {exc.strerror}", file=sys.stderr)
     return 1
 
 

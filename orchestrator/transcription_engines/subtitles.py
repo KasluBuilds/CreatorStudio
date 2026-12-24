@@ -22,7 +22,7 @@ from .errors import EngineError
 MAX_BYTES = 50 * 2**20
 END_SLACK_S = 0.5            # the same container rounding that media_analysis accepts
 FORMATS = {".srt": "srt", ".vtt": "vtt", ".json": "json"}
-_TIME = r"(?:(\d{2,}):)?([0-5]\d):([0-5]\d)[%s](\d{3})"
+_TIME = r"(?:(\d{1,4}):)?([0-5]\d):([0-5]\d)[%s](\d{3})"
 _SRT_TIMING = re.compile(rf"^\s*{_TIME % ',.'}\s*-->\s*{_TIME % ',.'}(?:\s.*)?$")
 _VTT_TIMING = re.compile(rf"^\s*{_TIME % '.'}\s*-->\s*{_TIME % '.'}(?:\s.*)?$")
 _VTT_TAG = re.compile(r"</?(?:[cibuv]|ruby|rt|lang)(?:[.\s][^>]*)?>|<\d[\d:.]*>")
@@ -76,7 +76,7 @@ def _read_captions(text: str, timing: re.Pattern, reading: _Reading) -> None:
     for line, block in _blocks(text):
         at = 0 if "-->" in block[0] else 1
         m = timing.match(block[at]) if len(block) > at else None
-        if not m or len(m[0]) > 500 or (at == 1 and not vtt and not block[0].strip().isdigit()):
+        if not m or (at == 1 and not vtt and not block[0].strip().isdigit()):
             reading.errors.append(f"line {line}: no valid cue number and timing in {block[0][:60]!r}")
             continue
         body = "\n".join(block[at + 1:])
