@@ -212,6 +212,7 @@ class TestProvider(TempCase):
                  ("EMPTY_OUTPUT", dict(stdout=b"")),
                  ("ENGINE_BAD_OUTPUT", dict(stdout=b"garbage\n")),
                  ("ENGINE_BAD_OUTPUT", dict(stdout=b'{"start":0,"end":100,"text":"\xff"}\n')),
+                 ("ENGINE_BAD_OUTPUT", dict(stdout=b'{"start":0,"end":100,"text":"x\\ud800"}\n')),
                  ("ENGINE_BAD_OUTPUT", dict(stdout=b'{"start":900,"end":100,"text":"a"}\n')),
                  ("ENGINE_BAD_OUTPUT", dict(stdout=b'{"start":0.5,"end":100,"text":"a"}\n'))]
         for code, kw in cases:
@@ -236,6 +237,21 @@ class TestProvider(TempCase):
         self.assertEqual(len(t.segments), 3)
         self.assertLessEqual(t.segments[-1].end_s, 11.0)
 
+    def test_sound_without_text_is_reported(self):
+        wav = write_wav(self.dir / "long.wav", [(20, 1), (1, 0), (20, 1), (1, 0), (10, 1)])
+        def missing(reply):
+            p = self.provider(FakeFfmpeg(reply))
+            transcribe_wav(p, wav, "v")
+            return [(w["start_s"], w["end_s"]) for w in p.last_run["warnings"] if w["code"] == "SOUND_WITHOUT_TEXT"]
+        full = lambda s, d: [(0, int(d * 1000), f"text {s}")]
+        self.assertEqual(missing(full), [])
+        for reply, start in ((lambda s, d: [] if 10 < s < 30 else full(s, d), 21.0),
+                             (lambda s, d: [(0, 1000, "short")] if 10 < s < 30 else full(s, d), 21.5)):
+            (a, b), = missing(reply)
+            self.assertAlmostEqual(a, start, delta=0.2)
+            self.assertAlmostEqual(b, 41.0, delta=0.2)
+        self.assertEqual(self.run_it(FakeFfmpeg(lambda s, d: [] if 3 < s < 5 else full(s, d)))[0].last_run["warnings"], [])
+
     def test_sound_labels_are_marked(self):
         texts = iter(["[Music]", "(zvono)", "Rekao je [nešto] tiho."])
         p, t = self.run_it(FakeFfmpeg(lambda s, d: [(0, 900, next(texts))]))
@@ -247,6 +263,8 @@ class TestProvider(TempCase):
         t = transcribe_wav(p, self.wav, "vid1")
         self.assertEqual(t.provenance.settings["model_file"], "ggml-test.bin")
         self.assertEqual(len(t.provenance.settings["model_sha256"]), 64)
+        self.assertEqual((t.provenance.settings["language"], t.requested_language), ("hr", "hr"))
+        self.assertIsNone(transcribe_wav(self.provider(language="auto"), self.wav, "v").requested_language)
         self.assertCode("BAD_SETTING", p.transcribe,
                         TranscriptionRequest(MediaRef("v", "x"), str(self.wav), None, {"beam_size": 5}))
 
@@ -304,6 +322,61 @@ class TestImport(TempCase):
         self.assertCode("IMPORT_EMPTY", self.load, "c.srt", "\n")
         self.assertCode("IMPORT_MALFORMED", self.load, "d.srt", "1\n" + "9" * 400 + ":00:05,000 --> 00:00:06,000\na\n")
 
+    def test_missing_empty_line_between_cues_is_refused(self):
+        srt = "1\n00:00:01,000 --> 00:00:02,000\nHello\n2\n{}\nWorld\n"
+        for timing in ("00:00:03,000 --> 00:00:04,000", "00:00:03 --> 00:00:04", "00:00:03,000 -> 00:00:04,000"):
+            with self.subTest(timing):
+                self.assertIn("line 5", self.assertCode("IMPORT_MALFORMED", self.load, "a.srt", srt.format(timing)))
+        for text in ("WEBVTT\n\n00:01.000 --> 00:02.000\nHello\n00:03.000 --> 00:04.000\nWorld\n",
+                     "WEBVTT\n\nNOTE a comment\nmore of it\n00:03.000 --> 00:04.000\nWorld\n\n"
+                     "00:05.000 --> 00:06.000\nx\n"):
+            self.assertCode("IMPORT_MALFORMED", self.load, "a.vtt", text)
+        ordinary = self.load("b.srt", "1\n00:00:01,000 --> 00:00:02,000\nOd 10:30 do 11:00 -> 5\n2\n")
+        self.assertEqual(ordinary.segments[0].text, "Od 10:30 do 11:00 -> 5\n2")
+
+    def test_text_on_the_timing_line_is_refused(self):
+        message = self.assertCode("IMPORT_MALFORMED", self.load, "a.srt",
+                                  "1\n00:00:01,000 --> 00:00:02,000 Hello there\nfriend\n")
+        self.assertIn("Hello there", message)
+        self.assertCode("IMPORT_MALFORMED", self.load, "a.vtt", "WEBVTT\n\n00:01.000 --> 00:02.000 Hello\nfriend\n")
+        t = self.load("b.srt", "1\n00:00:01,000 --> 00:00:02,000  X1:10 X2:20 Y1:30 Y2:40\nfriend\n")
+        self.assertEqual(t.segments[0].text, "friend")
+        t = self.load("b.vtt", "WEBVTT\n\n00:01.000 --> 00:02.000 position:10%,line-left align:start line:0\nfriend\n")
+        self.assertEqual(t.segments[0].text, "friend")
+
+    def test_gap_in_the_cue_numbers_is_reported(self):
+        self.assertNotIn("may be missing", self.load("a.srt", SRT).provenance.notes)
+        self.assertIn("may be missing", self.load("a.srt", SRT.replace("\n\n2\n", "\n\n4\n")).provenance.notes)
+
+    def test_unit_of_a_bare_list_needs_evidence(self):
+        def rows(*times):
+            return json.dumps([{"start": a, "end": b, "text": "Hello world"} for a, b in times])
+        for content in (rows((1.5, 3.0), (61.2, 63.0)), rows((1, 3), (61, 63))):
+            for kw in ({}, {"duration_s": 70}):
+                t = self.load("a.json", content, **kw)
+                self.assertGreater(t.segments[1].start_s, 60)
+                self.assertIn("read as seconds", t.provenance.notes)
+        t = self.load("a.json", rows((1500, 3000), (61200, 63000)), duration_s=70)
+        self.assertEqual(t.segments[1].start_s, 61.2)
+        self.assertIn("read as milliseconds", t.provenance.notes)
+        for content, kw in ((rows((61, 63), (80, 82)), {"duration_s": 70}),      # neither the text nor the length fits
+                            (rows((1500.5, 3000.5)), {}),                        # fractions, but far too slow for seconds
+                            (rows((5, 5)), {})):
+            self.assertCode("IMPORT_AMBIGUOUS_UNIT", self.load, "a.json", content, **kw)
+
+    def test_character_references(self):
+        body = "I don&#39;t &quot;know&quot; &#x10D;a&scaron; &amp;lt; &nope; &#0; R&D"
+        t = self.load("a.vtt", f"WEBVTT\n\n00:01.000 --> 00:02.000\n{body}\n")
+        self.assertEqual(t.segments[0].text, "I don't \"know\" čaš &lt; &nope; &#0; R&D")
+        self.assertIn("&nope; is not a known character", t.provenance.notes)
+        self.assertEqual(self.load("a.srt", "1\n00:00:01,000 --> 00:00:02,000\nR&amp;D\n").segments[0].text, "R&amp;D")
+
+    def test_broken_characters_and_foreign_words(self):
+        self.assertCode("IMPORT_MALFORMED", self.load, "a.json", '{"segments":[{"start":0,"end":1,"text":"x\\ud800"}]}')
+        t = self.load("a.json", json.dumps({"segments": [{"start": 0, "end": 1, "text": "Hello", "words": [
+            {"word": "Bye", "start": 0, "end": 1}]}]}))
+        self.assertIsNone(t.segments[0].words)
+
     def test_overlap_zero_length_and_empty_cues_are_reported(self):
         t = self.load("a.srt", "1\n00:00:01,000 --> 00:00:03,000\na\n\n2\n00:00:02,000 --> 00:00:02,000\nb\n\n"
                                "3\n00:00:04,000 --> 00:00:05,000\n\n")
@@ -317,7 +390,7 @@ class TestImport(TempCase):
                                "01:00:03.000 --> 01:00:04.000\ndva\n")
         self.assertEqual([s.text for s in t.segments], ["Rock & roll a < b", "dva"])
         self.assertEqual(t.segments[1].start_s, 3603.0)
-        self.assertIn("markup removed", t.provenance.notes)
+        self.assertIn("markup removed (speaker: Ana)", t.provenance.notes)
         self.assertCode("IMPORT_MALFORMED", self.load, "b.vtt", "00:01.000 --> 00:02.000\nx\n")
         self.assertCode("IMPORT_UNSUPPORTED", self.load, "c.vtt",
                         "WEBVTT\nX-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:900000\n\n00:01.000 --> 00:02.000\nx\n")
@@ -438,6 +511,15 @@ class TestCommandLine(TempCase):
         self.assertIn("0.500", out)
         self.assertEqual(json.loads(report.read_text(encoding="utf-8"))["results"][0]["word_error_rate"], 0)
         self.assertEqual(self.cli("import", source, "--out", self.dir / "o", "--language", "hr", "--duration", 10)[0], 1)
+
+    def test_text_that_cannot_be_exported_leaves_no_files(self):
+        out = self.dir / "o"
+        for text in ("a\n\nb", "00:00:01,000 --> 00:00:02,000"):
+            source = self.file("a.json", json.dumps({"segments": [{"start": 0, "end": 1, "text": text}]}))
+            code, _, err = self.cli("import", source, "--out", out)
+            self.assertEqual(code, 1)
+            self.assertIn("EXPORT_TEXT", err)
+            self.assertFalse(out.exists() and list(out.iterdir()))
 
     def test_errors_are_coded_not_tracebacks(self):
         wav = write_wav(self.dir / "a.wav", [(1, 1)])

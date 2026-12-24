@@ -46,19 +46,27 @@ run says why in `capabilities().reason`, for example `MODEL_MISSING` or `FILTER_
   recognition ends with exit code 0, and audio left in the queue can be lost. So the language is checked first, the log is
   searched for failures, and the amount of audio processed is compared with the chunk (`AUDIO_NOT_PROCESSED`).
 - **Language**: with `auto` each chunk's detected language and probability are stored. With a fixed language nothing is
-  stored per segment, because the engine then reports nothing.
+  stored per segment, because the engine then reports nothing. The provenance names a fixed language as `language` when it comes
+  with the request (`transcribe_wav` does that; pass it to `pipeline.transcribe` too), otherwise only as `lang-...` in the version.
 - **Marked, never removed**: a sound label such as `[Music]` (`SOUND_LABEL`), text where the level is quiet (`TEXT_IN_QUIET`), the same text three times in a row
-  (`REPEATED_TEXT`), times beyond the audio (`TIME_CLAMPED`), text without duration (`ZERO_LENGTH`). See `last_run`.
+  (`REPEATED_TEXT`), sound for which nothing was written, with its time range (`SOUND_WITHOUT_TEXT`: a chunk without any text,
+  or 3 s or more of sound outside all texts), times beyond the audio (`TIME_CLAMPED`), text without duration (`ZERO_LENGTH`). See `last_run`.
 - **No word times.** The filter has none, and none are derived.
 
 ## Import
 
-SRT, WebVTT, whisper JSON, whisper.cpp JSON and the JSON lines of ffmpeg's filter; UTF-8 with or without BOM, anything else
+SRT, WebVTT, whisper JSON, whisper.cpp JSON and bare lists or lines of segments (ffmpeg's filter); UTF-8 with or without BOM, anything else
 is refused. The wording is kept exactly, including spaces, line breaks and Unicode form (decomposed letters are reported).
-WebVTT markup is removed and its entities are decoded, as that format defines. A malformed cue, an end before its start, a
+WebVTT markup is removed (speaker names go to the notes) and its character references are decoded when complete and known
+(`&amp;`, `&#39;`); others are kept and noted. A malformed cue, a timing line inside a text (missing empty line), text after the
+times on their line, an end before its start, a
 time beyond `duration_s` (0.5 s tolerance) or a cue out of order refuses the whole file and lists every problem. Overlapping,
-zero-length and empty cues are listed in `provenance.notes`. Without `duration_s` the times cannot be checked against the
-recording. Word times are taken only from whisper JSON, and only where they fit their segment.
+zero-length and empty cues and gaps in the SRT numbers are listed in `provenance.notes`. Without `duration_s` the times cannot be checked against the
+recording. Word times are taken only where they fit the times and the text of their segment.
+
+A bare list does not state its unit. Seconds or milliseconds is concluded from fractions, `duration_s` and the amount of text per
+second, and noted; unless exactly one unit fits, the file is refused (`IMPORT_AMBIGUOUS_UNIT`). The command line writes nothing
+when a text cannot be exported (an empty line, or a text that looks like a timing line).
 
 ## Evaluation
 
@@ -124,6 +132,10 @@ Croatian and English are a real risk. With `auto`, English was detected in every
 Through `media_analysis.pipeline.transcribe` (temporary project, 25 s of the sample, base, `auto`): 6 segments saved, unverified,
 model name and sha256 in the provenance. Repeating it a second later was refused by `save_transcript`, because its comparison
 includes the creation time; reuse the saved transcript instead of transcribing again.
+
+The base run was repeated after `SOUND_WITHOUT_TEXT` was added: again 36 segments, with two such warnings, both on the 12 s pause
+with faint noise. They were false alarms: beside digital silence even faint noise counts as sound. Lines written by the real filter
+(25 s sample) import with the unit concluded as milliseconds.
 
 ## Limits and NOT TESTED
 
