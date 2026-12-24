@@ -93,7 +93,7 @@ class NeedsResult:
 
 
 def _reason(code: str, message: str = "") -> dict:
-    return {"code": code, "message": scrub(message, 400)}
+    return {"code": code, "message": " ".join(str(message).split())[:400]}
 
 
 def _parse_need(raw: Any, index: int) -> Need:
@@ -230,8 +230,6 @@ class _Run:
             return ""                                                   # the same file is given again on every run
         if a["fingerprint"] != rights_fingerprint(rec):
             return "the rights facts changed since this was written; check the asset again"
-        if self.own._file_problem(rec):
-            return "the file in the work folder is missing or was changed"
         try:
             if rec.watermark_status is not Watermark.CLEAR:
                 self.own.update_rights(rec.asset_id, watermark_status=Watermark.CLEAR)
@@ -422,7 +420,7 @@ class _Run:
                 except (AssetError, AttributeError, TypeError):
                     self.problems.append(_reason("CANDIDATE_MALFORMED", name))
         except Exception as e:
-            self.problems.append(_reason("PROVIDER_FAILED", f"{name}: {type(e).__name__}: {e}"))
+            self.problems.append(_reason("PROVIDER_FAILED", f"{name}: {scrub(f'{type(e).__name__}: {e}')}"))
         self.searches[key] = out
         return out
 
@@ -566,7 +564,7 @@ def resolve_needs(needs: Iterable[Any], *, workdir: Path | str, library: AssetLi
         except AssetSourceError as e:
             outcomes.append(NeedOutcome(name, str(kind), UNMET, (_reason(e.code, e.message),)))
         except (AssetError, OSError) as e:
-            outcomes.append(NeedOutcome(name, str(kind), UNMET, (_reason("ASSET_ERROR", f"{type(e).__name__}: {e}"),)))
+            outcomes.append(NeedOutcome(name, str(kind), UNMET, (_reason("ASSET_ERROR", scrub(f"{type(e).__name__}: {e}")),)))
     if run.ledger.entries():
         run.ledger.save()
     return NeedsResult(build_manifest(run.entries, tuple(size), rate), tuple(outcomes), tuple(run.problems))
