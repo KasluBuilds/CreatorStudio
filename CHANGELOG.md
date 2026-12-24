@@ -15,6 +15,7 @@ before `51fcd85`, so nothing earlier is listed here and nothing is reconstructed
 - Orbit (#277, #282, #284): says where its progress figure comes from, and shows the Supervisor's worker cycle as live, stale, simulated or missing.
 - Every change was reviewed by an agent that did not write it. The reviews found and fixed, among others, lines of the creator that vanished without a word.
 - On `main` at `1b98ef1`: 4370 tests in 70 files without a failure (5 skipped), among them 9 end-to-end tests with real ffmpeg. Evidence: `E-PRD-UNIT-2026-12-24`, `E-PRD-E2E-2026-12-24`.
+  #286 and #287 were merged after that run; they passed their own tests and CI.
 - Recorded progress 58.5 % -> 67.1 %, because M-LFE-01, M-LFE-02, M-CRD-02 and M-HRD-01 are now IN_PROGRESS, which the present rule counts as one half each. An independent review with
   a finer scale gives 55.7 % (`coordination/mission-2026-12-24b/PROGRESS_REVIEW.md`). No weight was changed.
 - Synthetic media only. Nothing was run on real footage or in a live Resolve, and nothing is VERIFIED. M-LFE-03 stays NOT_STARTED.

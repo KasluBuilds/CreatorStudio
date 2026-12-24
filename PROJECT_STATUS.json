@@ -1021,7 +1021,7 @@
       "weight_rationale": "Important for reliability but incremental on top of working pipelines.",
       "implementation": {
         "state": "IN_PROGRESS",
-        "summary": "Started: one command resumes after a crash, reopens stages when settings change, sets old deliverables aside and asks a clear question when a person is needed. NOT done: job dashboard, cost measurement, Resolve regression runs, repeated full productions."
+        "summary": "Started: one command resumes after a crash, reopens stages when settings change, sets old deliverables aside and asks a clear question when a person is needed. NOT done: rollback of Resolve projects and media, job dashboard, cost measurement, Resolve regression runs, repeated full productions."
       },
       "verification": {
         "state": "IN_PROGRESS",
