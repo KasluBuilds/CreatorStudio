@@ -31,6 +31,16 @@ except ImportError:  # pragma: no cover - same fallback as frames.py
     from resolve_executor import validation as exval
     from resolve_executor.timebase import FrameRange
 
+# Text+ placement (normalised, y up). Implementer defaults: captions sit low, higher on a vertical frame where the
+# platforms draw their own controls over the bottom.
+TITLE_CENTERS = {"center": (0.5, 0.5), "lower_third": (0.5, 0.2), "upper_third": (0.5, 0.82)}
+CAPTION_SIZE = 0.05
+
+
+def caption_center(width: int, height: int) -> tuple[float, float]:
+    return (0.5, 0.25 if height > width else 0.12)
+
+
 TRANSITION_NAMES = {"dissolve": "Cross Dissolve", "dip_to_black": "Dip To Color Dissolve"}
 
 
@@ -118,9 +128,14 @@ def build_requests(plan: EditPlan) -> tuple[list[MappedRequest], list[PlanIssue]
             if s.purpose == "title":
                 key = op_id("ttl", s.segment_id)
                 add(ops.PlaceTitle(key, timeline=tl, text=s.title_text or "", track_index=_index(plan, s.track_id, "video"),
-                                   record_frame=at, duration=s.title_duration_frames or 0, idempotency_key=key), p)
+                                   record_frame=at, duration=s.title_duration_frames or 0,
+                                   center=TITLE_CENTERS[s.title_position], idempotency_key=key), p)
                 return
             src = next(x for x in plan.sources if x.source_id == s.source_id)
+            if src.is_still:
+                issues.append(error("CAP_UNSUPPORTED", p, "still images were never tested through resolve_executor "
+                                                          "(clip length and source range semantics are unknown)"))
+                return
             first, end = half_open(s)
             video_idx = _index(plan, s.track_id, "audio" if s.media == "audio" else "video")
             audio_idx = _index(plan, s.audio_track_id, "audio") if s.media == "video_audio" else None
@@ -128,6 +143,12 @@ def build_requests(plan: EditPlan) -> tuple[list[MappedRequest], list[PlanIssue]
             add(ops.AppendSegment(key, timeline=tl, media_path=src.path, source=FrameRange(first, end),
                                   track_index=video_idx, record_frame=at, media=s.media,
                                   audio_track_index=audio_idx, idempotency_key=key), p)
+            if s.transform is not None:
+                t, tk = s.transform, op_id("xfm", s.segment_id)
+                zoom = t.zoom_permille / 1000
+                add(ops.SetTransform(tk, timeline=tl, item=ops.ItemRef("video", video_idx, at),
+                                     values={"ZoomX": zoom, "ZoomY": zoom, "Pan": float(t.pan_px),
+                                             "Tilt": float(t.tilt_px)}, idempotency_key=tk), f"{p}/transform")
             if s.audio_gain_db is not None:
                 a_idx = audio_idx if audio_idx is not None else video_idx
                 gk = op_id("gain", s.segment_id)
@@ -143,7 +164,9 @@ def build_requests(plan: EditPlan) -> tuple[list[MappedRequest], list[PlanIssue]
             key = op_id("cap", c.caption_id)
             if c.render == "burn_in":
                 add(ops.PlaceTitle(key, timeline=tl, text=c.text, track_index=_index(plan, c.track_id, "video"),
-                                   record_frame=at, duration=c.duration_frames, idempotency_key=key), p)
+                                   record_frame=at, duration=c.duration_frames, size=CAPTION_SIZE,
+                                   center=caption_center(plan.timeline.width, plan.timeline.height),
+                                   idempotency_key=key), p)
             else:
                 add(ops.AddSubtitle(key, timeline=tl, text=c.text, record_frame=at, duration=c.duration_frames,
                                     idempotency_key=key), p)
@@ -192,8 +215,18 @@ def _policy(plan: EditPlan, requests: list[MappedRequest], allowlist: Iterable[s
                         file_exists=lambda _p: True, dir_exists=lambda _p: True)
 
 
-def check_capabilities(plan: EditPlan, *, export_allowlist: Iterable[str] = ()) -> list[PlanIssue]:
+def _check_local(plan: EditPlan) -> list[PlanIssue]:
+    """The ffmpeg renderer burns text into the picture; separate subtitle streams are not something it makes."""
+    msg = "the local renderer burns captions in; it does not write subtitle tracks"
+    return ([error("CAP_UNSUPPORTED", f"/tracks/{i}", msg) for i, t in enumerate(plan.tracks) if t.kind == "subtitle"]
+            + [error("CAP_UNSUPPORTED", f"/captions/{i}/render", msg) for i, c in enumerate(plan.captions)
+               if c.render != "burn_in"])
+
+
+def check_capabilities(plan: EditPlan, *, export_allowlist: Iterable[str] = (), backend: str = "resolve") -> list[PlanIssue]:
     """Status gate plus the executor's own request validation. Never raises on bad plan data."""
+    if backend == "local":
+        return _check_local(plan)
     try:
         reqs, issues = build_requests(plan)
         policy = _policy(plan, reqs, export_allowlist)
@@ -211,13 +244,16 @@ def check_capabilities(plan: EditPlan, *, export_allowlist: Iterable[str] = ()) 
         return [error("CAP_UNMAPPABLE", "/", f"capability check failed: {type(exc).__name__}: {exc}")]
 
 
-def to_executor_requests(plan: EditPlan, *, export_allowlist: Iterable[str] = ()) -> tuple[ops.Operation, ...]:
+def to_executor_requests(plan: EditPlan, *, export_allowlist: Iterable[str] = (),
+                         transcript: Any = None) -> tuple[ops.Operation, ...]:
     """Build the executor requests for a VALID plan, in execution order. Executes nothing.
+
+    Pass the `transcript` whenever the plan has captions: without it their quotes are only warned about.
 
     Raises PlanNotExecutable (carrying the full report) if the plan has any error, including any UNSUPPORTED item.
     """
     from .validate import validate_plan
-    report = validate_plan(plan, export_allowlist=tuple(export_allowlist))
+    report = validate_plan(plan, export_allowlist=tuple(export_allowlist), transcript=transcript)
     if not report.ok:
         raise PlanNotExecutable(report)
     reqs, _ = build_requests(plan)

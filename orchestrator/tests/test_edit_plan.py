@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from creative_director import schema as CS
 from edit_plan import (SCHEMA_VERSION, Caption, EditPlan, ExportTarget, Marker, PlanMeta, PlanNotExecutable,
                        PlanSchemaError, QCExpectation, Rate, Rationale, Segment, SourceEntry, TimelineSettings, Track,
-                       TranscriptRange, Transition, canonical_json, json_schema, plan_from_brief, plan_hash,
+                       TranscriptRange, Transform, Transition, canonical_json, json_schema, plan_from_brief, plan_hash,
                        to_executor_requests, validate_plan, validate_plan_dict)
 from resolve_executor import operations as ops
 
@@ -55,7 +55,7 @@ class SchemaTests(unittest.TestCase):
                     exports=(ExportTarget("e1", OUT, "final"),))
         data = json.loads(json.dumps(plan.to_dict()))
         self.assertEqual(EditPlan.from_dict(data), plan)
-        self.assertEqual(data["version"], "edit-plan/0.1")
+        self.assertEqual(data["version"], "edit-plan/0.2")
 
     def test_unknown_field_rejected(self):
         d = base().to_dict()
@@ -70,7 +70,7 @@ class SchemaTests(unittest.TestCase):
         self.assertIn("/segments[0]", cm.exception.path)
 
     def test_unknown_or_missing_version_rejected(self):
-        for v in ("edit-plan/0.2", None, 1):
+        for v in ("edit-plan/0.1", "edit-plan/0.3", None, 1):
             d = base().to_dict()
             d["version"] = v
             with self.assertRaises(PlanSchemaError) as cm:
@@ -373,7 +373,7 @@ class FidelityTests(unittest.TestCase):
         self.check("FIDELITY_SPEAKER_ORIGIN_MISMATCH",
                    base(sources=(src(origin="stock_footage"),),
                         segments=(seg("s1", 0, 0, 10, purpose="b_roll", speaker="creator"),)))
-        broll = base(sources=(src(origin="stock_footage"),),
+        broll = base(sources=(src(origin="stock_footage", asset_id="as-1", rights="attested"),),
                      segments=(seg("s1", 0, 0, 10, purpose="b_roll", speaker="none", media="video",
                                    audio_track_id=None),))
         self.assertTrue(report(broll).ok)
@@ -570,6 +570,108 @@ class PackageHygieneTests(unittest.TestCase):
                        "subprocess", "os.system"):
             self.assertNotIn(banned, text, banned)
         self.assertIsNone(re.search(r"(?<![\w.])open\(", text), "the package must not open files")
+
+
+class Version02Tests(unittest.TestCase):
+    """edit-plan/0.2: transforms, stills, asset rights, backends, transition handles."""
+
+    def codes(self, plan, **kw):
+        return set(report(plan, **kw).codes("error"))
+
+    def two(self, a=(100, 150), b=(300, 350), **tr):
+        d = dict(kind="dissolve", duration_frames=11)
+        d.update(tr)
+        return base(segments=(seg("s1", 0, *a), seg("s2", a[1] - a[0], *b)),
+                    transitions=(Transition("t1", from_segment_id="s1", to_segment_id="s2", rationale=RAT, **d),))
+
+    def test_round_trip_keeps_new_fields(self):
+        p = base(sources=(src(), src("P", path="C:\\Synth\\Media\\p.png", origin="graphic", is_still=True, has_audio=False,
+                                     asset_id="as-1", rights="generated_local")),
+                 segments=(seg("s1", 0, 0, 50, transform=Transform(3160, -120, 40)),))
+        q = EditPlan.from_dict(json.loads(canonical_json(p)))
+        self.assertEqual(q, p)
+        self.assertNotEqual(plan_hash(p), plan_hash(replace(p, segments=(seg("s1", 0, 0, 50),))))
+
+    def test_transform_maps_to_resolve_and_is_allowed_by_both_backends(self):
+        p = base(segments=(seg("s1", 0, 0, 50, transform=Transform(3160, -120, 40)),))
+        self.assertEqual((self.codes(p), self.codes(p, backend="local")), (set(), set()))
+        op = [r for r in to_executor_requests(p) if isinstance(r, ops.SetTransform)][0]
+        self.assertEqual(dict(op.values), {"ZoomX": 3.16, "ZoomY": 3.16, "Pan": -120.0, "Tilt": 40.0})
+        self.assertEqual((op.item.track_kind, op.item.track_index, op.item.start_frame), ("video", 1, 90000))
+
+    def test_transform_limits(self):
+        for t in (Transform(9), Transform(20001), Transform(1000, 40000), Transform(1000, 0, True)):
+            self.assertIn("TRANSFORM_INVALID", self.codes(base(segments=(seg("s1", 0, 0, 50, transform=t),))), t)
+        audio = seg("s1", 0, 0, 50, media="audio", track_id="a1", audio_track_id=None, transform=Transform())
+        self.assertIn("TRANSFORM_NOT_APPLICABLE", self.codes(base(segments=(audio,))))
+
+    def test_gain_is_for_the_local_backend_and_bounded(self):
+        p = base(segments=(seg("s1", 0, 0, 50, audio_gain_db=-18),))
+        self.assertEqual(self.codes(p, backend="local"), set())
+        self.assertIn("CAP_UNSUPPORTED", self.codes(p))
+        self.assertIn("GAIN_OUT_OF_RANGE",
+                      self.codes(base(segments=(seg("s1", 0, 0, 50, audio_gain_db=13),)), backend="local"))
+        mute = seg("s1", 0, 0, 50, media="video", audio_track_id=None, purpose="b_roll", speaker="none", audio_gain_db=0)
+        self.assertIn("GAIN_NOT_APPLICABLE", self.codes(base(segments=(mute,)), backend="local"))
+
+    def test_other_peoples_material_needs_an_asset_and_a_basis(self):
+        for origin in ("other_recording", "stock_footage", "music", "sfx", "graphic"):
+            for kw in ({}, {"asset_id": "as-1"}, {"rights": "attested"}):
+                self.assertIn("ASSET_RIGHTS_NOT_CLEARED", self.codes(base(sources=(src(), src("X", origin=origin, **kw)))))
+            ok = base(sources=(src(), src("X", origin=origin, asset_id="as-1", rights="attested")))
+            self.assertNotIn("ASSET_RIGHTS_NOT_CLEARED", self.codes(ok))
+        fake = base(sources=(src(), src("X", origin="stock_footage", asset_id="as-1", rights="generated_local")))
+        self.assertIn("ASSET_RIGHTS_NOT_CLEARED", self.codes(fake))
+        with self.assertRaises(PlanSchemaError):
+            EditPlan.from_dict({**base().to_dict(), "sources": [{**base().to_dict()["sources"][0], "rights": "probably"}]})
+
+    def test_stills_are_refused_for_resolve_only(self):
+        pic = src("P", origin="graphic", is_still=True, has_audio=False, asset_id="as-1", rights="generated_local")
+        s = seg("b1", 0, 0, 50, source_id="P", purpose="b_roll", media="video", audio_track_id=None, speaker="none")
+        p = base(sources=(src(), pic), segments=(s,))
+        self.assertEqual(self.codes(p, backend="local"), set())
+        self.assertEqual(self.codes(p), {"CAP_UNSUPPORTED"})
+
+    def test_dissolve_needs_handles_on_both_sides(self):
+        self.assertEqual(self.codes(self.two(), backend="local"), set())
+        self.assertIn("CAP_UNSUPPORTED", self.codes(self.two()))
+        # 11 frames: 5 after the outgoing range, 6 before the incoming one
+        self.assertEqual(self.codes(self.two(a=(945, 995)), backend="local"), set())
+        self.assertIn("TRANSITION_NO_HANDLES", self.codes(self.two(a=(946, 996)), backend="local"))
+        self.assertEqual(self.codes(self.two(b=(6, 56)), backend="local"), set())
+        self.assertIn("TRANSITION_NO_HANDLES", self.codes(self.two(b=(5, 55)), backend="local"))
+        self.assertEqual(self.codes(self.two(a=(950, 1000), b=(0, 50), kind="dip_to_black"), backend="local"), set())
+
+    def test_transitions_on_one_segment_must_not_overlap(self):
+        def plan(n):
+            segs = (seg("s1", 0, 100, 150), seg("s2", 50, 300, 320), seg("s3", 70, 500, 550))
+            return base(segments=segs, transitions=tuple(
+                Transition(f"t{i}", "dissolve", f"s{i}", f"s{i + 1}", n, RAT) for i in (1, 2)))
+        self.assertEqual(self.codes(plan(20), backend="local"), set())
+        broken = replace(plan(20), transitions=(Transition("t1", "dissolve", "s1", "s2", 20, RAT),
+                                                Transition("t2", "dissolve", "s2", "s3", 20, RAT),
+                                                Transition("t3", "dip_to_black", "s2", "s3", 4, RAT)))
+        self.assertIn("TRANSITION_OVERLAP", self.codes(broken, backend="local"))
+
+    def test_local_backend_refuses_subtitle_tracks_and_unknown_backends_fail(self):
+        p = base(tracks=(Track("v1", "video", 1), Track("a1", "audio", 1), Track("st", "subtitle", 1)))
+        self.assertIn("CAP_UNSUPPORTED", self.codes(p, backend="local"))
+        self.assertEqual(self.codes(base(), backend="premiere"), {"BACKEND_UNKNOWN"})
+
+    def test_titles_and_captions_are_placed_where_the_plan_says(self):
+        t = Segment(segment_id="t1", purpose="title", track_id="v2", record_in=0, rationale=RAT, title_text="Dio 1",
+                    title_duration_frames=50, title_position="upper_third")
+        c = Caption("c1", "dobar dan", "v3", 0, 25, RAT, TranscriptRange("S1", 0, 50))
+        tracks = (Track("v1", "video", 1), Track("a1", "audio", 1), Track("v2", "video", 2), Track("v3", "video", 3))
+        p = base(tracks=tracks, segments=(seg("s1", 0, 0, 50), t), captions=(c,))
+        tr = {"S1": [{"start_frame": 0, "end_frame": 50, "text": "Dobar dan"}]}
+        placed = [r for r in to_executor_requests(p, transcript=tr) if isinstance(r, ops.PlaceTitle)]
+        self.assertEqual([r.center for r in placed], [(0.5, 0.82), (0.5, 0.12)])
+        tall = replace(p, timeline=TimelineSettings("Tall", Rate(25), 1080, 1920))
+        self.assertEqual([r.center for r in to_executor_requests(tall) if isinstance(r, ops.PlaceTitle)][1], (0.5, 0.25))
+        self.assertIn("TITLE_FIELDS_INVALID", self.codes(replace(p, segments=(replace(t, title_position="left"),))))
+        self.assertIn("TITLE_FIELDS_ON_NON_TITLE", self.codes(base(segments=(seg("s1", 0, 0, 50, title_position="center"),
+                                                                             seg("s2", 50, 50, 99, title_position="lower_third")))))
 
 
 if __name__ == "__main__":

@@ -1,6 +1,7 @@
 """Source-fidelity rules. Every finding here is a hard error: they protect the creator's real words and originals.
 
 * Dialogue comes only from recorded source ranges of the creator; nothing synthetic is ever heard.
+* Everything that is not the creator's own recording names its asset and why it may be used.
 * A caption must quote a transcript range of a recorded source (text is checked against the transcript when given).
 * Sources are read-only: no output path may equal or lie inside a source directory.
 * Exports go only into an explicitly configured allowlist (empty allowlist = every export refused), and never
@@ -51,6 +52,27 @@ def check_dialogue(plan: EditPlan) -> list[PlanIssue]:
         elif seg.speaker == "creator" and (src is None or src.origin != "creator_recording"):
             out.append(error("FIDELITY_SPEAKER_ORIGIN_MISMATCH", f"{p}/speaker",
                              "speaker 'creator' is only valid for a creator recording"))
+    return out
+
+
+GENERATED_ORIGINS = ("graphic", "music", "sfx")
+
+
+def check_assets(plan: EditPlan) -> list[PlanIssue]:
+    """WORKFLOW.md section 6: assets must be rights-cleared before anything is built. The manifest is not read here:
+    the plan states which manifest entry clears the source, and the pipeline checks that entry."""
+    out: list[PlanIssue] = []
+    for i, s in enumerate(plan.sources):
+        if s.origin == "creator_recording":
+            continue
+        missing = [n for n in ("asset_id", "rights") if not getattr(s, n)]
+        if missing:
+            out.append(error("ASSET_RIGHTS_NOT_CLEARED", f"/sources/{i}",
+                             f"source {s.source_id!r} ({s.origin}) has no {' and no '.join(missing)}; unknown rights are "
+                             f"not permission"))
+        elif s.rights == "generated_local" and s.origin not in GENERATED_ORIGINS:
+            out.append(error("ASSET_RIGHTS_NOT_CLEARED", f"/sources/{i}/rights",
+                             f"{s.origin} cannot be 'generated_local' (only {', '.join(GENERATED_ORIGINS)})"))
     return out
 
 
