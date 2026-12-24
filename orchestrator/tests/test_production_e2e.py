@@ -303,12 +303,30 @@ class EndToEndTests(unittest.TestCase):
         code, notes, kept = self.small("dark", {"talk.mp4": ([a, b, c], 8)}, everything)
         self.assertEqual((code, kept), (0, [a[2], b[2]]), notes)
         self.assertIn(f'"{c[2]}": the picture ends before', notes)
+        self.assertEqual(notes.count(c[2]), 1, notes)
+        code, notes, kept = self.small("short", {"talk.mp4": ([a, b, c], 11.4)}, everything)
+        self.assertEqual((code, kept), (0, [a[2], b[2], c[2]]), notes)
+        self.assertRegex(notes, r'the last 0\.\d+ s of "Na kraju')
         code, notes, kept = self.small("over", {"talk.mp4": ([a, b, (9.2, 12.3, c[2])], 12)}, everything)
         self.assertEqual((code, kept), (0, [a[2], b[2], c[2]]), notes)
         self.assertNotIn("not used", notes)
         code, notes, kept = self.small("guest", {"talk.mp4": ([a, b, c], 12)}, everything, ("attribute", "--all", "--other", "--from", "5", "--to", "7"))
         self.assertEqual((code, kept), (0, [a[2], c[2]]), notes)
         self.assertIn(f'"{b[2]}": the statements name two different speakers', notes)
+        code, notes, kept = self.small("other", {"talk.mp4": ([a, b, c], 12)}, everything, ("attribute", "--all", "--other", "--from", "3.8", "--to", "7"))
+        self.assertEqual((code, kept), (0, [a[2], c[2]]), notes)
+        self.assertIn(f'"{b[2]}": somebody else speaks here', notes)
+
+    def test_a_removed_first_take_is_not_called_missing(self):
+        from production import config, report
+        from production.context import Context
+        twice = "Prvo namočimo slamu u vrućoj vodi i dobro je ocijedimo."
+        code, notes, kept = self.small("again", {"talk.mp4": ([(0.6, 3.4, twice), (3.8, 6.8, twice), (8.0, 11.0, "Kako onda rastu bukovače?")], 12)}, ("attribute", "--all"))
+        self.assertEqual((code, len(kept)), (0, 2), notes)
+        project = Project(self.root / "Projects" / "again")
+        text = "\n".join(report._edit_lines(Context(project, config.load(project.dir), Services(), "completion"), project.load_state()))
+        self.assertIn("first take removed", text)
+        self.assertNotIn("not in the video", text)
 
     def test_two_recordings_with_the_same_name(self):
         one = [(0.6, 3.4, "Kako rastu bukovače?"), (4.0, 6.6, "Prvo namočimo slamu.")]
@@ -339,6 +357,7 @@ class EndToEndTests(unittest.TestCase):
         self.assertIn("not reviewed by a person", report)
         self.assertRegex(report, r"dead air reduced to .* \(synthetic talk\.mp4 0:2\d\.\d-0:2\d\.\d\)")
         self.assertIn("- [ ] The story is coherent", report)
+        self.assertRegex(report, r"\*\*review_iteration\*\* \(completed, \d+ (s|min)\)")
         self.assertFalse(json.loads((project.dir / "final_exports/delivery.json").read_text(encoding="utf-8"))["resolve_timeline"])
 
     def check_long_form(self, project):
