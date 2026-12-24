@@ -317,6 +317,18 @@ class EndToEndTests(unittest.TestCase):
         self.assertEqual((code, kept), (0, [a[2], c[2]]), notes)
         self.assertIn(f'"{b[2]}": somebody else speaks here', notes)
 
+    def test_a_replaced_speaker_statement_is_named(self):
+        """Seen in review: --all after --other made somebody else's words the creator's and said nothing."""
+        self.small("order", {"talk.mp4": ([(0.6, 3.4, "Kako rastu bukovače?")], 12)})
+        state = lambda *extra: self.cli("attribute", "order", "--all", *extra, "--by", "human:tester")[1]
+        self.assertNotIn("replaces", state("--other", "--from", "4", "--to", "7"))
+        self.assertIn("talk.mp4 4.0-7.0 s: was somebody else, is now the creator", state())
+        self.assertNotIn("replaces", state())
+        text = state("--other", "--from", "3", "--to", "5")
+        self.assertEqual(text.count("replaces"), 2, text)       # 3-4 and 4-5 come from different statements
+        text = state()
+        self.assertIn("talk.mp4 3.0-4.0 s: was somebody else, is now the creator", text)
+
     def test_a_removed_first_take_is_not_called_missing(self):
         from production import config, report
         from production.context import Context

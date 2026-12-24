@@ -5,10 +5,25 @@ project's earlier history are in `AI_Creator_Studio_Documentation/DECISIONS_AND_
 before `51fcd85`, so nothing earlier is listed here and nothing is reconstructed. Every merged task adds an entry (see `PROJECT_OPERATING_PROTOCOL.md`).
 
 
+## 2026-12-24 — continuation mission: the pipeline is on `main` (`T-PRD-001` and lanes)
+
+- `production` (#285, #286): one command from a folder of footage to a checked long-form file and shorts, with resuming, questions to a person and a report. `quality_control` (#266). Both tested with real ffmpeg on generated media.
+- `source_reading` (#278): opens sources, takes exact quotes, shows differences. `outline` (#283, #287): what a recording should cover. `creator_preferences` (#279): settings learned from feedback. `short_form` (#280): estimates where the subject is.
+- `editor` (#274): short caption fragments are joined. `transcription_engines` (#275): protocol for an engine of another project (J.A.R.V.I.S.), with Whisper as the fallback.
+- `dev_supervisor orchestrate` (#281, `T-DEV-079`): several workers go through the whole task cycle (selection, worktree, worker, tests, review, merge, close) with bounded retries,
+  recorded fallback and recovery after a crash. Shown in a disposable repository with scripted workers and reviewers; not with a live provider, real pull requests or CI.
+- Orbit (#277, #282, #284): says where its progress figure comes from, and shows the Supervisor's worker cycle as live, stale, simulated or missing.
+- Every change was reviewed by an agent that did not write it. The reviews found and fixed, among others, lines of the creator that vanished without a word.
+- On `main` at `1b98ef1`: 4370 tests in 70 files without a failure (5 skipped), among them 9 end-to-end tests with real ffmpeg. Evidence: `E-PRD-UNIT-2026-12-24`, `E-PRD-E2E-2026-12-24`.
+  #286 and #287 were merged after that run; they passed their own tests and CI.
+- Recorded progress 58.5 % -> 67.1 %, because M-LFE-01, M-LFE-02, M-CRD-02 and M-HRD-01 are now IN_PROGRESS, which the present rule counts as one half each. An independent review with
+  a finer scale gives 55.7 % (`coordination/mission-2026-12-24b/PROGRESS_REVIEW.md`). No weight was changed.
+- Synthetic media only. Nothing was run on real footage or in a live Resolve, and nothing is VERIFIED. M-LFE-03 stays NOT_STARTED.
+
 ## 2026-12-24 — overnight mission: packages for a first pipeline from footage to a checked video (`T-PRD-002` and lanes)
 
 - On `main`: `edit_plan` 0.2 (`T-EDT-001`), `editor` (`T-EDT-003`), `local_render` (`T-REN-001`), `timeline_assembly` (`T-ASM-001`), `short_form` (`T-SFE-001`), `transcription_engines` (`T-TRN-001`), `research_providers` (`T-RSR-002`), `asset_sources` (`T-AST-005`).
-- NOT on `main` yet: `quality_control` (`T-QC-001`, #266, changes requested) and `production` (`T-PRD-001`, branch `task/t-prd-001-production-pipeline`), the command that runs all stages. Its guide is on that branch.
+- At the end of that mission not on `main` yet: `quality_control` (`T-QC-001`, #266, changes requested) and `production` (`T-PRD-001`, branch `task/t-prd-001-production-pipeline`), the command that runs all stages. Its guide is on that branch.
 - Tested on synthetic media only. Nothing was run on real footage or in a live Resolve, and nothing is VERIFIED. M-LFE-03 stays NOT_STARTED.
 - Every package on `main` was reviewed by an agent that did not write it; the findings and verdicts are in the pull requests.
 

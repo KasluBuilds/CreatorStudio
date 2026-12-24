@@ -85,6 +85,7 @@ Implemented 2026-11-08 in `orchestrator/creator_dna/` (details: `CREATOR_DNA.md`
 - [x] Add incremental learning and correction mechanism (library level: append-only log, idempotent ingest, confirm/reject/correct/reopen). 
 - [x] Evidence contract with Phase 2: unverified ASR restricted, human-reviewed transcripts, optional visual confidence, audio metric contract, source provenance.
 - [x] Speaker attribution and Creator DNA eligibility (Phase 2.3, `orchestrator/speaker_attribution/`, schema v3): identity, delivery context, attribution evidence, explicit eligibility decisions with reasons, human confirmation/correction, and a Creator DNA store that refuses footage evidence without an eligible-creator attribution. Library level, synthetic data only; **no attribution provider exists** (unknown stays unknown), no CLI, nothing run on real footage.
+- [~] Learn from feedback on finished videos. (`creator_preferences`: the creator's remarks on pauses, music, captions, length of shorts and more become settings for the next video, with the reason and a way to withdraw or erase them. Synthetic feedback only.)
 - [ ] Creator-facing way to review transcripts, confirm speakers and confirm/correct traits (Q30, Q39).
 - [ ] Decide where DNA learning sits in the stage sequence and where the profile lives (Q31, Q32).
 - [ ] Decide the attribution defaults and policies (Q37–Q43), and how the creator says "this is me" without recording special samples (Q39).
@@ -98,10 +99,10 @@ Implemented 2026-11-08 in `orchestrator/creator_dna/` (details: `CREATOR_DNA.md`
 
 ## Phase 4 — Research and asset services
 
-Foundations: `orchestrator/research/` (M-RSR-01) and `orchestrator/assets/` (M-AST-01). Since 2026-12-24 live providers exist (`research_providers`, `asset_sources`); the pipeline that uses them (`T-PRD-001`) is not on `main` yet. `[~]` below means: implemented and tested on synthetic media, not on real footage. M-RSR-02 and M-AST-02 stay open.
+Foundations: `orchestrator/research/` (M-RSR-01) and `orchestrator/assets/` (M-AST-01). Since 2026-12-24 live providers exist (`research_providers`, `asset_sources`); `production` uses them. `[~]` below means: implemented and tested on synthetic media, not on real footage. M-RSR-02 and M-AST-02 stay open.
 
-- [~] Implement Research Agent and source-quality rules. (Searches public sources and rates them by rule; nobody reads the sources yet.)
-- [~] Add topic/trend discovery and research briefs. (Topic search only; no trends.)
+- [~] Implement Research Agent and source-quality rules. (Searches public sources, rates them by rule, opens them within limits and `robots.txt`, and takes exact quotes, `source_reading`. Shows where sources differ. No PDFs, no general web search; a quote counts as checked only when a named person checked it.)
+- [~] Add topic/trend discovery and research briefs. (Topic search, and an outline of what a recording should cover, `outline`; no trends.)
 - [~] Implement Asset Agent. (Own library, drawn cards and charts, Wikimedia Commons; no generated images.)
 - [~] Add rights/provenance manifest and automated rejection rules. (Outside files need a named person's attestation; no real file has been attested.)
 - [ ] Create asset library indexing.
@@ -111,7 +112,7 @@ Foundations: `orchestrator/research/` (M-RSR-01) and `orchestrator/assets/` (M-A
 `orchestrator/creative_director/` (M-CRD-01) is an offline story-brief foundation. The edit-plan contract is `orchestrator/edit_plan/` and the editor is `orchestrator/editor/` (M-EDT-01). `[~]` below means: implemented and tested on synthetic media, not on real footage.
 
 - [~] Define validated edit-plan JSON schema. (`edit-plan/0.2`)
-- [~] Build Creative Director workflow. (Runs inside the pipeline on the branch of `T-PRD-001`, not on `main`; moments come from a person, a model in a session, or weak word heuristics.)
+- [~] Build Creative Director workflow. (Runs inside the pipeline; moments come from a person, a model in a session, or weak word heuristics.)
 - [~] Build Editor planning workflow.
 - [~] Add source-range/frame validation.
 - [~] Add track/operation capability validation.
@@ -121,7 +122,7 @@ Foundations: `orchestrator/research/` (M-RSR-01) and `orchestrator/assets/` (M-A
 
 > **User-action gate `G-FIRST-REAL-VIDEO` (PENDING).** When Phase 6 reaches its first end-to-end long-form editing pipeline ready for real-world validation (readiness milestone `M-LFE-03` implemented: all five readiness criteria evidenced; long-form assembly alone does not fire it), tell Lukas to stop development-only work and start producing real videos, give him `AI_Creator_Studio_Documentation/FIRST_REAL_VIDEO_CHECKLIST.md`, explain safe ingestion, start validating long-form editing on the real recordings, and use the resulting long-form videos as the source for Phase 7 short-form repurposing. This is a milestone-triggered action, not an instruction to film now. The in-repository reminder is enforced by `governance validate` failing once the trigger fires, and shown by `SESSION_HANDOFF.md`. A weekly ChatGPT "Phase 6 Readiness Check" is REPORTED by Lukas as scheduled outside the repository (not verified by Claude; no completed check of the private repository is recorded; see `PROJECT_OPERATING_PROTOCOL.md` section 14).
 
-Quality control (#266) and the pipeline (`T-PRD-001`) are implemented on branches, not on `main`. Two backends run the same plan: `local` renders with ffmpeg and makes no Resolve timeline; `resolve` builds one. `[~]` below means: implemented and tested on synthetic media, not on real footage.
+Quality control (`quality_control`) and the pipeline (`production`, guide: `PRODUCTION_PIPELINE.md`) are on `main`. Two backends run the same plan: `local` renders with ffmpeg and makes no Resolve timeline; `resolve` builds one. `[~]` below means: implemented and tested on synthetic media, not on real footage.
 
 - [~] Build new timeline from validated plan. (Fake Resolve only; a live run is the next step.)
 - [~] Add purposeful B-roll, graphics and captions. (Placed when an asset exists; the choice is by keyword.)
@@ -136,14 +137,14 @@ Quality control (#266) and the pipeline (`T-PRD-001`) are implemented on branche
 
 - [~] Identify independent short-form moments.
 - [~] Create hook/context/payoff structure per cutdown. (Chosen, not created: an idea without them is refused.)
-- [~] Add vertical reframing and safe-area checks. (No subject detection.)
+- [~] Add vertical reframing and safe-area checks. (The place of the subject is estimated from movement when the camera stands still; people are not recognised.)
 - [ ] Export TikTok/Reels/Shorts variants. (One 1080x1920 file for all three.)
 - [~] Verify every short stands alone. (Word rules only.)
 - [ ] Add selective long-form promotional variants.
 
 ## Phase 8 — Production hardening
 
-- [~] Add crash recovery and resumable jobs. (State, checkpoints and resume detection exist — see "State foundation"; `production run` on the branch of `T-PRD-001` continues an interrupted project, synthetic-tested.)
+- [~] Add crash recovery and resumable jobs. (State, checkpoints and resume detection exist — see "State foundation"; `production run` continues an interrupted project and redoes what a changed setting affects, synthetic-tested.)
 - [~] Add versioned project backups and rollback. (State checkpoints exist; rollback of Resolve projects and media is not built.)
 - [ ] Add job dashboard/status reporting.
 - [ ] Add performance and cost measurement.

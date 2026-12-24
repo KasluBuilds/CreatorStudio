@@ -27,9 +27,9 @@
     "REPORTED by Lukas (not independently verified): ChatGPT retrieved all five canonical files from main through the GitHub connector. Whether it can create branches or pull requests is not recorded."
   ],
   "next_actions": [
-    "Main: finish T-QC-001 (#266) and T-PRD-001, then merge them; first fix the editor's too short captions, which block long captioned videos (coordination/mission-2026-12-24/MISSION.md, Remaining work).",
-    "Lukas: start the in-app Resolve bridge once so that timeline_assembly can be tested live on a disposable project; this is the next step towards M-LFE-03.",
-    "Lukas reviews the milestone weights and confirms or changes package owners.",
+    "Lukas: a first controlled test on a real recording of 2 to 3 minutes (AI_Creator_Studio_Documentation/REAL_FOOTAGE_TEST.md); the pipeline is on main and has only seen generated media.",
+    "Lukas: start the in-app Resolve bridge once (AI_Creator_Studio_Documentation/RESOLVE_LIVE_TEST.md) so that production and timeline_assembly can be tested live on a disposable project; this is the next step towards M-LFE-03.",
+    "Lukas reviews the milestone weights, the proposed finer scale of progress (coordination/mission-2026-12-24b/PROGRESS_REVIEW.md) and the package owners.",
     "Decide Q11 (transcription engine) so M-MED-02 can be finished; it unblocks real-input work for Creator DNA and Creative Director.",
     "Lukas decides whether to approve the milestone weights (weights_status) and who owns the UNRESOLVED packages.",
     "Lukas to confirm, in ChatGPT, that the weekly \"Phase 6 Readiness Check\" automation can read the repository (public since 2026-11-17) and to report the result of its first completed run; until then its successful access is NOT VERIFIED.",
@@ -307,6 +307,26 @@
       "command": "cd orchestrator && python -B -I -m unittest discover -s tests",
       "result": "Ran 4158 tests in 840.118s: OK (skipped=5)",
       "commit": "5467e38006ce8ff3154b0e223cc0e15dc077e0a4"
+    },
+    "E-PRD-E2E-2026-12-24": {
+      "id": "E-PRD-E2E-2026-12-24",
+      "type": "test_run",
+      "date": "2026-12-24",
+      "summary": "The whole pipeline on main, from generated footage to a checked long-form file and shorts with real ffmpeg; the speech is supplied as a ready transcript, Resolve is a stand-in, no real footage",
+      "ref": "orchestrator/tests/test_production_e2e.py",
+      "command": "cd orchestrator && python -B -m unittest tests.test_production_e2e",
+      "result": "9 of 9 tests OK, 196 s in three processes",
+      "commit": "1b98ef17c2c5ee72ddba5773a51753daa12ca642"
+    },
+    "E-PRD-UNIT-2026-12-24": {
+      "id": "E-PRD-UNIT-2026-12-24",
+      "type": "test_run",
+      "date": "2026-12-24",
+      "summary": "Full suite on main after the continuation mission's merges (synthetic data and generated media; no real footage, no live Resolve)",
+      "ref": "orchestrator/tests",
+      "command": "cd orchestrator && python -B -I -m unittest discover -s tests -p <file>, once for each of the 70 test files, four at a time",
+      "result": "70 files, 4370 tests, 5 skipped, 0 failing, 728 s",
+      "commit": "1b98ef17c2c5ee72ddba5773a51753daa12ca642"
     }
   },
   "milestones": [
@@ -725,20 +745,21 @@
       "weight_rationale": "Real-world integration work with external services, cost and reliability risks.",
       "implementation": {
         "state": "IN_PROGRESS",
-        "summary": "Encyclopaedia and scholarly providers (Wikipedia, Crossref, Europe PMC, arXiv) work without keys and feed the research contract (`research_providers`, T-RSR-002). NOT done: general web search, trend providers, reading the sources, confirming claims."
+        "summary": "Encyclopaedia and scholarly providers without keys (`research_providers`) and reading of the found pages with quotes, reading problems and differences (`source_reading`), used by the pipeline. NOT done: general web search, trend providers, PDFs, confirming a claim (nobody has checked the quotes)."
       },
       "verification": {
         "state": "IN_PROGRESS",
         "level": "UNIT_ISOLATED",
-        "summary": "Offline tests with an injected transport, plus a few live searches on neutral topics observed on 2026-12-24.",
+        "summary": "Offline tests with an injected transport, plus a few live searches and page readings on neutral topics observed on 2026-12-24.",
         "evidence": [
-          "E-MIS-UNIT-2026-12-24"
+          "E-MIS-UNIT-2026-12-24",
+          "E-PRD-UNIT-2026-12-24"
         ]
       },
       "depends_on": [
         "M-RSR-01"
       ],
-      "commit": null,
+      "commit": "1b98ef17c2c5ee72ddba5773a51753daa12ca642",
       "open_questions": [],
       "blockers": []
     },
@@ -834,20 +855,23 @@
       "weight": 4,
       "weight_rationale": "Integration and review work that depends on real transcripts.",
       "implementation": {
-        "state": "NOT_STARTED",
-        "summary": "Not started."
+        "state": "IN_PROGRESS",
+        "summary": "The pipeline feeds transcripts and a research packet to the creative director, which can also read a Creator DNA store. NOT done: any real transcript, Creator DNA learned from recordings, a review of story briefs with Lukas."
       },
       "verification": {
-        "state": "NOT_STARTED",
-        "level": "NONE",
-        "summary": "Nothing to verify.",
-        "evidence": []
+        "state": "IN_PROGRESS",
+        "level": "UNIT_ISOLATED",
+        "summary": "Synthetic transcripts only.",
+        "evidence": [
+          "E-PRD-E2E-2026-12-24",
+          "E-PRD-UNIT-2026-12-24"
+        ]
       },
       "depends_on": [
         "M-CRD-01",
         "M-MED-02"
       ],
-      "commit": null,
+      "commit": "1b98ef17c2c5ee72ddba5773a51753daa12ca642",
       "open_questions": [],
       "blockers": []
     },
@@ -913,20 +937,23 @@
       "weight": 10,
       "weight_rationale": "The product's main promise; large, risky, and last in the dependency chain.",
       "implementation": {
-        "state": "NOT_STARTED",
-        "summary": "Not started."
+        "state": "IN_PROGRESS",
+        "summary": "The pipeline (`production`) turns footage and a transcript into an edit with B-roll, cards, captions and audio treatment. The local renderer builds it; for Resolve, `timeline_assembly` hands over a validated plan. NOT done: any assembly in a live Resolve, any real or backed-up project."
       },
       "verification": {
-        "state": "NOT_STARTED",
-        "level": "NONE",
-        "summary": "Nothing to verify.",
-        "evidence": []
+        "state": "IN_PROGRESS",
+        "level": "UNIT_ISOLATED",
+        "summary": "Only against a stand-in for Resolve and on generated media.",
+        "evidence": [
+          "E-PRD-E2E-2026-12-24",
+          "E-PRD-UNIT-2026-12-24"
+        ]
       },
       "depends_on": [
         "M-EDT-02",
         "M-AST-02"
       ],
-      "commit": null,
+      "commit": "1b98ef17c2c5ee72ddba5773a51753daa12ca642",
       "open_questions": [],
       "blockers": []
     },
@@ -938,19 +965,22 @@
       "weight": 8,
       "weight_rationale": "Closes the autonomy loop; substantial analysis work.",
       "implementation": {
-        "state": "NOT_STARTED",
-        "summary": "QUALITY_CONTROL.md is a PROPOSED design only."
+        "state": "IN_PROGRESS",
+        "summary": "Local render, automatic quality control (`quality_control`), limited automatic corrections and a check of the delivered file run in one command. NOT done: Resolve renders, judging the picture's content or taste, any real recording."
       },
       "verification": {
-        "state": "NOT_STARTED",
-        "level": "NONE",
-        "summary": "Nothing to verify.",
-        "evidence": []
+        "state": "IN_PROGRESS",
+        "level": "INTEGRATION",
+        "summary": "End-to-end runs with real ffmpeg on generated media; nothing on real footage.",
+        "evidence": [
+          "E-PRD-E2E-2026-12-24",
+          "E-PRD-UNIT-2026-12-24"
+        ]
       },
       "depends_on": [
         "M-LFE-01"
       ],
-      "commit": null,
+      "commit": "1b98ef17c2c5ee72ddba5773a51753daa12ca642",
       "open_questions": [],
       "blockers": []
     },
@@ -963,20 +993,22 @@
       "weight_rationale": "A second full deliverable with its own constraints, built on the long-form pipeline.",
       "implementation": {
         "state": "IN_PROGRESS",
-        "summary": "Vertical shorts with hook, payoff and context checks, reframing and safe areas are derived as edit plans for the local renderer (`short_form`, `local_render`). The automatic check of the rendered short is on the unmerged branches of T-QC-001 and T-PRD-001. NOT done: subject detection, Resolve, platform upload checks, real material."
+        "summary": "Vertical shorts with hook, payoff and context checks, captions, safe areas, an estimated subject position for a still camera, and an automatic check of each rendered short, inside the pipeline. NOT done: recognising people, Resolve, platform upload checks, real material."
       },
       "verification": {
         "state": "IN_PROGRESS",
         "level": "UNIT_ISOLATED",
-        "summary": "Tests on synthetic data and generated media only (see evidence). No real footage, no human review of the result.",
+        "summary": "Tests on synthetic data and generated media only.",
         "evidence": [
-          "E-MIS-UNIT-2026-12-24"
+          "E-MIS-UNIT-2026-12-24",
+          "E-PRD-E2E-2026-12-24",
+          "E-PRD-UNIT-2026-12-24"
         ]
       },
       "depends_on": [
         "M-LFE-01"
       ],
-      "commit": null,
+      "commit": "1b98ef17c2c5ee72ddba5773a51753daa12ca642",
       "open_questions": [],
       "blockers": []
     },
@@ -988,19 +1020,22 @@
       "weight": 6,
       "weight_rationale": "Important for reliability but incremental on top of working pipelines.",
       "implementation": {
-        "state": "NOT_STARTED",
-        "summary": "State and resume detection exist (M-STA-01); the rest is not started."
+        "state": "IN_PROGRESS",
+        "summary": "Started: one command resumes after a crash, reopens stages when settings change, sets old deliverables aside and asks a clear question when a person is needed. NOT done: rollback of Resolve projects and media, job dashboard, cost measurement, Resolve regression runs, repeated full productions."
       },
       "verification": {
-        "state": "NOT_STARTED",
-        "level": "NONE",
-        "summary": "Nothing to verify.",
-        "evidence": []
+        "state": "IN_PROGRESS",
+        "level": "UNIT_ISOLATED",
+        "summary": "Interruptions and changed settings tested on generated media.",
+        "evidence": [
+          "E-PRD-E2E-2026-12-24",
+          "E-PRD-UNIT-2026-12-24"
+        ]
       },
       "depends_on": [
         "M-LFE-02"
       ],
-      "commit": null,
+      "commit": "1b98ef17c2c5ee72ddba5773a51753daa12ca642",
       "open_questions": [],
       "blockers": []
     },
@@ -1119,8 +1154,8 @@
     }
   ],
   "computed": {
-    "implementation_percent": 58.5,
-    "verification_percent": 20.9,
+    "implementation_percent": 67.1,
+    "verification_percent": 26.4,
     "total_weight": 164,
     "milestone_count": 29
   },
