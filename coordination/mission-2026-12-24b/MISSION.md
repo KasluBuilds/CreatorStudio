@@ -51,3 +51,9 @@ uncommitted work. The latest log entry below says what comes next.
 ## Log
 
 - 16:26 #276 merged: six tasks registered. 16:36 #273 merged: 58.5 % / 20.9 %.
+- 16:41 #274 merged (captions). 16:53 #275 (engine boundary for J.A.R.V.I.S.). 16:58 #277 (Orbit explains its figure).
+- 16:43 to 17:05 the 10-minute generated recording ran through the whole pipeline in 21 min 48 s with other work running: 564.8 s of video, quality
+  control passed in the first round, 19 minor remarks (captions slightly fast), no short (no idea had a payoff). Before the fixes the review copy was refused.
+- 17:00 to 19:10 the account's usage limit stopped all agents. Nothing was lost.
+- 19:15 #266 merged (quality control). Open: #278 source reading, #279 preferences, #280 subject position, #281 Supervisor. Then: outline, the pipeline
+  itself, status records, this record.
