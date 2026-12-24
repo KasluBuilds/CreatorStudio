@@ -124,8 +124,9 @@ the credit line. Known placeholders ("see below", "own work", "unknown") count a
   went through `needs --size 1080x1920 --fps 30000/1001`, and its source passed `edit_plan.validate_plan(backend="local")`.
 
 
-The rules for usage terms, more placeholder authors and private words were added after this run, in answer to a review. A
-later live search was answered "too busy", so how often real usage terms are worded differently (and then held) is unknown.
+The rules for usage terms, more placeholder authors and private words were added after this run, in answer to a review. Of two
+later live searches one was answered "too busy"; the other returned 25 images, whose usage terms all stated the same licence
+as the other fields: 20 CC BY-SA (held), 5 CC BY (3 could be acquired, 2 were held). Nothing was downloaded.
 
 ## NOT TESTED
 
