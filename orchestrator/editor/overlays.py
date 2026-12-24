@@ -21,7 +21,7 @@ from .model import AssetNeed, EditorConfig, Log
 from .text import chunk_words, match_keywords
 
 # Working labels the Creative Director generates ("Part 2: humor or reaction"); no viewer should read them.
-_WORKING_LABEL = re.compile(r"^(?:Part \d+(?:: .*)?|Teaser|Opening question)$", re.I)
+_WORKING_LABEL = re.compile(r"^(?:Part \d+(?:: .*)?|Teaser|Opening question|Lead-in)$", re.I)
 MAX_LABEL_CHARS = 60
 
 

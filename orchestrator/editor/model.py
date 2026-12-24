@@ -15,10 +15,12 @@ TITLE_MAX_S = 5.0       # Resolve's Text+ route cannot hold a title longer than 
 @dataclass(frozen=True)
 class EditorConfig:
     """Implementer's working defaults, NOT creator decisions or universal editing rules. Times are seconds."""
+    coverage: str = "brief"                 # "brief": the arc's ranges; "full": everything the creator says, in order
     force_cold_open: bool = False           # place the brief's grounded hook first even if the chosen arc does not
     # pauses
     pause_threshold_s: float = 1.0          # longer silences may be tightened when transcript AND audio agree
     kept_pause_s: float = 0.5               # what remains of a tightened pause
+    named_pause_kept_s: float = 0.8         # the same for a pause the brief wants kept "unless audio shows it is dead air"
     transcript_only_threshold_s: float | None = 2.5   # without audio data; None = never tighten on one source
     transcript_only_kept_s: float = 1.0
     word_handle_s: float = 0.15             # room left around words where a chosen range starts or ends
@@ -47,8 +49,12 @@ class EditorConfig:
     caption_max_s: float = 4.0
 
     def __post_init__(self) -> None:
+        if self.coverage not in ("brief", "full"):
+            raise ValueError("coverage must be 'brief' or 'full'")
         for f in dataclasses.fields(self):
             v = getattr(self, f.name)
+            if f.name == "coverage":
+                continue
             if f.name.endswith("_s"):
                 if v is None and f.name == "transcript_only_threshold_s":
                     continue
@@ -59,7 +65,7 @@ class EditorConfig:
                     raise ValueError(f"{f.name} must be true or false")
             elif isinstance(v, bool) or not isinstance(v, int):
                 raise ValueError(f"{f.name} must be an integer")
-        if self.kept_pause_s >= self.pause_threshold_s or (
+        if max(self.kept_pause_s, self.named_pause_kept_s) >= self.pause_threshold_s or (
                 self.transcript_only_threshold_s is not None
                 and self.transcript_only_kept_s >= self.transcript_only_threshold_s):
             raise ValueError("the kept pause must be shorter than the threshold that triggers tightening")
