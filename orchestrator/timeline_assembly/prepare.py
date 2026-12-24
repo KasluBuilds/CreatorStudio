@@ -81,6 +81,11 @@ def item_of(key: str) -> str:
     return where if where in ("timeline", "sources", "project") else f"{where}/{name}"
 
 
+def title_timeline(op: ops.PlaceTitle) -> str:
+    """The name the executor gives the nested timeline of this title. It refuses a name that exists."""
+    return f"Title {op.op_id}"[:100].replace(":", "-")
+
+
 def _transform(segment: Any) -> tuple[float, float, float]:
     t = segment.transform
     return (1.0, 0.0, 0.0) if t is None else (t.zoom_permille / 1000, float(t.pan_px), float(t.tilt_px))
