@@ -303,6 +303,9 @@ def _suspicious(segments: list[TranscriptSegment], quiet: list[tuple[float, floa
         if any(a <= s.start_s and s.end_s <= b for a, b in quiet):
             out.append(_warning("TEXT_IN_QUIET", s.start_s, s.end_s,
                                 "text where the level is quiet: possibly invented, or very quiet speech", s.text))
+        if re.fullmatch(r"\s*(?:\[[^\]]*\]|\([^)]*\)|♪[^♪]*♪?)\s*", s.text):
+            out.append(_warning("SOUND_LABEL", s.start_s, s.end_s,
+                                "a description of a sound (or an invented one), not spoken words", s.text))
     run = 1
     for prev, cur in zip(segments, segments[1:]):
         run = run + 1 if cur.text.strip() == prev.text.strip() else 1
