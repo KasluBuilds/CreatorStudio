@@ -126,6 +126,9 @@ Leases are not judged here (this file never reads the clock): run `cd orchestrat
 | `research_providers` | claude:repository-coordinator | ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's mission of 2026-12-24, which authorizes implementing the missing roadmap subsystems; Lukas may reassign it |
 | `asset_sources` | claude:repository-coordinator | ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's mission of 2026-12-24, which authorizes implementing the missing roadmap subsystems; Lukas may reassign it |
 | `production` | claude:repository-coordinator | ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's mission of 2026-12-24, which authorizes implementing the missing roadmap subsystems; Lukas may reassign it |
+| `source_reading` | claude:repository-coordinator | ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's continuation mission of 2026-12-24, which asks for this subsystem; Lukas may reassign it |
+| `outline` | claude:repository-coordinator | ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's continuation mission of 2026-12-24, which asks for this subsystem; Lukas may reassign it |
+| `creator_preferences` | claude:repository-coordinator | ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's continuation mission of 2026-12-24, which asks for this subsystem; Lukas may reassign it |
 
 Unresolved ownership: `creator_state`, `media_analysis`, `speaker_attribution`, `cross_package_tests`. Touching these needs an integration agreement (see PROJECT_OPERATING_PROTOCOL.md).
 
