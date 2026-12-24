@@ -68,3 +68,6 @@ uncommitted work. The latest log entry below says what comes next.
 - 20:06 **#285 merged: the production pipeline is on `main`.** Before it #281 (Supervisor worker cycle, after three review rounds) and #284 (Orbit).
   A dry run of the worker cycle on the real repository says "nothing to do", which is right: no task waits for assignment.
   Running: the acceptance tests on `main`. In review: #286 (disk space question, time per stage, four remarks). Next: status records (T-PRD-002), this record.
+- 20:10 **Acceptance on `main` (1b98ef1): all 9 end-to-end tests pass** with real ffmpeg on generated media, 3 min 16 s in three processes.
+- 20:16 The Resolve procedure was rehearsed without Resolve. Its first version would have stopped at a question for Lukas; the sentences and commands are
+  corrected, and the settings for the backend `resolve` give a valid plan. Resolve itself was not contacted. #286 and #287 (follow-ups) approved, merging.

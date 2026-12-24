@@ -2,6 +2,7 @@
 
 **Status: NOT RUN for the production pipeline.** `resolve_executor` alone passed 26 live checks on 2026-11-18 (evidence `E-RSV-LIVE-0001`).
 `timeline_assembly` and `production` with the backend `resolve` have only run against a fake Resolve. This test closes that gap.
+Rehearsed on 2026-12-24 up to the point where Resolve is needed: the commands of parts B and C ran with the backend `local` and gave the results of section 3.
 
 It uses generated media and new projects. It opens no existing project for editing and touches no footage. About 30 minutes; only one
 session may use Resolve at a time.
@@ -33,35 +34,27 @@ ffmpeg -hide_banner -v error -n -f lavfi -i "testsrc2=s=1280x720:r=25:d=24" -f l
 @"
 1
 00:00:00,000 --> 00:00:05,000
-This is the first generated sentence.
+Why does this short test recording exist at all?
 
 2
 00:00:06,000 --> 00:00:11,000
-This is the second generated sentence.
+It holds four generated sentences and nothing else.
 
 3
 00:00:14,000 --> 00:00:19,000
-This is the third generated sentence.
+Every sentence should still be complete in the edit.
 
 4
 00:00:20,000 --> 00:00:24,000
-This is the last generated sentence.
+And that is the whole story of the test.
 "@ | Set-Content -Encoding utf8 "$out\clip.srt"
 
 # C. the whole pipeline with Resolve as the editor
 $stamp = Get-Date -Format yyyyMMdd-HHmm
-'{"clip.mp4": "' + "$out\clip.srt".Replace('\', '/') + '"}' | Set-Content -Encoding utf8 "$out\transcripts.json"
 python -B -m production --root "$out\studio" start "$out\media" --project live --title "Live test" --no-run
-```
-
-Then write `$out\studio\Projects\live\production.json`:
-
-```json
-{"backend": "resolve", "resolve_project": "CS_LIVE_<stamp>", "resolve_create_project": true, "resolve_output_dir": "<out>/exports",
- "transcripts": {"clip.mp4": "<out>/clip.srt"}, "captions": true, "shorts": false}
-```
-
-```powershell
+@{ backend = "resolve"; resolve_project = "CS_LIVE_$stamp"; resolve_create_project = $true; resolve_output_dir = "$out\exports"
+   transcripts = @{ "clip.mp4" = "$out\clip.srt" }; captions = $true; shorts = $false } |
+  ConvertTo-Json | Set-Content -Encoding utf8 "$out\studio\Projects\live\production.json"
 python -B -m production --root "$out\studio" attribute live --all --by human:test
 python -B -m production --root "$out\studio" run live
 python -B -m production --root "$out\studio" status live
@@ -74,8 +67,8 @@ python -B -m production --root "$out\studio" status live
 | Part A: every check passed | `<run>/evidence.json` |
 | `resolve_assembly` is `completed`; read-back equals the plan | `Projects/live/resolve/`, the stage summary |
 | The new project exists, all others are unchanged | project list before and after (read only) |
-| The export passes quality control; captions are visible; no black frame | `Projects/live/qc/`, and a person watches the 20 seconds |
-| The pause at 11 s is shortened, no sentence is missing | `edit_plans/`, by ear |
+| The export passes quality control; captions are visible; no black frame | `Projects/live/qc/`, and a person watches the 22 seconds |
+| The pause at 11 s is shortened (length 21.9 s instead of 24), no sentence is missing | `REPORT.md`, by ear |
 | A second `run live` changes nothing | exit code 0, same file hashes |
 | The generated original is unchanged | completion stage |
 

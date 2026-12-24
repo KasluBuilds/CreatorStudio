@@ -29,11 +29,12 @@ Write down what must not be cut. Nobody else in the picture, no music, nothing p
 python -B -m creator_state incoming-inspect real-test-1          # changes nothing; look at frame rate, sound and warnings
 python -B -m production start ..\Incoming\real-test-1 --project real-test-1 --title "Real test 1" --no-run
 python -B -m production set real-test-1 language=hr captions=true whisper_model=<model file>
-python -B -m production run real-test-1 --until understand       # stop here: read the transcript first
+python -B -m production run real-test-1 --until understand       # recognises the words, then asks who speaks (exit code 2): read the transcript first
 python -B -m production attribute real-test-1 --all --by human:Lukas
 python -B -m production run real-test-1
 ```
 
+If the last command answers `STORY_NOT_PLANNABLE`, the message says how to mark the important moments; that is a normal question.
 Stop and report at any `VARIABLE_FRAME_RATE`, changed original or blocked stage. Do not work around it.
 
 ## 4. What is measured
@@ -47,7 +48,7 @@ Stop and report at any `VARIABLE_FRAME_RATE`, changed original or blocked stage.
 | Are captions right, readable and in time? | watch once with and once without sound |
 | Did quality control raise false alarms, or miss something you see? | each finding is marked right or wrong by a person |
 | Are the shorts understandable alone? | someone who has not seen the long video judges them |
-| How long did it take, how much disk space? | times in `logs/`, size of the project folder |
+| How long did it take, how much disk space? | times per stage in `REPORT.md`, size of the project folder |
 | Would you publish it? | yes, no, or "yes if ...": in your own words |
 
 ## 5. After it
@@ -58,5 +59,5 @@ Stop and report at any `VARIABLE_FRAME_RATE`, changed original or blocked stage.
 
 ## Known weak spots to look at
 
-Croatian recognition; one speaker is assumed unless stated; shorts are framed around the middle or a given position, not a detected face;
+Croatian recognition; one speaker is assumed unless stated; shorts are framed around the middle or a given position, not a detected face, or around the moving place when the camera stands still;
 a restart in the middle of a line is only suggested; quality control of a 10-minute 1080p video takes minutes.
