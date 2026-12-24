@@ -13,7 +13,7 @@ from typing import Any, Callable, Mapping
 from edit_plan import EditPlan, plan_hash
 
 from .correctors import Correction, Corrector, propose
-from .qc import run_qc
+from .qc import file_sha256, run_qc
 from .report import Issue, QCReport
 
 STOP_REASONS = ("passed", "no_safe_correction", "no_improvement", "max_rounds", "checks_incomplete")
@@ -43,7 +43,7 @@ class LoopResult:
     report: QCReport                         # its report
     rounds: tuple[Round, ...]
     stopped_because: str
-    render_is_current: bool                  # False when a later round wrote over the file `report` describes
+    render_is_current: bool                  # the file at the report's path is still the one it describes (sha256)
 
     @property
     def unresolved(self) -> tuple[Issue, ...]:
@@ -116,5 +116,6 @@ def revision_loop(plan: EditPlan, render: Callable[[EditPlan, int], str | os.Pat
             stopped = "max_rounds"
             break
         tried |= {c.fingerprint for c in applied}
-    current = all(r.render_path != best.render_path for r in rounds[best.number:]) if best.render_path else True
+    # read back, not inferred from the paths: a render that failed halfway may have overwritten the file as well
+    current = best.report.render_sha256 is not None and file_sha256(best.render_path) == best.report.render_sha256
     return LoopResult(best_plan, best.report, tuple(rounds), stopped, current)

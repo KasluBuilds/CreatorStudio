@@ -144,7 +144,7 @@ def av_length(ctx: Context) -> Outcome:
 
 
 # ---------------------------------------------------------------- intervals
-def _frames(ctx: Context, intervals: Iterable[Interval]) -> list[tuple[int, int]]:
+def frames_of(ctx: Context, intervals: Iterable[Interval]) -> list[tuple[int, int]]:
     rate, total = float(ctx.map.rate), ctx.map.total
     out = []
     for a, b in intervals:
@@ -215,7 +215,7 @@ def black_frames(ctx: Context) -> Outcome:
             return "planned dip to black", None
         sig = ctx.source_signal(r.top, x, y, "video")
         return _against_original(ctx, r.top, sig, sig.black if sig else (), x, y, "the picture is black")
-    found, explained = _split(ctx, _frames(ctx, ctx.signal.black), ctx.map.pictures, 1, judge)
+    found, explained = _split(ctx, frames_of(ctx, ctx.signal.black), ctx.map.pictures, 1, judge)
     return Outcome([ctx.issue("BLACK_UNPLANNED", "black_frames", why, frames=(a, b), segments=(s.segment.segment_id,),
                               confidence=c) for a, b, s, why, c in found], {"explained": explained})
 
@@ -229,10 +229,12 @@ def frozen_picture(ctx: Context) -> Outcome:
             return "the plan has no footage here", None
         if r.top.source.is_still:
             return "planned still image", None
-        # the original's own stop may be cut by the range, so half the length is enough to be detected there
-        sig = ctx.source_signal(r.top, x, y, "video", freeze_min_s=float((y - x) / ctx.map.rate) / 2)
+        # A review copy loses noise and tiny movements, so the original must move clearly for the copy to be wrong: it is
+        # averaged down and judged with a wider limit. Its own stop may be cut by the range: half the length is enough.
+        sig = ctx.source_signal(r.top, x, y, "video", freeze_min_s=float((y - x) / ctx.map.rate) / 2, small=True,
+                                freeze_noise=ctx.limits.freeze_original_noise)
         return _against_original(ctx, r.top, sig, sig.frozen if sig else (), x, y, "the picture does not move")
-    ranges = _subtract(_frames(ctx, ctx.signal.frozen), _frames(ctx, ctx.signal.black))
+    ranges = _subtract(frames_of(ctx, ctx.signal.frozen), frames_of(ctx, ctx.signal.black))
     found, explained = _split(ctx, ranges, ctx.map.pictures, least, judge)
     return Outcome([ctx.issue("FROZEN_UNPLANNED", "frozen_picture", why, frames=(a, b),
                               segments=(s.segment.segment_id,), confidence=c) for a, b, s, why, c in found],
@@ -258,6 +260,15 @@ def _words_at(ctx: Context, span: Span, x: int, y: int) -> bool | None:
     return any(e["text"].strip() and e["start_frame"] < b and a < e["end_frame"] for e in entries)
 
 
+def _outside(intervals: Iterable[Interval], length: float) -> list[Interval]:
+    out, at = [], 0.0
+    for a, b in intervals:
+        if a > at:
+            out.append((at, min(a, length)))
+        at = max(at, b)
+    return out + ([(at, length)] if at < length else [])
+
+
 def silence(ctx: Context) -> Outcome:
     sig, lim = _sound(ctx), ctx.limits
     least = max(1, math.floor(lim.silence_min_s * float(ctx.map.rate)))
@@ -265,13 +276,18 @@ def silence(ctx: Context) -> Outcome:
     def judge_one(span: Span, x: int, y: int):
         length = float((y - x) / ctx.map.rate)
         gain = span.segment.audio_gain_db or 0
-        src = ctx.source_signal(span, x, y, "audio", silence_dbfs=lim.silence_dbfs - gain, silence_min_s=length / 4)
+        src = ctx.source_signal(span, x, y, "audio", silence_min_s=0.05,
+                                silence_dbfs=lim.silence_dbfs + lim.original_sound_margin_db - gain)
         speech = span.segment.purpose == "dialogue"
         what = f"no sound above {lim.silence_dbfs:g} dBFS for {length:.2f} s"
         if src is not None:
-            if _covers(src.silent, 0.8 * length):
+            # any real sound in the original is lost, however short it is compared with the pause around it
+            heard = [(p, q) for p, q in _outside(src.silent, length) if q - p >= lim.original_sound_min_s]
+            if not heard:
                 return "the original is silent there too (a recorded pause)", None
-            return None, (span, f"{what}, but the original has sound there", 0.95)
+            t = float(x / ctx.map.rate)
+            return None, (span, f"{what}, but the original has sound there, from {t + heard[0][0]:.2f} s to "
+                                f"{t + heard[-1][1]:.2f} s in the file", 0.95)
         words = _words_at(ctx, span, x, y) if speech else None
         if words is False:
             return "the transcript has no words there (a recorded pause)", None
@@ -286,7 +302,7 @@ def silence(ctx: Context) -> Outcome:
                 return None, finding
             reasons.append(reason)
         return (reasons[0] if reasons else "the plan has no sound here"), None
-    found, explained = _split(ctx, _frames(ctx, sig.silent), ctx.map.sounds, least, judge)
+    found, explained = _split(ctx, frames_of(ctx, sig.silent), ctx.map.sounds, least, judge)
     return Outcome([ctx.issue("SILENCE_IN_DIALOGUE" if s.segment.purpose == "dialogue" else "SILENCE_UNPLANNED",
                               "silence", why, frames=(a, b), segments=(s.segment.segment_id,), confidence=c)
                     for a, b, s, why, c in found], {"explained": explained})

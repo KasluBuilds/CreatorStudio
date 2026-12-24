@@ -49,6 +49,14 @@ RULES: dict[str, Rule] = {
                             "check this segment's source range, track and transform, then render again"),
     "FROZEN_UNPLANNED": Rule("major", _PIC, "the planned footage moves",
                              "check this segment's source range, then render again"),
+    "PICTURE_NOT_AS_PLANNED": Rule("blocker", _PIC, "the planned source range is shown",
+                                   "check this segment's source, range, track and order, then render again"),
+    "PICTURE_IN_GAP": Rule("blocker", _PIC, "a black frame, the plan has no footage here", "render the plan again"),
+    "TEXT_NOT_VISIBLE": Rule("blocker", _CAP, "the planned caption or title is visible", "render again with the text"),
+    "SOUND_NOT_AS_PLANNED": Rule("blocker", _SND, "the planned source range is heard",
+                                 "check this segment's source, range, audio track and order, then render again"),
+    "SOUND_IN_GAP": Rule("blocker", _SND, "silence, the plan has no sound here", "render the plan again"),
+    "SOUND_SHIFTED": Rule("major", _SND, "sound at its planned time", "correct the offset, then render again"),
     "SILENCE_IN_DIALOGUE": Rule("blocker", _SND, "the recorded speech is heard",
                                 "check this segment's audio track and gain, then render again"),
     "SILENCE_UNPLANNED": Rule("major", _SND, "the planned sound is heard",
@@ -120,5 +128,10 @@ HUMAN_REVIEW: tuple[str, ...] = (
     "The creator's personality is intact.",
     "No essential content is cropped and important subjects are inside the safe area.",
     "Lips and sound are in sync (only the start and length of the streams are measured).",
+    "Every frame is the planned one: only 3 to 5 frames of each shot are compared with the original, at a coarse size, so a "
+    "short wrong insert, or another moment of a shot that hardly changes, is not noticed in the picture.",
+    "The words are the planned words: the sound is compared by its level over time, not understood. Speech lost under "
+    "music, or replaced by speech with the same rhythm, is not noticed.",
+    "Text on screen says what was planned (only that something is drawn at its place is measured).",
     "The rights stated in the plan are true (only that they are stated is checked).",
 )

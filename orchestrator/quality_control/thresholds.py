@@ -23,12 +23,16 @@ class QCThresholds:
     black_pixel_level: float = _d(0.10, "luminance (0-1) below which a pixel is dark")
     black_min_frames: int = _d(1, "one black frame at a cut is already a visible flash")
     freeze_noise: float = _d(0.001, "mean difference (0-1) below which two frames are the same picture")
+    freeze_original_noise: float = _d(0.004, "same for the original at 64x36: what stays below this is noise or a "
+                                             "movement a review copy may lose")
     freeze_min_s: float = _d(1.0, "shorter stops happen in normal footage")
     flash_shot_frames: int = _d(3, "a shot this short is seen as a glitch")
     short_shot_s: float = _d(0.4, "a shot this short can hardly be read")
     # sound
     silence_dbfs: float = _d(-60.0, "below this a finished mix has no sound at all")
-    silence_min_s: float = _d(0.5, "shorter silences are normal between words")
+    silence_min_s: float = _d(0.3, "a word fits in this; shorter silences are normal between words")
+    original_sound_margin_db: float = _d(6.0, "the original counts as sounding this far above the silence level")
+    original_sound_min_s: float = _d(0.1, "shorter sounds in a silent original are clicks or border rounding")
     clip_dbfs: float = _d(-0.5, "a clipped mix decodes to about this level after AAC encoding")
     true_peak_max_dbtp: float = _d(-1.0, "room for the platform's own re-encoding")
     loudness_min_lufs: float = _d(-20.0, "quieter than this sounds weak next to other videos")

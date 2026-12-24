@@ -64,6 +64,10 @@ class PlanMap:
                 track = seg.track_id if seg.media == "audio" else seg.audio_track_id
                 self.audio.append(Span(seg, src, tracks[track].index, seg.record_in, end))
         ends = {s.segment.segment_id: s.end for s in self.video}
+        # every frame that shows two pictures or a fade; the dips among them are dark
+        self.mixes = [(ends[t.from_segment_id] - (t.duration_frames - t.duration_frames // 2),
+                       ends[t.from_segment_id] + t.duration_frames // 2)
+                      for t in plan.transitions if t.kind != "cut" and t.from_segment_id in ends]
         self.dips = [(ends[t.from_segment_id] - (t.duration_frames - t.duration_frames // 2),
                       ends[t.from_segment_id] + t.duration_frames // 2)
                      for t in plan.transitions if t.kind == "dip_to_black" and t.from_segment_id in ends]

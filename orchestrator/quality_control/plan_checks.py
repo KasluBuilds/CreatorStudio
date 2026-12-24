@@ -120,12 +120,12 @@ def caption_timing(ctx: Context) -> Outcome:
     return out
 
 
-def _caption_em(ctx: Context) -> float:
+def caption_em(ctx: Context) -> float:
     t = ctx.plan.timeline
     return caption_size(t.width, t.height) * t.height
 
 
-def _lines(ctx: Context, text: str, em: float) -> tuple[int, int]:
+def text_lines(ctx: Context, text: str, em: float) -> tuple[int, int]:
     """(number of lines, letters in the longest one). The local renderer breaks lines itself, Resolve's Text+ shows
     them as written."""
     lim, t = ctx.limits, ctx.plan.timeline
@@ -142,7 +142,7 @@ def caption_lines(ctx: Context) -> Outcome:
     longest = lim.caption_line_chars_tall if _tall(ctx) else lim.caption_line_chars_wide
     most = lim.caption_max_lines_tall if _tall(ctx) else lim.caption_max_lines_wide
     for c in _captions(ctx):
-        count, width = _lines(ctx, c.text, _caption_em(ctx))
+        count, width = text_lines(ctx, c.text, caption_em(ctx))
         if ctx.backend != "local" and width > longest:
             out.issues.append(ctx.issue("CAPTION_LINE_LONG", "caption_lines", f"a line of {width} characters, default "
                                         f"limit {longest}", frames=_span(c), captions=(c.caption_id,)))
@@ -173,7 +173,7 @@ def safe_area(ctx: Context) -> Outcome:
     """Estimated: a plan has no text geometry, so the box comes from edit_plan's placement defaults and an average
     letter width."""
     lim, t = ctx.limits, ctx.plan.timeline
-    items = [(_span(c), c.text, caption_center(t.width, t.height), _caption_em(ctx), {"captions": (c.caption_id,)})
+    items = [(_span(c), c.text, caption_center(t.width, t.height), caption_em(ctx), {"captions": (c.caption_id,)})
              for c in ctx.plan.captions]
     items += [((a, b), s.title_text, TITLE_CENTERS[s.title_position], lim.title_size * min(t.width, t.height),
                {"segments": (s.segment_id,)})
@@ -183,7 +183,7 @@ def safe_area(ctx: Context) -> Outcome:
     side, top, bottom = lim.safe_margins_tall if _tall(ctx) else lim.safe_margins_wide
 
     def outside(text: str, center: tuple[float, float], em: float, margins: tuple[float, float, float]) -> str:
-        count, width = _lines(ctx, text, em)
+        count, width = text_lines(ctx, text, em)
         half_w = width * lim.text_char_width_em * em / t.width / 2
         half_h = count * lim.text_line_height_em * em / t.height / 2
         (cx, cy), (side, top, bottom) = center, margins
