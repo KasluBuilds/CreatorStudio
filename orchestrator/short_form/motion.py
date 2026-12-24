@@ -17,6 +17,9 @@ CAMERA = 0.45                # part of the picture that changes when the camera 
 LEAST = 0.0015               # part of the picture that has to move
 REACH = 0.32                 # width around one subject: about what a vertical cut of a 16:9 picture shows
 ONE_PLACE = 0.65             # part of the movement that has to lie within that width
+EDGE = 10                    # grey levels between neighbours: an edge of something
+SLIGHT = 3                   # grey levels an edge changes when the camera drifts slowly; camera noise is averaged out at this size
+STIRRED = 0.35               # part of the edges elsewhere that move when the camera does
 SAME = 0.07                  # positions this near to each other are one position
 
 
@@ -37,6 +40,21 @@ def _columns(before: bytes, after: bytes, rows: int) -> list[int] | None:
             changed += 1
     size = COLUMNS * rows
     return None if changed > CAMERA * size else out if changed >= LEAST * size else [0] * COLUMNS
+
+
+def _camera_moves(frames: Sequence[bytes], rows: int, centre: float) -> bool:
+    """True when edges away from the moving place move as well: a wall or a poster does not do that by itself."""
+    first, stirred, edges = frames[0], 0, 0
+    lo, hi = (centre - REACH / 2) * COLUMNS, (centre + REACH / 2) * COLUMNS
+    for i in range(COLUMNS * (rows - 1)):
+        x = i % COLUMNS
+        if lo <= x <= hi or x == COLUMNS - 1:
+            continue
+        if abs(first[i] - first[i + 1]) > EDGE or abs(first[i] - first[i + COLUMNS]) > EDGE:
+            edges += 1
+            here = [f[i] for f in frames]
+            stirred += max(here) - min(here) > SLIGHT
+    return edges >= 5 and stirred > STIRRED * edges
 
 
 def _place(columns: Sequence[int]) -> float | None:
@@ -66,10 +84,13 @@ def subject_hints(path: str, start_s: float, end_s: float, *, width: int, height
     per = round(WINDOW_S * FPS)
     found: list[float | None] = []
     for k in range(0, len(frames) - 1, per):
-        moves = [m for a, b in zip(frames[k:k + per], frames[k + 1:k + per + 1]) if (m := _columns(a, b, rows)) is not None]
-        found.append(_place([sum(c) for c in zip(*moves)]) if len(moves) * 2 >= min(per, len(frames) - 1 - k) else None)
-    # a single odd second (a wave, a bird) does not move the picture: the median of its neighbourhood counts
-    calm = [None if x is None else statistics.median([y for y in found[max(0, i - 2):i + 3] if y is not None]) for i, x in enumerate(found)]
+        part = frames[k:k + per + 1]
+        moves = [m for a, b in zip(part, part[1:]) if (m := _columns(a, b, rows)) is not None]
+        x = _place([sum(c) for c in zip(*moves)]) if len(moves) * 2 >= len(part) - 1 else None
+        found.append(None if x is None or _camera_moves(part, rows, x) else x)
+    # a single odd second (a wave, a bird) does not move the picture: the middle one of the places
+    # measured around it counts (never a mean of two, where nobody is)
+    calm = [None if x is None else statistics.median_low([y for y in found[max(0, i - 2):i + 3] if y is not None]) for i, x in enumerate(found)]
     parts: list[dict] = []
     for i, x in enumerate(calm):
         a, b = start_s + i * WINDOW_S, min(end_s, start_s + (i + 1) * WINDOW_S)
@@ -86,4 +107,4 @@ def subject_hints(path: str, start_s: float, end_s: float, *, width: int, height
     known = sum(x is not None for x in found)
     if known * 3 < len(found):                   # too little to speak for the whole range
         return []
-    return [{"start_s": round(p["start_s"], 3), "end_s": round(p["end_s"], 3), "x": round(statistics.median(p["xs"]), 3), "estimated": True} for p in parts]
+    return [{"start_s": round(p["start_s"], 3), "end_s": round(p["end_s"], 3), "x": round(statistics.median_low(p["xs"]), 3), "estimated": True} for p in parts]

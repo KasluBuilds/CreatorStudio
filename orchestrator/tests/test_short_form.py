@@ -676,6 +676,33 @@ class Motion(unittest.TestCase):
         self.assertEqual(motion.subject_hints("missing.mp4", 0, 5, width=1920, height=1080), [])
         self.assertEqual(motion.subject_hints("x.mp4", 5, 5, width=1920, height=1080), [])
 
+    def test_nobody_is_placed_between_two_places(self):
+        for n in (1, 2, 3):
+            for places in ([0.2] * n + [0.8] * 8, [0.2] * 8 + [0.8] * n):
+                for h in self.film(*places):
+                    self.assertTrue(min(abs(h["x"] - 0.2), abs(h["x"] - 0.8)) < 0.03, (places, h))
+
+    def scene(self, shake, gesture, drift=0.0):
+        """A dim figure at 0.22 and a poster with strong lines at 0.83, seen by a camera that shakes by `shake` columns."""
+        def decode(path, start_s, length_s, rows, timeout_s):
+            out = []
+            for n in range(8 * motion.FPS):
+                at = shake * (n % 3 - 1) + drift * n
+                fine = [90 + (80 if 0.76 <= x < 0.90 and int(x * 100) % 4 < 2 else 0) + (35 if 0.17 <= x < 0.27 else 0)
+                        + (gesture * (n % 2) if 0.20 <= x < 0.25 else 0) for x in ((i / 16 + at) / 64 for i in range(1024))]
+                out.append(bytes(int(sum(fine[c * 16:c * 16 + 16]) / 16) for c in range(64)) * rows)
+            return b"".join(out)
+        return motion.subject_hints("x.mp4", 0, 8, width=1920, height=1080, decode=decode)
+
+    def test_a_moving_camera_gives_no_answer(self):
+        """Seen in the review of pull request 280: a poster won against the person."""
+        still = self.scene(0, 60)
+        self.assertEqual(len(still), 1)
+        self.assertAlmostEqual(still[0]["x"], 0.22, delta=0.03)
+        for shake, gesture, drift in ((0.25, 0, 0), (0.5, 0, 0), (0.5, 60, 0), (1, 60, 0), (0, 0, 0.1), (0, 60, 0.1), (0, 0, 0.03)):
+            with self.subTest(shake=shake, gesture=gesture, drift=drift):
+                self.assertEqual([h for h in self.scene(shake, gesture, drift) if abs(h["x"] - 0.22) > 0.05], [])
+
     def test_an_estimate_is_flagged(self):
         for estimated in (True, False):
             piece = FR.Piece(0, 100, (FR.Hint(0, 100, F(1, 4), F(1, 5), F(3, 10), estimated),))
@@ -690,8 +717,13 @@ class Motion(unittest.TestCase):
             subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=gray:s=640x360:r=25:d=6,noise=alls=8:allf=t", "-f", "lavfi", "-i", "testsrc2=s=90x200:r=25:d=6", "-filter_complex",
                             "[0][1]overlay=x='430+20*sin(4*t)':y=120", "-pix_fmt", "yuv420p", "-c:v", "libx264", "-preset", "ultrafast", str(path)], check=True, timeout=60)
             got = motion.subject_hints(str(path), 1, 5, width=640, height=360)
+            shelf = Path(d) / "b.mp4"                       # a still picture with many edges behind the person, camera noise included
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "smptebars=s=640x360:r=25:d=6,noise=alls=12:allf=t", "-f", "lavfi", "-i", "testsrc2=s=90x200:r=25:d=6", "-filter_complex",
+                            "[0][1]overlay=x='430+20*sin(4*t)':y=120", "-pix_fmt", "yuv420p", "-c:v", "libx264", "-preset", "ultrafast", str(shelf)], check=True, timeout=60)
+            behind = motion.subject_hints(str(shelf), 1, 5, width=640, height=360)
         self.assertEqual(len(got), 1)
         self.assertAlmostEqual(got[0]["x"], 475 / 640, delta=0.05)
+        self.assertEqual([round(h["x"], 1) for h in behind], [0.7])
 
 
 @unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg is not installed")
