@@ -316,15 +316,17 @@ def _joined(placed: Sequence[Placed], cfg: EditorConfig) -> list[Placed]:
 
 def _lengthen(captions: list[Caption], end: int, cfg: EditorConfig, rate) -> list[Caption]:
     """A caption that is too short to read stays into the pause after its line. Where another caption follows at once, that one
-    starts a little later (at most LAG_S), as long as it keeps its own minimum."""
+    starts a little later (at most LAG_S), as long as it keeps LEAST_S itself."""
     want, lag = frames_of(cfg.caption_min_s, rate), frames_of(LAG_S, rate)
-    for k, c in enumerate(captions):
+    for k in range(len(captions) - 1, -1, -1):              # from the end: a follower first takes the room after itself
+        c = captions[k]
         after = captions[k + 1] if k + 1 < len(captions) else None
         room = after.record_in if after else end
         stop = min(c.record_in + want, room)
         missing = min(c.record_in + frames_of(LEAST_S, rate), end) - max(stop, c.record_in + c.duration_frames)
-        if after and missing > 0 and stop == room and after.duration_frames - min(missing, lag) >= want:
-            stop = room + min(missing, lag)
+        give = min(missing, lag, after.duration_frames - frames_of(LEAST_S, rate)) if after and stop == room else 0
+        if give > 0:
+            stop = room + give
             captions[k + 1] = replace(after, record_in=stop, duration_frames=after.duration_frames - (stop - room))
         if stop > c.record_in + c.duration_frames:
             captions[k] = replace(c, duration_frames=stop - c.record_in)
