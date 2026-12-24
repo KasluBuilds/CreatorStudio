@@ -12,6 +12,8 @@ From `orchestrator/`:
 
 ```
 python -B -m transcription_engines transcribe talk.wav --model <folder>/ggml-small.bin --language hr --out <folder>
+python -B -m transcription_engines engines jarvis.engine.json
+python -B -m transcription_engines transcribe talk.wav --engine jarvis.engine.json --language hr --out <folder>
 python -B -m transcription_engines import captions.srt --duration 312.4 --language hr --out <folder>
 python -B -m transcription_engines evaluate --reference truth.srt --hypothesis base=<file> --hypothesis small=<file> --json result.json
 ```
@@ -22,6 +24,8 @@ python -B -m transcription_engines evaluate --reference truth.srt --hypothesis b
 ```python
 FfmpegWhisperProvider(model_path, language="auto", *, max_chunk_s=28.0, isolate_quiet_s=3.0, use_gpu=False,
                       chunk_timeout_s=900.0, ffmpeg=None, runner=default_runner)     # .last_run after each transcribe
+ExternalProvider(load_engine_file(path))             # an engine of another project: see ENGINE_PROTOCOL.md
+discover(engines) -> [what each can do now]          choose(engines, language) -> (engine, reasons others were passed over)
 transcribe_wav(provider, wav_path, media_id, *, language=None) -> Transcript         # outside a video project
 import_transcript(path, media_id, duration_s=None, language=None, *, fmt=None) -> Transcript
 export_transcript(transcript, path) -> Path                                          # .srt or .vtt
