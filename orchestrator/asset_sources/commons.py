@@ -33,6 +33,9 @@ _FILETYPE = {MediaType.VIDEO: "video", MediaType.IMAGE: "bitmap", MediaType.AUDI
 _MIMES = {m: t - {"image/gif"} for m, t in DEFAULT_CONTENT_TYPES.items()}      # an animated gif is not a still
 _META = ("LicenseShortName", "LicenseUrl", "License", "UsageTerms", "Artist", "Attribution", "AttributionRequired",
          "Credit", "ObjectName", "ImageDescription", "NonFree", "Restrictions")
+# Seen live: "voir ci-dessous / see below" in the author field. A pointer or "own work" credits nobody.
+_NO_AUTHOR = re.compile(r"^\W*(?:unknown|anonymous|n/?a|own work)\b|\b(?:see|voir|siehe|vidi)\s+(?:below|above|description|"
+                        r"ci-dessous|unten|beschreibung|ispod|opis)", re.I)
 _CC_PATH = re.compile(r"/(?:licenses/(by(?:-sa|-nd|-nc|-nc-sa|-nc-nd)?)/(\d\.\d)|publicdomain/(zero)/1\.0)"
                       r"(?:/|/deed(?:\.[A-Za-z-]+)?|/legalcode(?:\.[A-Za-z-]+)?)?")
 _CC_NAME = re.compile(r"CC-(BY(?:-SA|-ND|-NC|-NC-SA|-NC-ND)?)-(\d\.\d)")
@@ -156,8 +159,8 @@ def parse_search_response(body: bytes, media_type: MediaType,
     if not isinstance(data, dict):
         raise ProviderError("BAD_RESPONSE: not an object")
     if "error" in data:
-        err = data["error"]
-        raise ProviderError(f"API_ERROR: {html_text(err.get('code') if isinstance(err, dict) else '', 60) or 'unknown'}")
+        err = data["error"] if isinstance(data["error"], dict) else {}
+        raise ProviderError(f"API_ERROR: {html_text(err.get('code'), 60) or 'unknown'}: {html_text(err.get('info'), 160)}")
     if "query" not in data:
         return [], {}, []                                                    # how the API says "no hits"
     pages = data["query"].get("pages") if isinstance(data["query"], dict) else None
@@ -187,7 +190,7 @@ def parse_search_response(body: bytes, media_type: MediaType,
         meta = {k: html_text(raw[k].get("value")) for k in _META if isinstance(raw.get(k), dict)}
         licence, why = read_licence(meta)
         author = meta.get("Attribution") or meta.get("Artist", "")
-        if len(author) > 300 or author.lower() in ("unknown", "unknown author", "anonymous"):
+        if len(author) > 300 or _NO_AUTHOR.search(author):
             author = ""                                                      # nobody to credit: CC BY is then held
         page_url = page_url if len(page_url) <= 400 else f"https://{API_HOST}/?curid={pageid}"
         credit = ""
