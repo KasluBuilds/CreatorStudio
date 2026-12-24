@@ -70,6 +70,16 @@ class LearningTests(Base):
             self.remark(p, "pauses", "more", 0.1)
         self.assertEqual((self.get("short_length").value, self.get("pauses").value), (90.0, 0.25))
 
+    def test_a_limit_never_turns_a_wish_around(self):
+        for p in "abc":
+            self.remark(p, "short_length", "more", 120)
+            self.remark(p, "pauses", "less", 0.1)
+            self.remark(p, "broll_gap", "right", 40)
+        for aspect in ("short_length", "pauses", "broll_gap"):
+            self.assertEqual((self.get(aspect).state, self.get(aspect).value), ("out_of_reach", None))
+        out, changes, left = apply(preferences(self.store.valid()), {"shorts": {"max_duration_s": 120}})
+        self.assertEqual((out, changes), ({"shorts": {"max_duration_s": 120}}, []))
+
     def test_spelling_does_not_make_three_projects(self):
         for p in ("my-video", "My-video", "my-video "):
             self.remark(p, "titles", "off", True)

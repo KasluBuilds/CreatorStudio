@@ -19,6 +19,7 @@ python -B -m creator_preferences --store FOLDER show [--project my-video]
 | `learned` | remarks from at least 3 projects fit one value, and 75 % of all votes do | yes |
 | `mixed` | the feedback disagrees; both sides are listed | no: ask |
 | `too_little` | fewer projects | no |
+| `out_of_reach` | the wish lies outside the limits, for example longer than the longest short | no: set it by hand |
 
 - One vote per project, its newest remark; people are not kept apart, so on one project the last word counts. Upper and lower case do not make two projects. A remark asks for one step from the value the judged video had, so learning stops where the creator is content.
 - An accepted video without a remark counts half and can never make a rule. A rejected one alone teaches nothing; ask what was wrong.

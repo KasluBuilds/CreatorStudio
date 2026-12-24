@@ -16,7 +16,7 @@ ACCEPTED = 0.5                  # an accepted edit without a remark says less th
 @dataclass(frozen=True)
 class Preference:
     aspect: str
-    state: str                  # instructed | learned | mixed (feedback disagrees) | too_little
+    state: str                  # instructed | learned | mixed (feedback disagrees) | too_little | out_of_reach
     value: Any                  # None unless instructed or learned
     because: tuple[str, ...]    # ids of the feedback behind it
     against: tuple[str, ...]
@@ -31,15 +31,19 @@ def _wanted(a: Aspect, e: Mapping) -> Any:
     """The value a remark asks for: one step from what the judged video had."""
     if a.switch:
         return {"on": True, "off": False}.get(e.get("says"), e["used"])
-    return a.limit(e["used"] + {"less": -a.step, "more": a.step}.get(e.get("says"), 0))
+    used, says = e["used"], e.get("says", "right")
+    value = a.limit(used + {"less": -a.step, "more": a.step}.get(says, 0))
+    # a video outside the limits: coming back inside is fine when it is the way that was asked for, never against it
+    against = {"less": value > used, "more": value < used, "right": value != a.limit(used) or not a.low <= used <= a.high}[says]
+    return used if against else value
 
 
 def _fits(a: Aspect, e: Mapping, value: Any) -> bool:
     if a.switch:
         return _wanted(a, e) == value
     says, used = e.get("says", "right"), e["used"]
-    at_limit = _wanted(a, e) == a.limit(used)                       # asked for less at the lowest value there is
-    return {"less": value < used or (at_limit and value == a.limit(used)), "more": value > used or (at_limit and value == a.limit(used)),
+    at_limit = _wanted(a, e) == used                       # asked for less at the lowest value there is
+    return {"less": value < used or (at_limit and value == used), "more": value > used or (at_limit and value == used),
             "right": abs(value - used) <= a.step / 2 + 1e-9}[says]
 
 
@@ -74,6 +78,8 @@ def _one(a: Aspect, entries: Sequence[Mapping], project: str | None) -> Preferen
         return Preference(a.key, "mixed", None, because, against, f"the feedback disagrees ({count}); say what holds in general, or per project")
     if len([v for v in remarks if _fits(a, v, value)]) < PROJECTS:
         return Preference(a.key, "too_little", None, because, against, f"remarks on {len(remarks)} project(s); a general rule needs {PROJECTS}")
+    if not a.switch and not a.low <= value <= a.high:
+        return Preference(a.key, "out_of_reach", None, because, against, f"the wish lies outside what may be set ({a.low:g} to {a.high:g}); set it for the project by hand")
     return Preference(a.key, "learned", value, because, against, count)
 
 
