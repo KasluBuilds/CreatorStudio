@@ -58,7 +58,7 @@ plan so far, drops a set that did not improve the report, and never applies the 
 
 ## OBSERVED
 * `cd orchestrator && python -B -I -m unittest discover -s tests -p test_quality_control.py` (Windows 11, Python 3.14, ffmpeg
-  9.0.1): 52 tests OK. The time depends on the machine's load (138 s and 196 s with other work running). 19 of them use real files made
+  9.0.1): 55 tests OK. The time depends on the machine's load (138 s and 196 s with other work running). 19 of them use real files made
   with ffmpeg and find: another recording, wrong ranges, swapped segments, missing b-roll and caption, a filled gap, a nearly
   black section, sound replaced by noise, sound of another range, sound 0.2 s late, black, frozen and silent parts, words lost
   inside a recorded pause, wrong shape, size, rate and length, missing audio, truncated and unreadable files, clipping. Without a
@@ -83,7 +83,8 @@ frame rate files, NTSC rates in a real file.
   `SILENCE_IN_DIALOGUE`, and a vignette with sharpening gives `PICTURE_NOT_AS_PLANNED` (correlation about 0.8). A person has to
   judge those.
 * A tiny movement that stops in the render is not reported as frozen (it cannot be told from a review copy's loss of detail).
-* Content comparison starts one ffmpeg process per compared frame and per 10 s of planned sound; time for long videos was not measured.
+* Content comparison starts one ffmpeg process per compared frame and per 10 s of planned sound; a 3-minute 1080p video with 60 captions took 95 s (OBSERVED once,
+  synthetic noise); a 10-minute one was not measured with this version.
 * Thresholds are not calibrated; confidence values are judgements of the method, not probabilities.
 * Speech lost under music is not silence and is not found. Speech intelligibility and lip sync are not measured.
 * Start and end of a frozen range are a few frames off, because encoders keep refining a stopped picture. Detector times have six

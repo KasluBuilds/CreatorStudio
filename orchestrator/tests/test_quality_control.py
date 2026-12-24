@@ -20,6 +20,7 @@ from edit_plan import (SCHEMA_VERSION, Caption, EditPlan, ExportTarget, PlanMeta
 from quality_control import qc as qc_module
 from quality_control import (CHECKS, HUMAN_REVIEW, RULES, QCThresholds, extract_frames, media, render_markdown,
                              revision_loop, run_qc)
+from quality_control import content_checks
 from quality_control.content_checks import compare_cells, compare_levels
 from quality_control.correctors import CORRECTORS, Correction, propose, spoken_content
 from quality_control.plan_map import PlanMap
@@ -525,6 +526,15 @@ class RealMediaTests(unittest.TestCase):
         cls.ff("-f", "lavfi", "-i", video, "-f", "lavfi", "-i", audio, "-pix_fmt", "yuv420p", "-c:v", "libx264",
                "-preset", "ultrafast", "-c:a", "aac", "-shortest", path)
         return path
+
+    def test_more_than_a_hundred_chosen_frames(self):
+        """ffmpeg refuses a sum of 101 terms, so every video with more than 100 captions could never pass."""
+        for chosen in ([], [7], list(range(0, 150)), [*range(0, 150, 3), *range(1000, 4000)]):
+            with self.subTest(chosen=len(chosen)):
+                graph = f"[0:V:0]select='{content_checks.frame_choice(chosen or [0])}',scale=2:2,format=gray[o]"
+                want = sum(n < 150 for n in chosen or [0])
+                self.assertEqual(len(media.decode_raw(str(self.src), graph, "rawvideo")), 4 * want)
+        self.assertEqual(content_checks.frame_choice([]), "0")
 
     @staticmethod
     def entry(sid, path, **kw):
