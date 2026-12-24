@@ -271,7 +271,7 @@ class QueryTests(unittest.TestCase):
         for text, code in (("mail ana@example.org", "QUERY_PRIVATE"), ("C:\\Users\\x", "QUERY_PRIVATE"),
                            ("d:/work/x", "QUERY_PRIVATE"), ("see https://example.org", "QUERY_PRIVATE"),
                            ("/home/x", "QUERY_PRIVATE"), ("cut from vlog_01.MP4", "QUERY_PRIVATE"),
-                           ("sk-abcdefghijklmnop", "QUERY_PRIVATE"), ("?!", "QUERY_EMPTY"), (None, "QUERY_INVALID")):
+                           ("sk-" + "abcdefghijklmnop", "QUERY_PRIVATE"), ("?!", "QUERY_EMPTY"), (None, "QUERY_INVALID")):
             with self.subTest(text=text), self.assertRaises(QueryRejected) as e:
                 query_words(text)
             self.assertEqual(e.exception.code, code)
