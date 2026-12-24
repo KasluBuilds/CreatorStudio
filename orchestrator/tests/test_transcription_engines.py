@@ -1,0 +1,460 @@
+"""Tests for transcription_engines (T-TRN-001). No model file, network or real footage; ffmpeg is faked except for one
+class that checks the installed build when it is there."""
+
+import contextlib
+import io
+import json
+import math
+import random
+import shutil
+import struct
+import sys
+import tempfile
+import unittest
+import wave
+from array import array
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from media_analysis.audio_analysis import analyze_wav
+from media_analysis.models import CapabilityError, MediaAnalysisError, MediaRef
+from media_analysis.transcription import (Transcript, TranscriptionProvider, TranscriptionRequest, load_transcript,
+                                          run_transcription, save_transcript)
+from transcription_engines import (EngineError, FfmpegWhisperProvider, RunResult, default_runner, evaluate,
+                                   export_transcript, format_table, import_transcript, plan_chunks, to_srt, to_vtt,
+                                   transcribe_wav)
+from transcription_engines.__main__ import main
+from transcription_engines.ffmpeg_whisper import escape_filter_value, parse_output
+
+RATE = 8000
+
+
+def write_wav(path, parts):
+    """parts: (seconds, loud). A loud part is a tone, a quiet one is silence."""
+    pcm = array("h")
+    for seconds, loud in parts:
+        pcm.extend(int(9000 * math.sin(i * 0.3)) if loud else 0 for i in range(int(seconds * RATE)))
+    with wave.open(str(path), "wb") as w:
+        w.setparams((1, 2, RATE, 0, "NONE", ""))
+        w.writeframes(pcm.tobytes())
+    return path
+
+
+def write_model(path, vocab=51865, body=b"weights"):
+    path.write_bytes(struct.pack("<II", 0x67676D6C, vocab) + body)
+    return path
+
+
+class Seg:
+    def __init__(self, start_s, end_s, text):
+        self.start_s, self.end_s, self.text = start_s, end_s, text
+
+
+class FakeFfmpeg:
+    """Answers like the real filter. `reply(start_s, duration_s) -> [(start_ms, end_ms, text)]`."""
+
+    def __init__(self, reply=None, *, has_filter=True, returncode=0, log="", stdout=None, processed=None):
+        self.reply = reply or (lambda s, d: [(0, int(d * 1000), f"text from {s:.0f}")])
+        self.has_filter, self.returncode, self.log, self.stdout = has_filter, returncode, log, stdout
+        self.processed, self.calls = processed, []
+
+    def __call__(self, argv, timeout_s):
+        assert isinstance(argv, list) and all(isinstance(a, str) for a in argv) and timeout_s > 0
+        if "-version" in argv:
+            return RunResult(0, b"ffmpeg version 9.0-test Copyright", b"")
+        if "-h" in argv:
+            return RunResult(0, b"whisper AVOptions:" if self.has_filter else b"Unknown filter 'whisper'.", b"")
+        self.calls.append(argv)
+        start, duration = float(argv[argv.index("-ss") + 1]), float(argv[argv.index("-t") + 1])
+        out = self.stdout
+        if out is None:
+            out = "".join(json.dumps({"start": a, "end": b, "text": t}, ensure_ascii=False) + "\n"
+                          for a, b, t in self.reply(start, duration)).encode("utf-8")
+        n = int((duration if self.processed is None else self.processed) * 16000)
+        log = f"[w @ 0] run transcription at 0 ms, {n}/{n} samples ({duration:.2f} seconds)...\n{self.log}"
+        return RunResult(self.returncode, out, log.encode("utf-8"), 200 * 2**20)
+
+
+class TempCase(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+
+    def assertCode(self, code, fn, *args, **kw):
+        with self.assertRaises(EngineError) as cm:
+            fn(*args, **kw)
+        self.assertEqual(cm.exception.code, code, str(cm.exception))
+        return str(cm.exception)
+
+    def file(self, name, content):
+        p = self.dir / name
+        p.write_bytes(content if isinstance(content, bytes) else content.encode("utf-8"))
+        return p
+
+
+class TestChunks(TempCase):
+    def plan(self, parts, **kw):
+        a = analyze_wav(write_wav(self.dir / "a.wav", parts), "m1")
+        chunks = plan_chunks(a, **kw)
+        self.assertEqual(chunks[0].start_s, 0.0)
+        self.assertAlmostEqual(chunks[-1].end_s, a.duration_s, places=3)
+        for x, y in zip(chunks, chunks[1:]):
+            self.assertEqual(x.end_s, y.start_s)                     # nothing left out, nothing twice
+        return chunks
+
+    def test_cuts_in_the_longest_pause(self):
+        chunks = self.plan([(6, 1), (0.5, 0), (2, 1), (1, 0), (6, 1)], max_chunk_s=10.0)
+        self.assertEqual([c.end_cut for c in chunks], ["pause", "end"])
+        self.assertAlmostEqual(chunks[0].end_s, 9.0, delta=0.15)
+
+    def test_no_pause_is_reported_as_forced(self):
+        chunks = self.plan([(23, 1)], max_chunk_s=10.0)
+        self.assertEqual([c.end_cut for c in chunks[:-1]], ["forced"] * (len(chunks) - 1))
+        self.assertTrue(all(1.0 <= c.duration_s <= 10.0 for c in chunks))
+
+    def test_long_pause_is_isolated_not_dropped(self):
+        chunks = self.plan([(3, 1), (5, 0), (3, 1)])
+        self.assertEqual([c.kind for c in chunks], ["speech_possible", "long_quiet", "speech_possible"])
+        self.assertGreater(chunks[0].end_s, 3.0)                     # the soft end of the speech stays with it
+        self.assertEqual(len(self.plan([(3, 1), (5, 0), (3, 1)], isolate_quiet_s=None)), 1)
+
+    def test_edges_silence_and_settings(self):
+        self.assertEqual([c.kind for c in self.plan([(4, 0), (3, 1), (4, 0)])],
+                         ["long_quiet", "speech_possible", "long_quiet"])
+        self.assertTrue(all(c.duration_s <= 28 for c in self.plan([(60, 0)])))
+        a = analyze_wav(write_wav(self.dir / "b.wav", [(1, 1)]), "m1")
+        self.assertCode("BAD_SETTING", plan_chunks, a, 40)
+        self.assertCode("BAD_SETTING", plan_chunks, a, 20, 0.1)
+
+
+class TestProvider(TempCase):
+    def setUp(self):
+        super().setUp()
+        self.model = write_model(self.dir / "ggml-test.bin")
+        self.wav = write_wav(self.dir / "talk.wav", [(3, 1), (5, 0), (3, 1)])
+
+    def provider(self, fake=None, language="hr", model=None, **kw):
+        return FfmpegWhisperProvider(model or self.model, language, ffmpeg="ffmpeg", runner=fake or FakeFfmpeg(), **kw)
+
+    def run_it(self, fake=None, language="hr", request_language=None, **kw):
+        p = self.provider(fake, language, **kw)
+        ref = MediaRef("vid1", str(self.wav), duration_s=11.0)
+        return p, run_transcription(p, TranscriptionRequest(ref, str(self.wav), request_language))
+
+    def test_result_is_validated_unverified_and_on_the_recording_timeline(self):
+        text = '  Šta\u0107 je "ovo", ovaj, ovaj\\?'                 # decomposed or odd text must survive as it is
+        fake = FakeFfmpeg(lambda s, d: [] if s and s < 5 else [(500, 1500, text)])
+        p, t = self.run_it(fake)
+        self.assertIsInstance(p, TranscriptionProvider)
+        self.assertEqual([s.text for s in t.segments], [text, text])
+        self.assertAlmostEqual(t.segments[1].start_s, 7.7 + 0.5, places=3)
+        self.assertEqual((t.verification, t.word_timestamps), ("unverified", "none"))
+        self.assertIsNone(t.segments[0].words)
+        self.assertIsNone(t.segments[0].language)                     # our own hint is not an engine finding
+        self.assertIn("ggml-test.bin+sha256-", t.provenance.version)
+        self.assertNotIn(str(self.dir), json.dumps(t.to_dict()))
+        self.assertEqual(len(p.last_run["chunks"]), 3)
+        self.assertEqual(p.last_run["peak_memory_bytes"], 200 * 2**20)
+
+    def test_command_line_is_safe_and_covers_the_audio(self):
+        fake = FakeFfmpeg()
+        self.run_it(fake)
+        argv = fake.calls[0]
+        graph = argv[argv.index("-af") + 1]
+        self.assertIn(":language=hr:", graph)
+        self.assertIn("destination=-", graph)
+        self.assertNotIn("translate", graph)
+        total = sum(float(a[a.index("-t") + 1]) for a in fake.calls)
+        self.assertAlmostEqual(total, 11.0, places=2)
+
+    def test_escaping(self):
+        self.assertEqual(escape_filter_value("C:/a b/x.bin"), "C\\\\:/a b/x.bin")
+        self.assertEqual(escape_filter_value("a'[1],b;c"), "a\\\\\\'\\[1\\]\\,b\\;c")
+
+    def test_unavailable_reasons_are_specific(self):
+        cases = {"MODEL_MISSING": dict(model=self.dir / "none.bin"),
+                 "MODEL_INVALID": dict(model=self.file("junk.bin", b"not a model at all")),
+                 "FILTER_MISSING": dict(fake=FakeFfmpeg(has_filter=False)),
+                 "LANGUAGE_UNSUPPORTED": dict(model=write_model(self.dir / "en.bin", 51864))}
+        for code, kw in cases.items():
+            with self.subTest(code):
+                p = self.provider(**kw)
+                self.assertFalse(p.capabilities().available)
+                self.assertIn(code, p.capabilities().reason)
+                with self.assertRaisesRegex(CapabilityError, code):
+                    run_transcription(p, TranscriptionRequest(MediaRef("v", "x"), str(self.wav)))
+                if code in ("MODEL_MISSING", "FILTER_MISSING"):
+                    self.assertIn(code, p.version)                    # the pipeline reads the version first
+                self.assertCode(code, transcribe_wav, p, self.wav, "v")
+
+    def test_language_is_checked_because_the_filter_does_not(self):
+        self.assertCode("LANGUAGE_UNSUPPORTED", self.provider, language="xx")
+        with self.assertRaisesRegex(CapabilityError, "xx"):
+            self.run_it(language="auto", request_language="xx")
+        fake = FakeFfmpeg()
+        self.run_it(fake, language="auto", request_language="hr-HR")
+        self.assertIn(":language=hr:", " ".join(fake.calls[0]))
+
+    def test_detected_language_is_recorded_only_in_auto_mode(self):
+        fake = FakeFfmpeg(log="[w @ 0] whisper_full_with_state: auto-detected language: hr (p = 0.75)")
+        _, t = self.run_it(fake, language="auto")
+        self.assertEqual((t.segments[0].language, t.segments[0].language_confidence), ("hr", 0.75))
+
+    def test_engine_failures(self):
+        cases = [("ENGINE_FAILED", dict(returncode=1, log="[x @ 0] Error: boom")),
+                 ("MODEL_LOAD_FAILED", dict(returncode=1, log="[x @ 0] Failed to initialize whisper context from model: "
+                                                              "C:/Users/someone/m.bin")),
+                 ("ENGINE_FAILED", dict(log="[w @ 0] Failed to process audio with whisper.cpp")),
+                 ("AUDIO_NOT_PROCESSED", dict(processed=1.0)),
+                 ("EMPTY_OUTPUT", dict(stdout=b"")),
+                 ("ENGINE_BAD_OUTPUT", dict(stdout=b"garbage\n")),
+                 ("ENGINE_BAD_OUTPUT", dict(stdout=b'{"start":0,"end":100,"text":"\xff"}\n')),
+                 ("ENGINE_BAD_OUTPUT", dict(stdout=b'{"start":900,"end":100,"text":"a"}\n')),
+                 ("ENGINE_BAD_OUTPUT", dict(stdout=b'{"start":0.5,"end":100,"text":"a"}\n'))]
+        for code, kw in cases:
+            with self.subTest(code=code, **kw):
+                message = self.assertCode(code, self.run_it, FakeFfmpeg(**kw))
+                self.assertNotIn("someone", message)
+
+    def test_spoken_words_in_the_log_are_not_errors(self):
+        fake = FakeFfmpeg(log='[w @ 0]   [0-900]: "it failed to process audio, unknown language"')
+        self.assertEqual(len(self.run_it(fake)[1].segments), 3)
+
+    def test_unescaped_quotes_in_filter_output(self):
+        self.assertEqual(parse_output('{"start":0,"end":10,"text":"she said "hi" to me"}\n'),
+                         [(0, 10, 'she said "hi" to me')])
+
+    def test_suspicious_places_are_marked_and_kept(self):
+        fake = FakeFfmpeg(lambda s, d: [(0, 90000, "Hvala na gledanju.")])
+        p, t = self.run_it(fake)
+        codes = [w["code"] for w in p.last_run["warnings"]]
+        for code in ("TIME_CLAMPED", "TEXT_IN_QUIET", "REPEATED_TEXT"):
+            self.assertIn(code, codes)
+        self.assertEqual(len(t.segments), 3)
+        self.assertLessEqual(t.segments[-1].end_s, 11.0)
+
+    def test_settings_in_the_provenance_cannot_lie(self):
+        p = self.provider()
+        t = transcribe_wav(p, self.wav, "vid1")
+        self.assertEqual(t.provenance.settings["model_file"], "ggml-test.bin")
+        self.assertEqual(len(t.provenance.settings["model_sha256"]), 64)
+        self.assertCode("BAD_SETTING", p.transcribe,
+                        TranscriptionRequest(MediaRef("v", "x"), str(self.wav), None, {"beam_size": 5}))
+
+    def test_two_models_never_share_a_transcript_id(self):
+        other = write_model(self.dir / "ggml-other.bin", body=b"different")
+        self.assertNotEqual(self.run_it()[1].transcript_id, self.run_it(model=other)[1].transcript_id)
+
+    def test_bad_audio(self):
+        p = self.provider()
+        self.assertCode("AUDIO_MISSING", transcribe_wav, p, self.dir / "none.wav", "v")
+        self.assertCode("AUDIO_INVALID", transcribe_wav, p, self.file("x.wav", "not audio"), "v")
+        self.assertCode("AUDIO_TOO_SHORT", transcribe_wav, p, write_wav(self.dir / "s.wav", [(0.1, 1)]), "v")
+
+    def test_default_runner(self):
+        r = default_runner([sys.executable, "-c", "print('ok')"], 60)
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, b"ok"))
+        self.assertCode("ENGINE_TIMEOUT", default_runner, [sys.executable, "-c", "import time; time.sleep(30)"], 0.5)
+        self.assertCode("FFMPEG_NOT_STARTED", default_runner, [str(self.dir / "no-such-program")], 5)
+
+
+SRT = "1\n00:00:01,000 --> 00:00:02,500\nŠto će ovaj, ovaj kaj?\ndrugi red \n\n2\n00:00:03,000 --> 00:00:04,000\nBu, bu.\n"
+
+
+class TestImport(TempCase):
+    def load(self, name, content, **kw):
+        return import_transcript(self.file(name, content), "vid1", **kw)
+
+    def test_srt_text_is_exact(self):
+        for encoded in (SRT.encode("utf-8"), SRT.encode("utf-8-sig"), SRT.replace("\n", "\r\n").encode("utf-8")):
+            t = self.load("a.srt", encoded, duration_s=10, language="hr")
+            self.assertEqual([s.text for s in t.segments], ["Što će ovaj, ovaj kaj?\ndrugi red ", "Bu, bu."])
+            self.assertEqual((t.segments[0].start_s, t.segments[0].end_s), (1.0, 2.5))
+        self.assertEqual((t.verification, t.requested_language, t.segments[0].language), ("unverified", "hr", None))
+        self.assertIn("imported, unverified", t.provenance.notes)
+        self.assertEqual(Transcript.from_dict(json.loads(json.dumps(t.to_dict()))), t)
+
+    def test_unicode_form_is_kept_and_reported(self):
+        t = self.load("a.srt", "1\n00:00:01,000 --> 00:00:02,000\nc\u030covjek\u2028x\n")
+        self.assertEqual(t.segments[0].text, "c\u030covjek\u2028x")
+        self.assertIn("decomposed", t.provenance.notes)
+
+    def test_encodings_other_than_utf8_are_refused(self):
+        self.assertCode("IMPORT_ENCODING", self.load, "a.srt", SRT.encode("cp1250"))
+        self.assertCode("IMPORT_ENCODING", self.load, "b.srt", SRT.encode("utf-16"))
+        self.assertCode("IMPORT_ENCODING", self.load, "c.srt", SRT.encode("utf-16-le"))
+
+    def test_bad_times_refuse_the_file_and_name_every_problem(self):
+        bad = ("1\n00:00:05,000 --> 00:00:04,000\na\n\n2\n00:00:99,000 --> 00:01:00,000\nb\n\n"
+               "3\n00:00:06,000 --> 00:09:00,000\nc\n\nno timing here\n")
+        message = self.assertCode("IMPORT_MALFORMED", self.load, "a.srt", bad, duration_s=20)
+        for part in ("line 1", "line 5", "line 9", "line 13"):
+            self.assertIn(part, message)
+        self.assertCode("IMPORT_MALFORMED", self.load, "b.srt",
+                        "1\n00:00:05,000 --> 00:00:06,000\na\n\n2\n00:00:01,000 --> 00:00:02,000\nb\n")
+        self.assertCode("IMPORT_EMPTY", self.load, "c.srt", "\n")
+
+    def test_overlap_zero_length_and_empty_cues_are_reported(self):
+        t = self.load("a.srt", "1\n00:00:01,000 --> 00:00:03,000\na\n\n2\n00:00:02,000 --> 00:00:02,000\nb\n\n"
+                               "3\n00:00:04,000 --> 00:00:05,000\n\n")
+        self.assertEqual(len(t.segments), 2)
+        for word in ("overlaps", "no duration", "empty cue"):
+            self.assertIn(word, t.provenance.notes)
+
+    def test_vtt(self):
+        t = self.load("a.vtt", "WEBVTT - title\nKind: captions\n\nNOTE\nnot speech\n\nSTYLE\n::cue { color: red }\n\nintro\n"
+                               "00:01.000 --> 00:02.000 align:start\n<v Ana>Rock &amp; roll <i>a &lt; b</i>\n\n"
+                               "01:00:03.000 --> 01:00:04.000\ndva\n")
+        self.assertEqual([s.text for s in t.segments], ["Rock & roll a < b", "dva"])
+        self.assertEqual(t.segments[1].start_s, 3603.0)
+        self.assertIn("markup removed", t.provenance.notes)
+        self.assertCode("IMPORT_MALFORMED", self.load, "b.vtt", "00:01.000 --> 00:02.000\nx\n")
+        self.assertCode("IMPORT_UNSUPPORTED", self.load, "c.vtt",
+                        "WEBVTT\nX-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:900000\n\n00:01.000 --> 00:02.000\nx\n")
+        self.assertCode("IMPORT_MALFORMED", self.load, "d.vtt", "WEBVTT\n00:01.000 --> 00:02.000\nx\n")
+
+    def test_json_shapes(self):
+        cpp = {"result": {"language": "hr"}, "transcription": [{"offsets": {"from": 1000, "to": 2000}, "text": " Kaj"}]}
+        openai = {"language": "hr", "segments": [
+            {"start": 1.0, "end": 2.0, "text": " Kaj", "words": [{"word": " Kaj", "start": 1.0, "end": 2.0,
+                                                                  "probability": 0.5}]},
+            {"start": 2.0, "end": 3.0, "text": " je", "words": [{"word": " je", "start": 9.0, "end": 9.5}]}]}
+        lines = '{"start":1000,"end":2000,"text":" Kaj"}\n{"start":2000,"end":2500,"text":"je"}\n'
+        for name, content in (("a.json", json.dumps(cpp)), ("b.json", json.dumps(openai)), ("c.json", lines)):
+            t = self.load(name, content, duration_s=5)
+            self.assertEqual((t.segments[0].start_s, t.segments[0].end_s, t.segments[0].text), (1.0, 2.0, " Kaj"))
+        t = import_transcript(self.dir / "b.json", "vid1")
+        self.assertEqual((t.word_timestamps, t.segments[0].language), ("engine", "hr"))
+        self.assertIsNone(t.segments[1].words)
+        self.assertIn("word times were dropped", t.provenance.notes)
+
+    def test_hostile_json(self):
+        for content in ("{", "[]", "[" * 100000, '{"segments": 5}', '{"segments":[{"start":true,"end":1,"text":"a"}]}',
+                        '{"segments":[{"start":0,"end":1e999,"text":"a"}]}', '{"segments":[{"start":0,"end":NaN,"text":"a"}]}',
+                        '{"segments":[{"start":-1,"end":1,"text":"a"}]}', '{"segments":[7]}', '[1,2]', '"x"',
+                        '{"segments":[{"start":0,"end":1' + "0" * 400 + ',"text":"a"}]}',
+                        '{"transcription":[{"offsets":[1],"text":"a"}]}'):
+            with self.subTest(content[:50]), self.assertRaises(EngineError):
+                self.load("a.json", content)
+
+    def test_bad_arguments(self):
+        self.assertCode("IMPORT_UNSUPPORTED", self.load, "a.txt", "x")
+        self.assertCode("IMPORT_UNREADABLE", import_transcript, self.dir / "none.srt", "v")
+        self.assertCode("BAD_SETTING", self.load, "a.srt", SRT, language="croatian!")
+        self.assertCode("BAD_SETTING", self.load, "a.srt", SRT, duration_s=float("nan"))
+
+    def test_export_round_trip(self):
+        t = self.load("a.srt", SRT.replace("Bu, bu.", "a < b & c --> <i>d</i>"))
+        for name in ("out.srt", "out.vtt"):
+            back = import_transcript(export_transcript(t, self.dir / name), "vid1")
+            self.assertEqual([(s.start_s, s.end_s, s.text) for s in back.segments],
+                             [(s.start_s, s.end_s, s.text) for s in t.segments])
+        self.assertIn("unverified", to_vtt(t))
+        self.assertTrue(to_srt(t).startswith("1\n00:00:01,000 --> 00:00:02,500\n"))
+        self.assertCode("EXPORT_EXISTS", export_transcript, t, self.dir / "out.srt")
+        self.assertCode("EXPORT_UNSUPPORTED", export_transcript, t, self.dir / "out.txt")
+
+
+class TestEvaluate(TempCase):
+    def test_counts(self):
+        ref = [Seg(1, 3, "Um, što je to? Ja ja idem."), Seg(10, 12, "Čista riječ, dvije ptice")]
+        hyp = [Seg(1.2, 3, "sto je to ja idem"), Seg(5, 7, "Thanks for watching!"), Seg(10.5, 12.5, "Čista riječ tri ptice")]
+        r = evaluate(ref, hyp, audio_s=20, runtime_s=5, peak_memory_bytes=2**20)
+        self.assertEqual(r.reference_words, 11)
+        self.assertEqual(r.substituted, (("što", "sto"), ("dvije", "tri")))
+        self.assertEqual(sorted(r.dropped), ["ja", "um"])
+        self.assertEqual(r.added, ("thanks", "for", "watching"))
+        self.assertEqual(r.word_error_rate, round(7 / 11, 4))
+        self.assertEqual((r.fillers_lost, r.repetitions_lost), (("um",), ("ja ja",)))
+        self.assertEqual((r.diacritic_words_spoken, r.diacritics_lost), (3, (("što", "sto"),)))
+        self.assertEqual([d["text"] for d in r.invented_in_silence], ["Thanks for watching!"])
+        self.assertEqual(r.reference_silence_s, 1 + 7 + 8)
+        self.assertEqual((r.start_drift.count, r.start_drift.median_s), (1, 0.5))
+        self.assertEqual((r.end_drift.count, r.end_drift.median_s), (2, 0.25))
+        self.assertEqual((r.real_time_factor, r.peak_memory_mb), (0.25, 1.0))
+        json.dumps(r.to_dict())
+        self.assertIn("što -> sto", format_table([r, r]))
+
+    def test_perfect_and_empty(self):
+        ref = [Seg(0, 1, "Đak ide."), Seg(1, 2, "“Dobro”, reče.")]
+        self.assertEqual(evaluate(ref, ref).word_error_rate, 0)
+        self.assertEqual(evaluate(ref, []).word_error_rate, 1.0)
+        self.assertEqual(evaluate(ref, [Seg(0, 1, "dak ide"), Seg(1, 2, "dobro reče")]).diacritics_lost, (("đak", "dak"),))
+        self.assertCode("EMPTY_REFERENCE", evaluate, [], ref)
+        long = [Seg(0, 1, "a " * 7000)]
+        self.assertCode("SAMPLE_TOO_LONG", evaluate, long, long)
+
+    def test_word_error_rate_equals_the_edit_distance(self):
+        def distance(a, b):
+            row = list(range(len(b) + 1))
+            for i, x in enumerate(a, 1):
+                diag, row[0] = row[0], i
+                for j, y in enumerate(b, 1):
+                    diag, row[j] = row[j], min(diag + (x != y), row[j] + 1, row[j - 1] + 1)
+            return row[-1]
+        rng = random.Random(1)
+        for _ in range(60):
+            a = [rng.choice("abc") for _ in range(rng.randint(1, 12))]
+            b = [rng.choice("abc") for _ in range(rng.randint(0, 12))]
+            r = evaluate([Seg(0, 1, " ".join(a))], [Seg(0, 1, " ".join(b))])
+            self.assertEqual(len(r.substituted) + len(r.dropped) + len(r.added), distance(a, b))
+            self.assertEqual(r.hypothesis_words, len(b))
+
+    def test_growing_drift_is_visible(self):
+        ref = [Seg(10 * i, 10 * i + 2, f"word{i} x{i}") for i in range(30)]
+        hyp = [Seg(s.start_s * 1.01, s.end_s * 1.01, s.text) for s in ref]
+        r = evaluate(ref, hyp)
+        self.assertGreater(r.drift_last_third.median_s, r.drift_first_third.median_s + 1)
+
+
+class TestCommandLine(TempCase):
+    def cli(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = main([str(a) for a in argv])
+        return code, out.getvalue(), err.getvalue()
+
+    def test_import_then_evaluate(self):
+        source = self.file("ref.srt", SRT)
+        code, _, err = self.cli("import", source, "--out", self.dir / "o", "--language", "hr", "--duration", 10)
+        self.assertEqual(code, 0, err)
+        saved = next((self.dir / "o").glob("*.transcript.json"))
+        self.assertEqual(load_transcript(saved).media_id, "ref")
+        Path(str(saved).replace(".transcript.json", ".run.json")).write_text(
+            json.dumps({"audio_s": 10, "runtime_s": 5, "peak_memory_bytes": 2**20}), encoding="utf-8")
+        report = self.dir / "r.json"
+        code, out, err = self.cli("evaluate", "--reference", source, "--hypothesis", f"same={saved}", "--json", report)
+        self.assertEqual(code, 0, err)
+        self.assertIn("0.500", out)
+        self.assertEqual(json.loads(report.read_text(encoding="utf-8"))["results"][0]["word_error_rate"], 0)
+        self.assertEqual(self.cli("import", source, "--out", self.dir / "o", "--language", "hr", "--duration", 10)[0], 1)
+
+    def test_errors_are_coded_not_tracebacks(self):
+        wav = write_wav(self.dir / "a.wav", [(1, 1)])
+        self.assertIn("MODEL_MISSING", self.cli("transcribe", wav, "--model", self.dir / "no.bin", "--out", self.dir)[2])
+        broken = self.file("x.transcript.json", '{"schema": "media_analysis.transcript/1"}')
+        self.assertIn("BAD_TRANSCRIPT_FILE", self.cli("evaluate", "--reference", broken, "--hypothesis", "a=b.srt")[2])
+        self.assertIn("BAD_SETTING", self.cli("evaluate", "--reference", self.file("r.srt", SRT), "--hypothesis", "b")[2])
+
+
+@unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg is not installed")
+class TestInstalledFfmpeg(TempCase):
+    """What can be checked without a model: the real build is recognised and a broken model fails with its reason."""
+
+    def test_real_build(self):
+        folder = self.dir / "it's [a], b;c"
+        folder.mkdir()
+        model = write_model(folder / "ggml x.bin", body=bytes(400))                    # right header, no weights
+        wav = write_wav(self.dir / "a.wav", [(1, 1)])
+        p = FfmpegWhisperProvider(model, "en")
+        if "FILTER_MISSING" in (p.capabilities().reason or ""):
+            self.skipTest("this ffmpeg has no whisper filter")
+        self.assertTrue(p.capabilities().available, p.capabilities().reason)
+        message = self.assertCode("MODEL_LOAD_FAILED", transcribe_wav, p, wav, "v")
+        self.assertNotIn("failed to open", message)                   # the escaped path did reach whisper.cpp
+
+
+if __name__ == "__main__":
+    unittest.main()
