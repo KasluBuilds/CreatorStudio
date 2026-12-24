@@ -7,6 +7,7 @@ Status: implemented and tested on synthetic media. NOT TESTED on real footage or
 | File | Job |
 |---|---|
 | `runner.py` | order, lock, resuming, turning every outcome into recorded state |
+| `changes.py` | reopens stages whose settings changed, moves outdated deliverables to `superseded/` |
 | `stages.py` | one handler per stage; calls the packages and returns the files it wrote |
 | `material.py` | the project's data in the form the planner and the editor need |
 | `config.py` | `production.json`, strictly checked |

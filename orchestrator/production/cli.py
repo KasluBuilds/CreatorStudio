@@ -139,7 +139,7 @@ def main(argv=None, out=None, services=None) -> int:
             return _print(run(project, services=services, until=a.until), project, out)
         if a.cmd == "set":
             save(project.dir, _settings(a.pairs, load(project.dir)))
-            print("saved. A finished stage keeps its result; reopen it (creator_state reopen-stage) to apply the change there.", file=out)
+            print("saved. The next run does the finished stages that read a changed setting again.", file=out)
             return 0
         if a.cmd == "attribute":
             names = attribute(project, a.by, names=a.file, start_s=a.start, end_s=a.end, identity="other" if a.other else "creator")
