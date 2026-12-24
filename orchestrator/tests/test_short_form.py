@@ -1,0 +1,504 @@
+"""Short-form derivation tests (T-SFE-001). Synthetic transcripts through the real CreativeDirector; no real footage.
+
+Run from orchestrator/:  python -B -I -m unittest discover -s tests -p test_short_form.py
+"""
+import copy
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from dataclasses import replace
+from fractions import Fraction as F
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from creative_director import Annotation, CallbackAnnotation, CreativeDirector, Material, Segment
+from edit_plan import EditPlan, validate_plan
+from short_form import DEFAULT_PLATFORMS, REELS, SHORTS, TIKTOK, Limit, ShortsConfig, derive_shorts
+from short_form import captions as C
+from short_form import framing as FR
+from short_form.selection import Entry, promotional_allowance, sentence_state
+from resolve_executor.timebase import parse_rate
+
+FPS = 25
+VERTICAL = (1080, 1920)
+
+# Two self-contained stories (question -> reveal -> reaction) with unrelated talk between them.
+STORY = [
+    (0, 4, "Welcome back to the workshop."),
+    (10, 14, "Why does the humidity drop every single night?"),
+    (15, 20, "The fan was blowing dry air straight into the chamber."),
+    (20.5, 24, "I blamed the sensor for a whole week!"),
+    (40, 44, "Now we clean the workbench."),
+    (60, 64, "Can a wooden hinge survive one hundred openings?"),
+    (65, 70, "This hinge broke after exactly twelve openings."),
+    (70.5, 74, "Glue alone never holds end grain."),
+    (90, 95, "Thanks for watching until the end."),
+]
+
+
+def seg(row, sid="v1", speaker="creator", v="reviewed"):
+    a, b, text = row
+    return Segment.make(sid, a, b, text, v, speaker)
+
+
+def note(row, kind, conf=0.8, sid="v1"):
+    return Annotation(sid, row[0], row[1], kind, "judged on synthetic text", conf, "human:t")
+
+
+def call(setup, payoff, sid="v1"):
+    return CallbackAnnotation((sid, *setup[:2]), (sid, *payoff[:2]), "the question is answered", 0.7, "human:t")
+
+
+def make_brief(rows=STORY, pairs=((1, 2), (5, 6)), extra=(), speakers=None, v="reviewed", project="demo"):
+    segs = [seg(r, speaker=(speakers or {}).get(i, "creator"), v=v) for i, r in enumerate(rows)]
+    ann = [note(rows[b], "reveal") for _, b in pairs] + list(extra)
+    return CreativeDirector().plan(Material.build(segs, creator_speakers=["creator"], annotations=ann, project_id=project,
+                                                  callback_annotations=[call(rows[a], rows[b]) for a, b in pairs]))
+
+
+def make_transcript(rows=STORY, sid="v1"):
+    return {sid: [{"start_frame": int(a * FPS), "end_frame": int(b * FPS), "text": t} for a, b, t in rows]}
+
+
+def make_inventory(sid="v1", size=(1920, 1080), seconds=300, **kw):
+    s = {"source_id": sid, "path": f"C:\\Synth\\{sid}.mp4", "frame_rate": {"num": FPS, "den": 1},
+         "duration_frames": seconds * FPS, "content_hash": "a" * 64, "origin": "creator_recording",
+         "has_video": True, "has_audio": True}
+    if size:
+        s["width"], s["height"] = size
+    return {"sources": [{**s, **kw}]}
+
+
+def run(rows=STORY, *, brief=None, inventory=None, transcript=None, cfg=ShortsConfig(), hints=None, backend="local", **kw):
+    return derive_shorts(brief if brief is not None else make_brief(rows, **kw), inventory or make_inventory(),
+                         transcript if transcript is not None else make_transcript(rows), config=cfg, subject_hints=hints,
+                         backend=backend)
+
+
+def codes(result):
+    return {r.concept_id: r.codes() for r in result.rejected}
+
+
+def edited(change, **kw):
+    """The director's brief as a dict with one change (what another planner or a human edit could deliver)."""
+    b = json.loads(json.dumps(make_brief(**kw).to_dict()))
+    change(b)
+    return b
+
+
+class EndToEnd(unittest.TestCase):
+    def test_two_independent_vertical_plans(self):
+        for backend in ("local", "resolve"):
+            r = run(backend=backend)
+            self.assertEqual((len(r.shorts), r.problems, r.rejected), (2, (), ()))
+            for s in r.shorts:
+                self.assertEqual((s.plan.timeline.width, s.plan.timeline.height), VERTICAL)
+                self.assertTrue(validate_plan(s.plan, transcript=make_transcript(), backend=backend).ok)
+                self.assertEqual([v.platform for v in s.platforms], ["tiktok", "reels", "shorts"])
+                self.assertIsNotNone(s.checks["hook"]["moment_id"])
+                self.assertIsNotNone(s.checks["payoff"]["moment_id"])
+                self.assertEqual(s.checks["sentence_complete"]["state"], "complete")
+                self.assertTrue(s.checks["backends"]["resolve"]["ok"], s.checks["backends"])
+                self.assertIn("FRAMING_UNCHECKED", s.flags())
+
+    def test_result_is_json_and_plans_reload(self):
+        r = run()
+        data = json.loads(json.dumps(r.to_dict()))
+        self.assertEqual(EditPlan.from_dict(data["shorts"][0]["plan"]), r.shorts[0].plan)
+
+    def test_brief_object_and_dict_give_the_same_result(self):
+        b = make_brief()
+        self.assertEqual(run(brief=b).to_dict(), run(brief=json.loads(json.dumps(b.to_dict()))).to_dict())
+
+    def test_handles_stop_at_neighbouring_speech(self):
+        # speech ends 2 frames before the hook and starts 3 frames after the reaction; the wished handles are 2 and 6
+        rows = [(0, 9.96, "Something else first."), STORY[1], STORY[2], STORY[3], (24.12, 30, "Another topic starts.")]
+        s = run(rows, pairs=((1, 2),)).shorts[0].plan.segments[0]
+        self.assertEqual((s.source_in, s.source_out), (249, 603))
+        s = run(pairs=((1, 2),)).shorts[0].plan.segments[0]
+        self.assertEqual((s.source_in, s.source_out), (250 - 2, 600 + 6))
+
+    def test_unreviewed_transcript_is_flagged(self):
+        s = run(v="unverified").shorts[0]
+        self.assertFalse(s.checks["transcript"]["reviewed"])
+        self.assertIn("TRANSCRIPT_NOT_REVIEWED", s.flags())
+
+    def test_exports_need_the_allowlist(self):
+        cfg = ShortsConfig(export_directory="C:\\SynthOut")
+        self.assertEqual(set(sum(codes(run(cfg=cfg)).values(), [])), {"PLAN_INVALID"})
+        r = run(cfg=replace(cfg, export_allowlist=("C:\\SynthOut",)))
+        self.assertEqual([e.file_name for e in r.shorts[0].plan.exports],
+                         [v.file_name for v in r.shorts[0].platforms])
+
+    def test_title_only_when_configured_and_labelled(self):
+        self.assertFalse([s for s in run().shorts[0].plan.segments if s.purpose == "title"])
+        s = run(cfg=ShortsConfig(hook_title=True)).shorts[0]
+        title = [x for x in s.plan.segments if x.purpose == "title"][0]
+        self.assertEqual((title.speaker, title.title_position), ("none", "upper_third"))
+        self.assertIn("not the creator's words", title.rationale.text)
+        self.assertIn("TITLE_IS_A_LABEL", s.flags())
+
+
+class Rejections(unittest.TestCase):
+    def one(self, code, result):
+        self.assertEqual(result.shorts, ())
+        self.assertIn(code, sum(codes(result).values(), []))
+
+    def test_context_dependency(self):
+        rows = [(10, 14, "And why does it drop every night?"), *STORY[2:4]]
+        self.one("CONTEXT_DEPENDENCY", run(rows, pairs=((0, 1),)))
+
+    def test_context_found_in_the_transcript_even_if_the_brief_missed_it(self):
+        rows = [(10, 14, "They drop every night, right?"), *STORY[2:4]]
+        b = make_brief(rows, pairs=((0, 1),)).to_dict()
+        b["short_concepts"][0]["standalone"].update(context_assessment="none_detected", issues=[])
+        self.one("CONTEXT_DEPENDENCY", run(rows, brief=b))
+
+    def test_unknown_context_is_a_flag_not_a_pass(self):
+        r = run(brief=edited(lambda b: [c["standalone"].update(context_assessment="unknown") for c in b["short_concepts"]]))
+        self.assertIn("CONTEXT_UNKNOWN", r.shorts[0].flags())
+        self.assertLess(r.shorts[0].checks["score"]["total"], run().shorts[0].checks["score"]["total"])
+
+    def test_no_payoff(self):
+        self.one("NO_PAYOFF", run(STORY[1:4], pairs=()))         # a question with an answer nobody marked
+
+    def test_no_hook(self):
+        rows = [STORY[0], *STORY[2:4]]
+        extra = [note(rows[1], "reveal")]
+        self.one("NO_HOOK", run(rows, pairs=(), extra=extra))
+        r = run(rows, pairs=(), extra=extra, cfg=ShortsConfig(require_hook=False))
+        self.assertIn("NO_HOOK", r.shorts[0].flags())
+
+    def test_too_short_and_too_long(self):
+        self.one("TOO_SHORT", run(cfg=ShortsConfig(min_duration_s=20)))
+        rows = [STORY[1], (30, 90, "A long explanation that takes a full minute."), (120, 126, "The humidity finally holds.")]
+        self.one("TOO_LONG", run(rows, pairs=((0, 2),)))
+
+    def test_speech_of_someone_else(self):
+        self.one("NOT_CREATOR_SPEECH", run(pairs=((1, 2),), speakers={2: "guest"}))
+        # the reaction after the reveal is no moment of its own: only the brief's warning text tells who speaks
+        self.one("NOT_CREATOR_SPEECH", run(pairs=((1, 2),), speakers={3: "guest"}))
+        self.one("NOT_CREATOR_SPEECH", run(pairs=((1, 2),), speakers={3: None}))
+
+    def test_sentence_cut(self):
+        rows = [STORY[1], STORY[2], (20.5, 24, "I blamed the sensor for a"), (24.1, 26, "whole week.")]
+        self.one("SENTENCE_CUT", run(rows, pairs=((0, 1),)))
+        rows = [(8, 9.9, "Tell me honestly,"), (10, 14, "why does the humidity drop?"), *STORY[2:4]]
+        self.one("SENTENCE_CUT", run(rows, pairs=((1, 2),)))
+
+    def test_range_inside_a_transcript_segment(self):
+        t = make_transcript()
+        t["v1"][1]["start_frame"] -= 20
+        self.assertIn("SENTENCE_CUT", sum(codes(run(transcript=t)).values(), []))
+
+    def test_other_transcript_version(self):
+        t = make_transcript()
+        t["v1"][2]["text"] = "Completely different words were said here."
+        self.assertIn("TRANSCRIPT_MISMATCH", sum(codes(run(transcript=t)).values(), []))
+
+    def test_missing_size_is_refused(self):
+        r = run(inventory=make_inventory(size=None))
+        self.assertEqual([p.code for p in r.problems], ["SOURCE_SIZE_MISSING"])
+        self.one("SOURCE_UNAVAILABLE", r)
+
+    def test_only_creator_recordings(self):
+        for change in ({"origin": "generated_speech"}, {"has_audio": False}, {"is_still": True}):
+            self.one("SOURCE_UNAVAILABLE", run(inventory=make_inventory(**change)))
+
+
+class Sentences(unittest.TestCase):
+    def state(self, *rows, first=1, last=1):
+        return sentence_state([Entry(int(a * FPS), int(b * FPS), t) for a, b, t in rows], first, last, parse_rate(FPS))
+
+    def test_states(self):
+        a, z = (0, 1, "First one."), (9, 10, "Last.")
+        self.assertEqual(self.state(a, (2, 3, "Whole one."), z), ("complete", "complete"))
+        self.assertEqual(self.state(a, (2, 3, "Rekao je \u201edo\u0111i\u201c."), z), ("complete", "complete"))
+        self.assertEqual(self.state(a, (2, 3, "It works! [laughs]"), z), ("complete", "complete"))
+        self.assertEqual(self.state(a, (2, 3, "Trailing off..."), z), ("complete", "unknown"))
+        self.assertEqual(self.state(a, (2, 3, "no full stop"), z), ("complete", "unknown"))        # long pause follows
+        self.assertEqual(self.state(a, (2, 3, "cut here"), (3.1, 4, "goes on."), z), ("complete", "cut"))
+        self.assertEqual(self.state((0, 1, "no marks"), (2, 3, "at all"), (4, 5, "anywhere")), ("unknown", "unknown"))
+
+
+class AgainstEachOther(unittest.TestCase):
+    def test_same_footage_is_used_once(self):
+        def twice(b):
+            c = copy.deepcopy(b["short_concepts"][0])
+            c.update(concept_id="scX", confidence=0.01)
+            b["short_concepts"].append(c)
+        r = run(brief=edited(twice))
+        self.assertEqual(len(r.shorts), 2)
+        self.assertEqual(codes(r), {"scX": ["DUPLICATE"]})
+
+    def test_same_words_in_another_take(self):
+        shift = [(a + 100, b + 100, t) for a, b, t in STORY[1:4]]
+        rows = STORY[1:4] + shift
+        r = run(rows, pairs=((0, 1), (3, 4)))
+        self.assertEqual((len(r.shorts), sum(codes(r).values(), [])), (1, ["DUPLICATE"]))
+
+    def test_limit_keeps_the_best(self):
+        r = run(cfg=ShortsConfig(max_shorts=1))
+        self.assertEqual(sum(codes(r).values(), []), ["LOWER_RANKED"])
+
+    def test_promotional_shorts_are_a_minority_and_never_forced(self):
+        def promote(ids):
+            return edited(lambda b: [c.update(promotes_long_form=True) for c in b["short_concepts"] if c["concept_id"] in ids])
+        self.assertFalse(any(s.checks["promotes_long_form"] for s in run().shorts))
+        r = run(brief=promote({"sc1"}))
+        self.assertEqual((len(r.shorts), codes(r)), (1, {"sc1": ["PROMOTIONAL_LIMIT"]}))
+        self.assertEqual(run(brief=promote({"sc1", "sc2"})).shorts, ())
+        self.assertEqual([promotional_allowance(n, 0.34) for n in (0, 1, 2, 4)], [0, 0, 1, 2])
+        self.assertEqual(promotional_allowance(9, 0.0), 0)
+
+    def test_several_ranges_keep_source_order_and_mark_the_jump(self):
+        def join(b):
+            c, other = b["short_concepts"]
+            c["ranges"] += other["ranges"]
+            c["moment_ids"] += other["moment_ids"]
+            c["duration_s"] = sum(r["end_s"] - r["start_s"] for r in c["ranges"])
+            b["short_concepts"] = [c]
+        b = edited(join)
+        s = run(brief=b).shorts[0]
+        self.assertEqual([x.source_in for x in s.plan.segments], [248, 1498])
+        self.assertEqual(s.checks["jumps"][0]["speech_segments_left_out"], 1)
+        self.assertIn("JUMP", s.flags())
+        self.assertEqual([m.frame for m in s.plan.markers if m.name == "Jump"], [s.plan.segments[1].record_in])
+        b["short_concepts"][0]["ranges"].reverse()
+        self.assertEqual([p.code for p in run(brief=b).problems], ["BRIEF_INVALID"])
+
+    def test_ranges_of_two_recordings_are_not_joined(self):
+        rows2 = [(1, 4, "Second camera talks here."), (5, 9, "It ends well.")]
+        segs = [seg(r) for r in STORY] + [seg(r, "v2") for r in rows2]
+        b = CreativeDirector().plan(Material.build(
+            segs, creator_speakers=["creator"], annotations=[note(STORY[2], "reveal")],
+            callback_annotations=[call(STORY[1], STORY[2])])).to_dict()
+        b = json.loads(json.dumps(b))
+        c = b["short_concepts"][0]
+        c["ranges"].append({**c["ranges"][0], "source_id": "v2", "start_s": 1.0, "end_s": 4.0, "segment_ids": ["v2@1.000-4.000"]})
+        c["duration_s"] += 3
+        self.assertIn("SEVERAL_SOURCES", sum(codes(run(brief=b)).values(), []))
+
+
+class Platforms(unittest.TestCase):
+    def test_every_value_has_a_source_and_a_date(self):
+        for p in DEFAULT_PLATFORMS:
+            for limit in (p.size, p.min_duration_s, p.max_duration_s, p.frame_rate_range, p.safe_insets):
+                self.assertRegex(limit.checked, r"^\d{4}-\d\d-\d\d$")
+                self.assertEqual(limit.confirmed, limit.source.startswith("https://"), (p.key, limit))
+
+    def test_limits_are_data(self):
+        tight = replace(REELS, max_duration_s=Limit(10.0, False, "test"))
+        slow = replace(SHORTS, frame_rate_range=Limit((30, 60), False, "test"))
+        s = run(cfg=ShortsConfig(platforms=(TIKTOK, tight, slow))).shorts[0]
+        self.assertEqual([v.platform for v in s.platforms], ["tiktok"])
+        self.assertEqual({k: v[0]["code"] for k, v in s.checks["platforms_excluded"].items()},
+                         {"reels": "TOO_LONG", "shorts": "FRAME_RATE"})
+        r = run(cfg=ShortsConfig(platforms=(tight,)))
+        self.assertEqual(set(sum(codes(r).values(), [])), {"NO_PLATFORM"})
+
+    def test_caution_for_long_youtube_shorts(self):
+        rows = [STORY[1], (15, 70, "A long but complete explanation."), (71, 75, "The humidity finally holds.")]
+        s = run(rows, pairs=((0, 2),)).shorts[0]
+        self.assertEqual({v.platform: bool(v.cautions) for v in s.platforms}, {"tiktok": False, "reels": False, "shorts": True})
+
+    def test_safe_area_is_measured_against_the_profile(self):
+        free = Limit(replace(TIKTOK.safe_insets.value, top=0, right=0, bottom=0, left=0), False, "test")
+        low = Limit(replace(free.value, bottom=1000), False, "test")
+        s = run(cfg=ShortsConfig(platforms=(replace(TIKTOK, safe_insets=free), replace(REELS, safe_insets=low)))).shorts[0]
+        self.assertEqual([v.safe_area_ok for v in s.platforms], [True, False])
+        self.assertEqual(list(s.checks["safe_area"]["reels"][0]["overlap_px"]), ["bottom"])
+        self.assertIn("SAFE_AREA", s.flags())
+
+    def test_bad_config(self):
+        for bad in ({"max_promotional_share": 0.5}, {"platforms": ()}, {"platforms": (TIKTOK, TIKTOK)}, {"width": 1920, "height": 1080}):
+            with self.assertRaises(ValueError):
+                ShortsConfig(**bad)
+
+
+class Framing(unittest.TestCase):
+    def test_exact_numbers_for_16_9(self):
+        size = (1920, 1080)
+        # fitted height 607.5; 1920 / 607.5 = 3.16049..., rounded up
+        self.assertEqual(FR.cover_zoom(size, VERTICAL), 3161)
+        w, h = FR.scaled(size, VERTICAL, 3161)
+        self.assertEqual((w, h), (F(341388, 100), F(3161, 1000) * F(1215, 2)))
+        self.assertGreaterEqual(h, 1920)
+        self.assertEqual(FR.pan_to(F(1, 2), size, VERTICAL, 3161), 0)
+        self.assertEqual(FR.pan_to(F(2, 5), size, VERTICAL, 3161), 341)          # 0.1 * 3413.88
+        self.assertEqual(FR.pan_to(F(0), size, VERTICAL, 3161), 1166)            # floor((3413.88 - 1080) / 2)
+        self.assertEqual(FR.pan_to(F(1), size, VERTICAL, 3161), -1166)
+
+    def test_no_empty_edge_for_any_shape(self):
+        for size in ((1920, 1080), (3840, 2160), (1440, 1080), (1080, 1080), (1080, 1920), (1080, 2400), (2560, 1080), (1279, 717)):
+            z = FR.cover_zoom(size, VERTICAL)
+            w, h = FR.scaled(size, VERTICAL, z)
+            self.assertTrue(w >= 1080 and h >= 1920, size)
+            for x in (F(0), F(1, 3), F(1)):
+                pan = FR.pan_to(x, size, VERTICAL, z)
+                self.assertLessEqual(540 - w / 2 + pan, 0, size)
+                self.assertGreaterEqual(540 + w / 2 + pan, 1080, size)
+
+    def frame(self, size, *hints, end=100):
+        piece = FR.Piece(0, end, tuple(FR.Hint(a, b, F(x), max(F(0), F(x) - F(w) / 2), min(F(1), F(x) + F(w) / 2))
+                                       for a, b, x, w in hints))
+        return FR.frame_piece(piece, size, VERTICAL, max_travel=F(1, 10))
+
+    def test_vertical_source_needs_no_crop(self):
+        f = self.frame((1080, 1920))
+        self.assertEqual((f.transform, f.basis, f.visible, f.flags), (None, "no_crop_needed", (0.0, 1.0), ()))
+        f = self.frame((2160, 3840), (0, 100, "0.1", "0.1"))
+        self.assertEqual((f.transform, f.layout), (None, "fill"))
+
+    def test_taller_source_is_cut_top_and_bottom(self):
+        f = self.frame((1080, 2400))
+        self.assertEqual((f.transform.zoom_permille, f.transform.pan_px, f.layout), (1250, 0, "fill"))
+        self.assertIn("CROPPED_TOP_BOTTOM", dict(f.flags))
+
+    def test_subject_at_the_edge_stays_visible(self):
+        f = self.frame((1920, 1080), (0, 100, "0.95", "0.1"))
+        self.assertEqual((f.layout, f.transform.pan_px, f.visible[1]), ("fill", -1166, 0.9997))
+
+    def test_wide_subject_falls_back_to_fit(self):
+        f = self.frame((1920, 1080), (0, 100, "0.5", "0.5"))
+        self.assertEqual((f.layout, f.transform), ("fit", None))
+        self.assertIn("SUBJECT_DOES_NOT_FIT", dict(f.flags))
+
+    def test_partly_known_position(self):
+        f = self.frame((1920, 1080), (0, 60, "0.5", "0.1"))
+        self.assertEqual(f.basis, "subject_hint_partial")
+        self.assertIn("40 of 100", dict(f.flags)["FRAMING_PARTLY_UNCHECKED"])
+
+    def test_moving_subject_is_split_only_in_a_pause(self):
+        # sc1 is 10-24 s with pauses 14-15 and 20-20.5 s; the subject jumps at 17 s, in the middle of a sentence
+        hints = {"v1": [{"start_s": 0, "end_s": 17, "x": 0.4, "width": 0.05}, {"start_s": 17, "end_s": 80, "x": 0.6, "width": 0.05}]}
+        s = next(x for x in run(hints=hints).shorts if x.plan.segments[0].source_in == 248)
+        got = [(x.source_in, x.source_out, x.transform.pan_px) for x in s.plan.segments]
+        self.assertEqual(got, [(248, 362, 341), (362, 506, 0), (506, 606, -341)])
+        self.assertIn("SUBJECT_MOVES", s.flags())
+        self.assertEqual([x.record_in for x in s.plan.segments], [0, 114, 258])
+
+    def test_bad_hints_are_reported_and_not_used(self):
+        r = run(hints={"v1": [{"start_s": 0, "end_s": 50, "x": 1.5}, {"start_s": 5}, None]})
+        self.assertEqual([p.code for p in r.problems], ["HINT_INVALID"] * 3)
+        self.assertEqual(r.shorts[0].checks["framing"][0]["basis"], "center_unchecked")
+
+
+class Captions(unittest.TestCase):
+    HR = "Za\u0161to \u010dvrsti \u0161per-plo\u010dasti sanduk, na\u017ealost, puca svake no\u0107i? \u0110uro ne zna."
+
+    def test_split_keeps_every_character(self):
+        for limit in (1, 8, 16, 40):
+            chunks = C.split_text(self.HR, limit)
+            self.assertEqual(" ".join(chunks), self.HR)
+            self.assertTrue(all(len(c) <= limit or " " not in c for c in chunks), chunks)
+
+    def test_chunks_fill_the_time(self):
+        got = C.time_chunks(self.HR, 100, 200, max_chars=16, min_frames=10)
+        self.assertEqual((got[0][0], got[-1][1]), (100, 200))
+        self.assertTrue(all(a[1] == b[0] for a, b in zip(got, got[1:])))
+        self.assertTrue(all(b - a >= 10 for a, b, _ in got))
+        self.assertEqual(C.time_chunks("one two three four five six", 0, 5, max_chars=4, min_frames=10),
+                         [(0, 5, "one two three four five six")])
+
+    def test_word_times_are_used(self):
+        t = make_transcript()
+        row = t["v1"][1]                                     # frames 250-350, "Why does the humidity drop every single night?"
+        words = row["text"].split()
+        times = [250, 255, 260, 300, 310, 320, 330, 340]
+        row["words"] = [{"start_frame": a, "end_frame": a + 3, "text": w} for a, w in zip(times, words)]
+        s = next(x for x in run(transcript=t).shorts if x.plan.segments[0].source_in == 248)
+        first = [c for c in s.plan.captions if c.transcript_ref.start_frame == 250]
+        starts = dict(zip(times, words))
+        for c in first:
+            self.assertEqual(starts[c.record_in + 248], c.text.split()[0])
+        row["words"][3]["text"] = "other"
+        s2 = next(x for x in run(transcript=t).shorts if x.plan.segments[0].source_in == 248)
+        self.assertEqual(s2.checks["captions"]["timing"], "estimated from text length")
+
+    def test_captions_are_verbatim_and_can_be_off(self):
+        s = run().shorts[0]
+        said = " ".join(e["text"] for e in make_transcript()["v1"][1:4])
+        by_first = min(run().shorts, key=lambda x: x.plan.segments[0].source_in)
+        self.assertEqual(" ".join(c.text for c in by_first.plan.captions), said)
+        self.assertTrue(s.plan.captions)
+        self.assertEqual(run(cfg=ShortsConfig(captions=False)).shorts[0].plan.captions, ())
+
+
+class BadInput(unittest.TestCase):
+    def test_never_raises(self):
+        b, inv, t = make_brief(), make_inventory(), make_transcript()
+        cases = [({}, inv, t, "BRIEF_INVALID"), (None, inv, t, "BRIEF_INVALID"), (b, None, t, "INVENTORY_INVALID"),
+                 (b, {"sources": [None]}, t, "SOURCE_INVALID"), (b, inv, None, "TRANSCRIPT_INVALID"),
+                 (b, inv, {"v1": [{"start_frame": 5, "end_frame": 1, "text": "x"}]}, "TRANSCRIPT_INVALID"),
+                 (b, inv, {"v1": None}, "TRANSCRIPT_INVALID"),
+                 (b, make_inventory(frame_rate={"num": 0}), t, "SOURCE_INVALID"),
+                 (b, make_inventory(size=(1920, -1)), t, "SOURCE_INVALID")]
+        for brief, i, tr, code in cases:
+            r = derive_shorts(brief, i, tr)
+            self.assertEqual((r.shorts, r.problems[0].code), ((), code))
+            json.dumps(r.to_dict())
+        self.assertEqual(run(backend="other").problems[0].code, "BACKEND_UNKNOWN")
+
+    def test_bad_hash_or_path_never_gives_a_plan(self):
+        r = run(inventory=make_inventory(content_hash="nope"))
+        self.assertEqual((r.shorts, set(sum(codes(r).values(), []))), ((), {"PLAN_INVALID"}))
+
+    def test_brief_without_material(self):
+        b = CreativeDirector().plan(Material.build([], creator_speakers=["creator"]))
+        self.assertEqual(run(brief=b).problems[0].code, "BRIEF_UNUSABLE")
+
+
+@unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg is not installed")
+class RealCrop(unittest.TestCase):
+    """The arithmetic against real pixels: ffmpeg applies fit, zoom and pan as the edit plan defines them."""
+    FRAME = (180, 320)
+
+    def draw(self, size, marker_x, framing):
+        """Grey picture with a white column at `marker_x` (px); returns one row of the finished frame."""
+        (w, h), (fw, fh) = size, self.FRAME
+        t = framing.transform
+        z, pan = (t.zoom_permille, t.pan_px) if t else (1000, 0)
+        sw, sh = (round(v) for v in FR.scaled(size, self.FRAME, z))
+        x, y = round(F(fw - sw, 2) + pan), round(F(fh - sh, 2))
+        canvas = (fw + 2 * sw, fh + 2 * sh)                  # room on every side, then cut the frame out
+        chain = (f"color=c=gray:s={w}x{h}:d=1:r=1,drawbox=x={marker_x - 4}:y=0:w=8:h={h}:c=white:t=fill,format=gray,"
+                 f"scale={sw}:{sh},pad={canvas[0]}:{canvas[1]}:{sw + x}:{sh + y}:black,crop={fw}:{fh}:{sw}:{sh}")
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d) / "f.raw"
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", chain, "-frames:v", "1", "-f", "rawvideo",
+                            "-pix_fmt", "gray", str(out)], check=True, timeout=60, shell=False, capture_output=True)
+            data = out.read_bytes()
+        self.assertEqual(len(data), fw * fh)
+        return data
+
+    def check(self, size, marker_x):
+        x = F(marker_x, size[0])
+        hint = FR.Hint(0, 10, x, max(F(0), x - F(1, 50)), min(F(1), x + F(1, 50)))
+        f = FR.frame_piece(FR.Piece(0, 10, (hint,)), size, self.FRAME, max_travel=F(1, 10))
+        self.assertEqual(f.layout, "fill")
+        data = self.draw(size, marker_x, f)
+        fw, fh = self.FRAME
+        self.assertGreater(min(data), 60, "an empty (black) edge is visible")
+        row = data[fw * (fh // 2):fw * (fh // 2 + 1)]
+        white = [i for i, v in enumerate(row) if v > 200]
+        self.assertTrue(white, "the marker is not visible")
+        lo, hi = f.visible
+        expected = (float(x) - lo) / (hi - lo) * fw
+        self.assertAlmostEqual((white[0] + white[-1] + 1) / 2, expected, delta=2)
+        return (white[0] + white[-1] + 1) / 2
+
+    def test_marker_lands_where_the_arithmetic_says(self):
+        for marker in (112, 160, 216):
+            self.assertAlmostEqual(self.check((320, 180), marker), 90, delta=2)      # inner subject: centred
+        self.assertGreater(self.check((320, 180), 308), 130)                         # near the edge: visible, off centre
+        self.check((240, 180), 100)
+        self.check((180, 320), 60)                                                   # already vertical: untouched
+
+
+if __name__ == "__main__":
+    unittest.main()
