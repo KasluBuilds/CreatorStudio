@@ -7,7 +7,6 @@ import sys
 import tempfile
 import unittest
 from collections import Counter
-from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 

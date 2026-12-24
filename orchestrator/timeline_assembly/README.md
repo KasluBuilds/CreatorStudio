@@ -95,6 +95,6 @@ It **cannot see** (`readback_cannot_see` in the result):
 
 ## Observed (offline)
 `cd orchestrator && python -B -I -m unittest discover -s tests -p test_timeline_assembly.py`: 37 tests, OK, 11 to
-23 s depending on what else the machine does. They include a crash before every single operation followed by a resume, with the number of each kind of mutation
+28 s depending on what else the machine does. They include a crash before every single operation followed by a resume, with the number of each kind of mutation
 equal to an uninterrupted run. One ad hoc run with 300 segments against `FakeResolve`: 610 operations in 9 to 21 s, a
 47 MB journal, 1.5 to 5.6 s for a repeated call.
