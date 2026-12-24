@@ -1,8 +1,11 @@
 """ffmpeg arguments and filter graphs. Pure string building; every number comes from layout.py or the probe.
 
 Frames are chosen by index, never by letting ffmpeg round timestamps: each source frame gets its index from its own
-timestamp, and that index decides the timeline frame. A missing source frame therefore gives a short chunk, which
-render.py detects, instead of a silently shifted picture.
+timestamp, that index decides whether it is shown, and the chosen frames are then numbered in order. A missing source
+frame therefore gives a short chunk, which render.py refuses, instead of a silently repeated or black picture.
+
+Inputs are read with -copyts. Without it ffmpeg shifts timestamps by an amount that depends on the container, on the
+streams in use and on whether it seeked (observed: MPEG-TS was one frame off).
 """
 from __future__ import annotations
 
@@ -25,7 +28,7 @@ def scaled_size(pic: Picture, media: SourceMedia, out: tuple[int, int]) -> tuple
 
 
 def _seek(at: Fraction) -> tuple[list, Fraction]:
-    """`-ss` in whole microseconds (ffmpeg's resolution) and the time it really stands for."""
+    """`-ss` in whole microseconds (ffmpeg's resolution), counted from the container start, and its exact value."""
     at = max(Fraction(0), Fraction(int(at * 1000000), 1000000))
     return (["-ss", f"{int(at * 1000000)}us"] if at else []), at
 
@@ -39,7 +42,7 @@ class ChunkGraph:
         self.start, self.frames = items[0].start, items[-1].end - items[0].start
         # Many short intervals: starting thread pools costs more than they save.
         self.threads = "4" if sum(x.inputs for x in items) <= 2 else "1"
-        self.inputs: list[str] = ["-filter_complex_threads", self.threads]
+        self.inputs: list[str] = ["-copyts", "-filter_complex_threads", self.threads]
         self._n_inputs = self._n_labels = 0
         self.parts: list[str] = []
         ends = [self._interval(x) for x in items]
@@ -114,7 +117,7 @@ class ChunkGraph:
             return f"trim=end_frame=1,{scale},tpad=stop={n - 1}:stop_mode=clone,settb={self._tb},setpts=N"
         first, last = pic.source_frame(it.start), pic.source_frame(it.end - 1)
         # Aim half a frame early, so timestamp rounding in the container cannot skip the wanted frame.
-        seek, at = _seek(m.video_start + (first - Fraction(1, 2)) / pic.rate - m.seek_margin)
+        seek, _ = _seek(m.video_start + (first - Fraction(1, 2)) / pic.rate - m.seek_margin)
         self.inputs += ["-threads", self.threads, *seek, "-protocol_whitelist", "file", "-i", m.path]
         s, r, offset = pic.rate, self.rate, it.start - pic.record_in
         inv = 1 / pic.step
@@ -125,14 +128,15 @@ class ChunkGraph:
         keep = f"between(pts,{first},{last})"
         if pic.step > 1:                     # drop source frames that never reach the screen
             keep += f"*gt({shown_at('pts+1')},{shown_at('pts')})"
-        chain = (f"settb=AVTB,setpts='round((T+({float(at - m.video_start):.6f}))*{s.numerator}/{s.denominator})',"
-                 f"select='{keep}',"
-                 f"setpts='round(max(0,{shown_at('PTS')}-({offset}))*1000000*{r.denominator}/{r.numerator})',"
-                 f"settb={self._tb},")
-        if pic.step < 1:                     # repeat source frames; the last one's repeats are added explicitly
-            k = -((-(last - pic.first) * inv.numerator) // inv.denominator)
-            chain += (f"fps={r.numerator}/{r.denominator}:start_time=0,"
-                      f"tpad=stop={n - 1 - max(0, k - offset)}:stop_mode=clone,trim=end_frame={n},")
+        chain = (f"settb=AVTB,setpts='round((T-({float(m.container_start + m.video_start):.6f}))"
+                 f"*{s.numerator}/{s.denominator})',select='{keep}',")
+        if pic.step >= 1:
+            return f"{chain}settb={self._tb},setpts=N,{scale}"
+        # Slower source: repeat frames. The repeats of the last one are added explicitly.
+        k = -((-(last - pic.first) * inv.numerator) // inv.denominator)
+        chain += (f"setpts='round(max(0,{shown_at(f'(N+{first})')}-({offset}))*1000000*{r.denominator}/{r.numerator})',"
+                  f"settb={self._tb},fps={r.numerator}/{r.denominator}:start_time=0,"
+                  f"tpad=stop={n - 1 - max(0, k - offset)}:stop_mode=clone,trim=end_frame={n},")
         return chain + scale
 
 
@@ -163,7 +167,8 @@ def audio_extract(batch: list[tuple[AudioClip, SourceMedia, str]]) -> list[str]:
         inputs += [*seek, "-protocol_whitelist", "file", "-i", m.path]
         n, ramp = clip.samples, min(DECLICK, clip.samples // 2)
         stereo = "pan=stereo|c0=c0|c1=c0" if m.channels == 1 else "aformat=channel_layouts=stereo"
-        f = [stereo, f"aresample={SAMPLE_RATE}:async=1:first_pts=0", "aformat=sample_fmts=fltp",
+        zero = round((m.container_start + real) * SAMPLE_RATE)       # late sound is preceded by silence
+        f = [stereo, f"aresample={SAMPLE_RATE}:async=1:first_pts={zero}", "aformat=sample_fmts=fltp",
              f"atrim=start_sample={skip}:end_sample={skip + n}", "asetpts=N"]
         if clip.gain_db:
             f.append(f"volume={clip.gain_db}dB:precision=float")
@@ -173,7 +178,7 @@ def audio_extract(batch: list[tuple[AudioClip, SourceMedia, str]]) -> list[str]:
             f.append(f"afade=t=out:ss={n - ramp}:ns={ramp}")
         parts.append(f"[{i}:{m.audio}]{','.join(f)}[a{i}]")
         outputs += ["-map", f"[a{i}]", "-f", "f32le", name]
-    return [*QUIET, *inputs, "-filter_complex", ";".join(parts), *outputs]
+    return [*QUIET, "-copyts", *inputs, "-filter_complex", ";".join(parts), *outputs]
 
 
 def raw_inputs(names: list[str]) -> list[str]:

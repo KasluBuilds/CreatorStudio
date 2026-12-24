@@ -51,6 +51,200 @@ def codes(result):
     return [p.code for p in result.problems]
 
 
+class ScheduleTests(unittest.TestCase):
+    """Frame, sample and text arithmetic. No ffmpeg."""
+
+    def test_intervals_blends_and_source_frames(self):
+        p = plan((source(),), (seg("a", 0, 10, 30), seg("b", 20, 100, 120), seg("c", 5, 0, 3, track_id="v2")),
+                 transitions=(Transition("t", "dissolve", "a", "b", 7, RAT),))
+        got = [(i.start, i.end, [(x.kind, x.track_index) for x in i.layers]) for i in layout.intervals(p, 45)]
+        self.assertEqual(got, [(0, 5, [("clip", 1)]), (5, 8, [("clip", 1), ("clip", 2)]), (8, 16, [("clip", 1)]),
+                               (16, 23, [("dissolve", 1)]), (23, 40, [("clip", 1)]), (40, 45, [])])
+        a, b = layout.intervals(p, 45)[3].layers[0].pictures
+        self.assertEqual([a.source_frame(t) for t in (16, 22)], [26, 32])       # past the range: handles
+        self.assertEqual([b.source_frame(t) for t in (16, 20, 22)], [96, 100, 102])
+        p = replace(p, transitions=(Transition("t", "dip_to_black", "a", "b", 7, RAT),))
+        dips = [(i.start, i.end, i.layers[0].kind) for i in layout.intervals(p, 40) if i.layers[0].kind != "clip"]
+        self.assertEqual(dips, [(16, 20, "dip_out"), (20, 23, "dip_in")])
+        one = replace(p, transitions=(Transition("t", "dip_to_black", "a", "b", 1, RAT),))
+        self.assertEqual([(i.start, i.end) for i in layout.intervals(one, 40) if i.layers[0].kind != "clip"], [(19, 20)])
+
+    def test_rates_convert_by_floor(self):
+        for src, tl in ((Fraction(50), Fraction(25)), (Fraction(24000, 1001), Fraction(30)), (Fraction(30000, 1001), Fraction(25))):
+            pic = layout.Picture("a", "S1", 7, 3, src, src / tl, False, Transform())
+            self.assertEqual([pic.source_frame(t) for t in range(0, 200)],
+                             [7 + math.floor((t - 3) * src / tl) for t in range(0, 200)])
+
+    def test_audio_positions_never_drift(self):
+        rate = Rate(30000, 1001)
+        segs = [seg(f"s{i}", 3 * i, 3 * i, 3 * i + 3, media="video_audio", audio_track_id="a1") for i in range(60)]
+        segs[30] = replace(segs[30], source_in=0, source_out=3)
+        clips = layout.audio_clips(plan((source(rate=rate),), segs, rate=rate))
+        for x, y in zip(clips, clips[1:]):
+            self.assertEqual(x.first_sample + x.samples, y.first_sample)
+        self.assertEqual(clips[-1].first_sample + clips[-1].samples, round(180 * 48000 * Fraction(1001, 30000)))
+        # only the two real jumps (and the ends) are de-clicked; continuous sound is left alone
+        self.assertEqual([i for i, c in enumerate(clips) if c.fade_in], [0, 30, 31])
+        self.assertEqual([i for i, c in enumerate(clips) if c.fade_out], [29, 30, 59])
+
+    def test_ass_text_is_inert_and_frame_exact(self):
+        self.assertEqual(text.escape("a\\N{b}\r\nc\td"), "a\\\u2060N\\{b\\}\\Nc d")
+        for frame in (1, 7, 1000, 647352):
+            h, m, s = text._clock(frame).split(":")
+            t = Fraction(h) * 3600 + Fraction(m) * 60 + Fraction(s)
+            self.assertTrue(Fraction(frame - 1, 10) < t < Fraction(frame, 10))
+        doc, tight = text.build_ass([layout.TextItem("Dialogue: 0,0,0\n[Events]", 0, 5, "caption")], 1920, 1080)
+        self.assertEqual(doc.count("\nDialogue:"), 1)
+        self.assertEqual(doc.count("\n[Events]"), 1)
+        self.assertEqual(tight, [])
+        self.assertEqual(len(text.build_ass([layout.TextItem("riječ " * 150, 0, 5, "caption")], 1920, 1080)[1]), 1)
+        size, ok = text.fit("najneočekivanijima", 86, 1080, 1920, 0.5)
+        self.assertTrue(ok and 43 <= size < 86)
+
+    def test_profiles_and_time_scale(self):
+        review = model.PROFILES["review"]
+        self.assertEqual(model.output_size(1920, 1080, review), (960, 540))
+        self.assertEqual(model.output_size(1080, 1920, review), (540, 960))
+        self.assertEqual(model.output_size(640, 360, review), (640, 360))
+        w, h = model.output_size(1918, 802, review)
+        self.assertEqual((w % 2, h % 2), (0, 0))
+        for r in (Fraction(25), Fraction(30000, 1001), Fraction(24000, 1001), Fraction(60)):
+            self.assertEqual((graph.timescale(r) / r).denominator, 1)
+
+
+class FakeRunner:
+    """Answers like ffmpeg/ffprobe for a one-second plan at 25 fps, so the control flow is tested without them."""
+
+    def __init__(self, out_dir, **source_stream):
+        self.calls, self.out_dir = [], out_dir
+        self.stream = dict(index=0, codec_type="video", width=W, height=H, pix_fmt="yuv420p", avg_frame_rate="25/1",
+                           r_frame_rate="25/1", nb_frames="190", start_time="0.0") | source_stream
+        self.final = dict(codec_type="video", codec_name="h264", pix_fmt="yuv420p", width=W, height=H,
+                          r_frame_rate="25/1", avg_frame_rate="25/1", start_time="0.0", nb_read_packets="25")
+        self.frames, self.fmt = 25, "mov,mp4"
+
+    def __call__(self, argv, timeout, cwd):
+        self.calls.append(argv)
+        assert all(isinstance(a, str) for a in argv) and timeout > 0
+        if "-of" in argv:
+            if ".partial.mp4" in argv[-1]:
+                audio = dict(codec_type="audio", codec_name="aac", sample_rate="48000", channels=2)
+                return 0, json.dumps({"streams": [self.final, audio]}), ""
+            return 0, json.dumps({"format": {"format_name": self.fmt, "start_time": "0.0"}, "streams": [self.stream]}), ""
+        Path(cwd, argv[-1]).write_bytes(b"x")
+        return 0, f"frame={self.frames}\nprogress=end\n", ""
+
+
+class ControlTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="ren-test-")).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.inp, self.out = self.tmp / "in", self.tmp / "out"
+        self.inp.mkdir()
+        self.out.mkdir()
+        (self.inp / "a.mp4").write_bytes(b"media")
+        self.src = source(path=self.inp / "a.mp4", digest=hashlib.sha256(b"media").hexdigest())
+        self.plan = plan((self.src,), (seg("a", 0, 0, 25),))
+
+    def go(self, runner=None, p=None, path=None, **kw):
+        kw.setdefault("allowed_output_roots", [str(self.out)])
+        self.runner = runner or FakeRunner(self.out)
+        return render_plan(p or self.plan, path or self.out / "x.mp4", runner=self.runner, **kw)
+
+    def refused(self, code, *a, started=False, **kw):
+        before = sorted(self.out.iterdir())
+        r = self.go(*a, **kw)
+        self.assertFalse(r.ok)
+        self.assertIn(code, codes(r), r.to_dict())
+        self.assertEqual(bool(self.runner.calls), started)
+        self.assertEqual(sorted(self.out.iterdir()), before)
+        return r
+
+    @unittest.skipUnless(os.name == "nt", "plans name Windows paths")
+    def test_success_and_late_failures(self):
+        r = self.go()
+        self.assertTrue(r.ok, r.to_dict())
+        self.assertEqual((r.frames, r.command_count, r.duration_s), (25, len(self.runner.calls), 1.0))
+        self.assertEqual([x.name for x in self.out.iterdir()], ["x.mp4"])
+        self.assertTrue(all("shell" not in c for c in self.runner.calls))
+        other = self.out / "y.mp4"
+        for code, change in (("FRAME_COUNT_MISMATCH", dict(frames=24)),
+                             ("OUTPUT_CHECK_FAILED", dict(final=FakeRunner(None).final | {"nb_read_packets": "24"})),
+                             ("OUTPUT_CHECK_FAILED", dict(final=FakeRunner(None).final | {"avg_frame_rate": "24/1"})),
+                             ("SOURCE_FORMAT_REFUSED", dict(fmt="hls"))):
+            f = FakeRunner(self.out)
+            vars(f).update(change)
+            self.refused(code, f, path=other, started=True)
+        self.refused("SOURCE_RATE_MISMATCH", FakeRunner(self.out, avg_frame_rate="30000/1001"), path=other, started=True,
+                     p=replace(self.plan, sources=(replace(self.src, frame_rate=Rate(30)),)))
+        self.refused("SOURCE_TOO_SHORT", FakeRunner(self.out, nb_frames="24"), path=other, started=True)
+
+        def appears(argv, timeout, cwd):     # someone else writes the target while we render
+            if ".partial.mp4" in argv[-1]:
+                other.write_bytes(b"theirs")
+            return fake(argv, timeout, cwd)
+        fake, appears.calls = FakeRunner(self.out), []
+        r = render_plan(self.plan, other, allowed_output_roots=[self.out], runner=appears)
+        self.assertEqual(codes(r), ["OUTPUT_EXISTS"])
+        self.assertEqual(other.read_bytes(), b"theirs")
+
+        def touch(argv, timeout, cwd):
+            if "concat" in argv:
+                (self.inp / "a.mp4").write_bytes(b"changed")
+            return fake(argv, timeout, cwd)
+        r = render_plan(self.plan, self.out / "z.mp4", allowed_output_roots=[self.out], runner=touch)
+        self.assertEqual(codes(r), ["SOURCE_CHANGED"])
+        self.assertEqual(sorted(x.name for x in self.out.iterdir()), ["x.mp4", "y.mp4"])
+
+    @unittest.skipUnless(os.name == "nt", "plans name Windows paths")
+    def test_refusals_before_anything_runs(self):
+        self.refused("RANGE_OUT_OF_SOURCE", p=replace(self.plan, segments=(seg("a", 0, 0, 999),)))
+        self.refused("INVALID_ARGUMENT", profile="huge")
+        self.refused("INVALID_ARGUMENT", p={"version": 1})
+        self.refused("INVALID_ARGUMENT", loudness=-14)
+        self.refused("INVALID_ARGUMENT", allowed_output_roots=str(self.out))
+        self.refused("OUTPUT_NOT_ALLOWED", allowed_output_roots=[])
+        self.refused("OUTPUT_NOT_ALLOWED", allowed_output_roots=[self.out / "deeper"])
+        self.refused("OUTPUT_NOT_ALLOWED", path=self.out / ".." / "x.mp4")
+        self.refused("OUTPUT_BESIDE_SOURCE", path=self.inp / "x.mp4", allowed_output_roots=[self.tmp])
+        self.refused("OUTPUT_DIR_MISSING", path=self.out / "no" / "x.mp4")
+        for name in ("x.mov", "x.mp4:s.mp4", "con.mp4"):
+            self.refused("OUTPUT_PATH_INVALID", path=str(self.out) + "\\" + name)
+        self.refused("OUTPUT_PATH_INVALID", path="x.mp4")
+        (self.out / "x.mp4").write_bytes(b"old")
+        self.refused("OUTPUT_EXISTS")
+        self.refused("SOURCE_CHANGED", overwrite=True, p=replace(self.plan, sources=(replace(self.src, content_hash="b" * 64),)))
+        self.refused("SOURCE_MISSING", overwrite=True,
+                     p=replace(self.plan, sources=(replace(self.src, path=str(self.inp / "gone.mp4")),)))
+        self.refused("PLAN_TOO_LONG", overwrite=True, p=replace(self.plan, segments=(seg("a", 10 ** 7, 0, 25),)))
+        self.assertEqual((self.out / "x.mp4").read_bytes(), b"old")
+        projects = self.tmp / "CreatorStudio" / "Projects"
+        projects.mkdir(parents=True)
+        self.refused("OUTPUT_UNDER_PROJECTS", path=projects / "x.mp4", allowed_output_roots=[projects])
+
+    @unittest.skipUnless(os.name == "nt", "uses a Windows junction")
+    def test_a_junction_does_not_lead_out_of_the_allowed_root(self):
+        link = self.out / "link"
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(self.inp)], capture_output=True, check=True)
+        self.addCleanup(os.rmdir, link)
+        self.refused("OUTPUT_NOT_ALLOWED", path=link / "x.mp4")
+
+    def test_missing_tools_and_scrubbing(self):
+        with mock.patch.object(media.shutil, "which", return_value=None), \
+                mock.patch.dict(os.environ, {"CREATOR_FFMPEG": "", "CREATOR_FFPROBE": ""}):
+            with self.assertRaises(model.RenderError) as cm:
+                media.Tools(None)
+        self.assertEqual(cm.exception.problem.code, "FFMPEG_MISSING")
+        t = media.Tools(lambda *a: (1, "", "Error opening 'D:/Some One/in/a.mp4': bad\nD:\\Else where\\b.mp4: bad"))
+        t.private["D:\\Some One\\in\\a.mp4"] = "<source S1>"
+        with self.assertRaises(model.RenderError) as cm:
+            t.run("ffmpeg", [], what="x", timeout=1)
+        detail = cm.exception.problem.detail
+        self.assertIn("<source S1>", detail)
+        self.assertNotIn("Some One", detail)
+        self.assertNotIn("Else where", detail)
+
+
 def sh(*args):
     cp = subprocess.run([str(a) for a in args], stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
     if cp.returncode:
@@ -271,6 +465,28 @@ class RealRenderTests(unittest.TestCase):
         r = self.render(plan((S, S2), segs))
         self.assertEqual(self.numbers(r), expected)
         self.assertLess(r.command_count, 50)
+
+    def test_containers_with_offsets_and_a_damaged_source(self):
+        a = self.src["S25"].path
+        ff("-i", a, "-c:v", "libx264", "-bf", "3", "-g", "50", "-crf", "8", "-c:a", "aac", self.inp / "b.ts")
+        ff("-itsoffset", "0.52", "-i", a, "-i", a, "-map", "0:v", "-map", "1:a", "-c", "copy", self.inp / "late.mkv")
+        for sid, name, tones in (("TS", "b.ts", (800, 400)), ("LATE", "late.mkv", (1000, 600))):
+            s = self.add(sid, name, Rate(25), 190)
+            kw = dict(src=sid, media="video_audio", audio_track_id="a1")
+            r = self.render(plan((s,), (seg("a", 0, 63, 83, **kw), seg("b", 20, 0, 20, **kw))))
+            self.assertEqual(self.numbers(r), [*range(63, 83), *range(20)])
+            sound = self.sound(r)
+            self.assertAlmostEqual(self.power(sound, 0.3 if sid == "TS" else 0.1, tones[0]), 0.4, delta=0.06)
+            self.assertAlmostEqual(self.power(sound, 1.5, tones[1]), 0.4, delta=0.06)
+        # Frames missing in the middle are refused, also where slower sources repeat frames anyway.
+        holes = self.inp / "holes.mkv"
+        ff("-i", a, "-vf", "select='not(between(n,30,31))'", "-fps_mode", "passthrough", "-an", "-c:v", "libx264", holes)
+        s = self.add("HOLES", "holes.mkv", Rate(25), 188, has_audio=False)
+        for rate in (Rate(25), Rate(60), Rate(10)):
+            with mock.patch.object(media, "_check_frames"):
+                r = render_plan(plan((s,), (seg("a", 0, 20, 45, "HOLES"),), rate=rate), self.out / "h.mp4",
+                                allowed_output_roots=[self.out])
+            self.assertEqual(codes(r), ["FRAME_COUNT_MISMATCH"], rate)
 
     def test_loudness_is_optional_and_reported(self):
         p = plan((self.src["S25"],), (seg("a", 0, 0, 100, "S25", media="video_audio", audio_track_id="a1",

@@ -27,6 +27,7 @@ MAX_INPUTS = 6                               # open decoders per ffmpeg process 
 MAX_CHUNK_S = 10                             # only intervals shorter than this are grouped
 AUDIO_BATCH = 12
 MAX_SCALED_PIXELS = 40_000_000               # a zoomed picture is scaled as a whole; this bounds a frame to ~160 MB
+MAX_HOURS = 6                                # a longer plan is a mistake; its temporary sound alone would be > 8 GB a track
 SAMPLE_BYTES = 8                             # stereo float
 SHORT_AUDIO = SAMPLE_RATE // 10
 
@@ -47,7 +48,7 @@ def render_plan(plan: EditPlan, out_path, *, profile: str = "review", allowed_ou
         return job.run(out_path, allowed_output_roots, runner)
     except RenderError as exc:
         job.problems.append(exc.problem)
-    except (OSError, ValueError, TypeError, ArithmeticError) as exc:
+    except Exception as exc:  # noqa: BLE001 - the contract is a coded problem, never a traceback
         text_ = job.tools.scrub(str(exc)) if job.tools else ""
         job.problems.append(Problem("RENDER_INTERNAL_ERROR", "error", f"{type(exc).__name__} while rendering", text_))
     return RenderResult(False, problems=tuple(job.problems), command_count=job.tools.count if job.tools else 0,
@@ -85,6 +86,8 @@ class _Job:
 
         tl = self.plan.timeline
         self.total, self.rate = report.total_duration_frames, to_rate(tl.frame_rate).value
+        if self.total > MAX_HOURS * 3600 * self.rate:
+            raise RenderError("PLAN_TOO_LONG", f"the timeline is longer than {MAX_HOURS} hours")
         self.profile = PROFILES[self.profile_name]
         self.size = output_size(tl.width, tl.height, self.profile)
         self.intervals = layout.intervals(self.plan, self.total)
@@ -184,10 +187,11 @@ class _Job:
                 ass = f"text_{n:05d}.ass"
                 (work / ass).write_text(text.build_ass(now, tl.width, tl.height)[0], encoding="utf-8", newline="\n")
             name = f"piece_{n:05d}.mp4"
+            (work / "graph.txt").write_text(g.finish(ass), encoding="ascii", newline="\n")   # no command line limit
             what = f"picture frames {g.start}-{end - 1}"
-            out, _ = self.tools.run("ffmpeg", [*graph.QUIET, *g.inputs, "-filter_complex", g.finish(ass), "-map",
-                                               "[out]", *graph.video_encoder(self.profile, self.rate), "-progress",
-                                               "pipe:1", name], what=what, timeout=self.timeout(g.frames), cwd=str(work))
+            out, _ = self.tools.run("ffmpeg", [*graph.QUIET, *g.inputs, "-/filter_complex", "graph.txt", "-map", "[out]",
+                                               *graph.video_encoder(self.profile, self.rate), "-progress", "pipe:1",
+                                               name], what=what, timeout=self.timeout(g.frames), cwd=str(work))
             made = re.findall(r"^frame=\s*(\d+)", out, re.MULTILINE)
             if not made or int(made[-1]) != g.frames:
                 raise RenderError("FRAME_COUNT_MISMATCH", f"{what}: {made[-1] if made else 'no'} frames were made, "
