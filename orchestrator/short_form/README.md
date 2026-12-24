@@ -19,6 +19,9 @@ is made of whole transcript segments the brief already named.
 * `transcript`: `{source_id: [{"start_frame", "end_frame", "text", "words"?}]}`, source frames, half-open. `words` time the
   captions if they match the text word for word; otherwise caption times are estimated from text length.
 * `subject_hints`: `{source_id: [{"start_s", "end_s", "x", "width"?}]}`, parts (0..1) of the source picture's width.
+  `short_form.motion.subject_hints(path, start_s, end_s, width=, height=)` estimates them from movement: right for one person in front of a
+  fixed camera; no answer for a moving camera, two moving places or a still picture. It knows no faces, and a screen that flickers
+  behind somebody can win. Such framings carry the flag `SUBJECT_ESTIMATED`.
 * `quiet`: `{source_id: [(start_s, end_s)]}`, silence MEASURED in the sound; see "Pauses".
 * `material`: the creative_director `Material` the brief was planned from. Pass it whenever it exists. A brief quotes only its
   moments, so a changed word in a segment between them can only be noticed with the material; without it such a short
@@ -45,7 +48,7 @@ Problems with the input: `BRIEF_INVALID`, `BRIEF_UNUSABLE`, `INVENTORY_INVALID`,
 
 An accepted short lists in `checks["flags"]` what a person must look at: `CONTEXT_UNKNOWN`, `SENTENCE_UNKNOWN`, `NO_HOOK`,
 `LATE_HOOK`, `JUMP`, `NEIGHBOUR_OVERLAPS`, `TRANSCRIPT_NOT_REVIEWED`, `WORDS_NOT_CONFIRMED`, `PAUSE_SHORTENED`, `BRIEF_NOTE` (the brief's own issues and doubts),
-`FRAMING_UNCHECKED`, `FRAMING_PARTLY_UNCHECKED`, `SUBJECT_MOVES`, `SUBJECT_DOES_NOT_FIT`, `CROPPED_TOP_BOTTOM`,
+`SUBJECT_ESTIMATED`, `FRAMING_UNCHECKED`, `FRAMING_PARTLY_UNCHECKED`, `SUBJECT_MOVES`, `SUBJECT_DOES_NOT_FIT`, `CROPPED_TOP_BOTTOM`,
 `PICTURE_ENLARGED`, `SAFE_AREA`, `TITLE_IS_A_LABEL`. An "unknown" is always a flag, never a pass.
 
 * A concept without its own hook is refused by default (`require_hook=False` flags it instead).
