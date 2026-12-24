@@ -27,6 +27,8 @@ MANIFEST, PLAN, FINAL_PLAN = "assets/asset_manifest.json", "edit_plans/plan-v1.j
 QC_REVIEW, QC_FINAL = "qc/review_qc.json", "qc/final_qc.json"
 LONG_FORM, CANDIDATE = "final_exports/long_form.mp4", "review_renders/final-candidate.mp4"
 SHORTS_INDEX = "short_form/shorts.json"
+RESERVE_BYTES = 1_000_000_000
+BYTES_PER_PIXEL_SECOND = 1.0  # about twice the largest rate seen (0.5 for a 1080p test recording)
 NAMED = 40                    # unused lines named one by one in the report
 READING, COVERAGE = "research/reading.json", "analysis/outline_coverage.json"
 
@@ -206,13 +208,16 @@ def understand(ctx: Context) -> StageResult:
     if not any(s["speaker"] == "creator" for s in segs):
         raise NeedsInput("SPEAKER_UNKNOWN", "nobody has said who speaks in this footage, so nothing may be used as the creator's words",
                          f"python -B -m production attribute {ctx.dir.name} --all --by human:<name>")
-    lost, called = [s for s in segs if s["speaker"] is None], {i["id"]: M.label(i) for i in chosen}
-    unknown = len(lost)
-    if unknown:
-        ctx.warn(f"{unknown} of {len(segs)} transcript segments will not be used as dialogue"
-                 + (f"; the first {NAMED} are named here, all are in analysis/content_map.json" if unknown > NAMED else ""))
+    lost, called = [s for s in segs if s["speaker"] != "creator"], {i["id"]: M.label(i) for i in chosen}
+    unknown = sum(s["speaker"] is None for s in segs)
+    if lost:
+        ctx.warn(f"{len(lost)} of {len(segs)} transcript segments will not be used as dialogue"
+                 + (f"; the first {NAMED} are named here, all are in analysis/content_map.json" if len(lost) > NAMED else ""))
     for s in lost[:NAMED]:
-        ctx.warn(f"not used, {called[s['source_id']]} {s['start_s']:.1f}-{s['end_s']:.1f} s, \"{s['text']}\": {s['not_used_because']}")
+        ctx.warn(f"not used, {called[s['source_id']]} {s['start_s']:.1f}-{s['end_s']:.1f} s, \"{s['text']}\": {s.get('not_used_because', 'somebody else speaks here, as a person has stated')}")
+    for s in segs:
+        if "cut_off_s" in s:
+            ctx.warn(f"{called[s['source_id']]}: the last {s['cut_off_s']:.2f} s of \"{s['text']}\" are not in the video, because the picture ends first")
     raw = sum(s["verification"] != "reviewed" for s in segs)
     if raw:
         ctx.warn(f"{raw} of {len(segs)} transcript segments were not reviewed by a person; captions may quote recognition errors")
@@ -346,7 +351,7 @@ def plan_validation(ctx: Context) -> StageResult:
     res = _build_edit(ctx, _asset_sources(ctx), "plan-v1")
     ctx.write_json(PLAN, res.plan.to_dict())
     for i in res.report.issues:
-        if i.severity == "warning":
+        if i.severity == "warning" and i.code != "EDITOR_SPEECH_NOT_ATTRIBUTED":      # understand names every unused line with its reason
             ctx.warn(f"edit plan: {i.code}: {i.message}")
     ctx.write_json("edit_plans/edit_decisions.json", {k: v for k, v in res.to_dict().items() if k != "plan"})
     from edit_plan import plan_hash
@@ -429,6 +434,20 @@ def resolve_assembly(ctx: Context) -> StageResult:
     return StageResult(("resolve/assembly-r1.json",), f"Resolve timeline built and read back: {len(res.operations)} operations")
 
 
+def _room(ctx: Context, plan, copies: float = 1) -> None:
+    """A full disk in the middle of a render costs an hour and says little. `copies`: full-size files this stage writes; a review copy is
+    about a tenth of one."""
+    pixels = plan.timeline.width * plan.timeline.height
+    frames = next((q.expected["frames"] for q in plan.qc_expectations if q.kind == "total_duration_frames"), 0)
+    seconds = frames * plan.timeline.frame_rate.den / plan.timeline.frame_rate.num
+    need = RESERVE_BYTES + int(copies * seconds * BYTES_PER_PIXEL_SECOND * pixels)
+    free = shutil.disk_usage(ctx.dir).free
+    if free < need:
+        raise NeedsInput("DISK_SPACE", f"about {need / 1e9:.1f} GB are needed for rendering and {free / 1e9:.1f} GB are free",
+                         "free some space on the drive of the project folder, then run again. Do not delete files inside the project: "
+                         "superseded/ holds the only copy of earlier videos, and later stages still read review_renders/")
+
+
 def _render_local(ctx: Context, plan, rel: str, profile: str) -> Path:
     from local_render import LoudnessTarget, render_plan
     out = ctx.path(rel)
@@ -465,6 +484,7 @@ def review_iteration(ctx: Context) -> StageResult:
     """Review copy, checks, and at most `max_qc_rounds` targeted corrections. A correction makes a new plan version."""
     from quality_control import revision_loop
     plan = _plan_from(ctx, PLAN)
+    _room(ctx, plan, 0.1 * ctx.cfg.max_qc_rounds)
     stopped: list[NeedsInput] = []
 
     def render(p, round_no):
@@ -502,6 +522,7 @@ def review_iteration(ctx: Context) -> StageResult:
 def long_form_delivery(ctx: Context) -> StageResult:
     from edit_plan import plan_hash
     plan = _plan_from(ctx, FINAL_PLAN)
+    _room(ctx, plan)
     if ctx.cfg.backend == "local":
         ctx.op(f"final-render-{plan_hash(plan)[:12]}", "render the long-form video",
                lambda: _render_local(ctx, plan, CANDIDATE, "final"), str)
