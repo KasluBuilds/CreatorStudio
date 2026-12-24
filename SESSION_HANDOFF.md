@@ -26,8 +26,8 @@ Status record dated **2026-12-24**. Baseline commit **`93a9a829e073`** on `main`
 
 ## Progress (computed from PROJECT_STATUS.json)
 
-- Implementation: **58.5%**  
-- Verification: **20.9%**  
+- Implementation: **67.1%**  
+- Verification: **26.4%**  
 - 29 milestones, total weight 164. Verification never exceeds implementation. Weights are PROPOSED: drafted by an AI session and not yet reviewed by Lukas, so these figures are provisional. 
 - How to read them: *implementation* is the weighted share of milestones whose code exists (half credit if in progress); *verification* is the weighted share demonstrated at the level evidence supports. Neither measures effort, time left, or whether the product works on real footage.
 - Milestones verified on reviewed real input: 0 of 29 (none).
@@ -42,10 +42,10 @@ Status record dated **2026-12-24**. Baseline commit **`93a9a829e073`** on `main`
 | Phase 2 | 22 | 72.7% | 29.5% |
 | Phase 3 | 21 | 47.6% | 16.7% |
 | Phase 4 | 22 | 77.3% | 25.0% |
-| Phase 5 | 26 | 84.6% | 21.2% |
-| Phase 6 | 22 | 0.0% | 0.0% |
+| Phase 5 | 26 | 92.3% | 25.0% |
+| Phase 6 | 22 | 40.9% | 29.5% |
 | Phase 7 | 8 | 50.0% | 25.0% |
-| Phase 8 | 6 | 0.0% | 0.0% |
+| Phase 8 | 6 | 50.0% | 25.0% |
 | State foundation | 6 | 100.0% | 25.0% |
 
 ## Milestones
@@ -55,21 +55,21 @@ Status record dated **2026-12-24**. Baseline commit **`93a9a829e073`** on `main`
 | M-AST-01 | Asset Agent offline foundation | 6 | IMPLEMENTED | UNIT_ISOLATED (IN_PROGRESS) |
 | M-AST-02 | Asset acquisition, providers and licence verification | 5 | IN_PROGRESS | UNIT_ISOLATED (IN_PROGRESS) |
 | M-CRD-01 | Creative Director offline foundation | 6 | IMPLEMENTED | UNIT_ISOLATED (IN_PROGRESS) |
-| M-CRD-02 | Creative Director on real transcripts with Research and Creator DNA | 4 | NOT_STARTED | NONE (NOT_STARTED) |
+| M-CRD-02 | Creative Director on real transcripts with Research and Creator DNA | 4 | IN_PROGRESS | UNIT_ISOLATED (IN_PROGRESS) |
 | M-DNA-01 | Creator DNA evidence store and confidence model | 6 | IMPLEMENTED | UNIT_ISOLATED (IN_PROGRESS) |
 | M-DNA-02 | Creator DNA learned from real recordings | 8 | NOT_STARTED | NONE (NOT_STARTED) |
 | M-DNA-03 | Creator-facing review of transcripts, speakers and traits | 3 | NOT_STARTED | NONE (NOT_STARTED) |
 | M-EDT-01 | Validated edit-plan schema and Editor planning workflow | 8 | IMPLEMENTED | UNIT_ISOLATED (IN_PROGRESS) |
 | M-EDT-02 | High-level validated Resolve wrapper | 8 | IMPLEMENTED | UNIT_ISOLATED (IN_PROGRESS) |
-| M-HRD-01 | Production hardening | 6 | NOT_STARTED | NONE (NOT_STARTED) |
+| M-HRD-01 | Production hardening | 6 | IN_PROGRESS | UNIT_ISOLATED (IN_PROGRESS) |
 | M-INF-01 | Canonical GitHub repository and safety configuration | 3 | IMPLEMENTED | INTEGRATION (IN_PROGRESS) |
 | M-INF-02 | Governance layer and deterministic progress calculation | 3 | IMPLEMENTED | UNIT_ISOLATED (IN_PROGRESS) |
 | M-ING-01 | Hybrid media ingestion and inventory | 5 | IMPLEMENTED | INTEGRATION (IN_PROGRESS) |
 | M-INT-01 | End-to-end Phase 2 to 3 run on one real recording of the creator | 6 | NOT_STARTED | NONE (NOT_STARTED) |
 | M-INT-02 | Resolve the media_analysis and speaker_attribution dependency cycle | 2 | NOT_STARTED | NONE (NOT_STARTED) |
 | M-INT-03 | Reconcile the two shot detectors | 2 | NOT_STARTED | NONE (NOT_STARTED) |
-| M-LFE-01 | Long-form autonomous assembly in Resolve | 10 | NOT_STARTED | NONE (NOT_STARTED) |
-| M-LFE-02 | Review render, QC loop and export verification | 8 | NOT_STARTED | NONE (NOT_STARTED) |
+| M-LFE-01 | Long-form autonomous assembly in Resolve | 10 | IN_PROGRESS | UNIT_ISOLATED (IN_PROGRESS) |
+| M-LFE-02 | Review render, QC loop and export verification | 8 | IN_PROGRESS | INTEGRATION (IN_PROGRESS) |
 | M-LFE-03 | First end-to-end long-form pipeline ready for real-world validation | 4 | NOT_STARTED | NONE (NOT_STARTED) |
 | M-MED-01 | Media analysis foundation | 6 | IN_PROGRESS | UNIT_ISOLATED (IN_PROGRESS) |
 | M-MED-02 | Transcription engine and time-aligned transcripts | 6 | IN_PROGRESS | NONE (NOT_STARTED) |
@@ -153,9 +153,9 @@ Unresolved ownership: `creator_state`, `media_analysis`, `speaker_attribution`, 
 
 ## Next actions
 
-1. Main: finish T-QC-001 (#266) and T-PRD-001, then merge them; first fix the editor's too short captions, which block long captioned videos (coordination/mission-2026-12-24/MISSION.md, Remaining work).
-2. Lukas: start the in-app Resolve bridge once so that timeline_assembly can be tested live on a disposable project; this is the next step towards M-LFE-03.
-3. Lukas reviews the milestone weights and confirms or changes package owners.
+1. Lukas: a first controlled test on a real recording of 2 to 3 minutes (AI_Creator_Studio_Documentation/REAL_FOOTAGE_TEST.md); the pipeline is on main and has only seen generated media.
+2. Lukas: start the in-app Resolve bridge once (AI_Creator_Studio_Documentation/RESOLVE_LIVE_TEST.md) so that production and timeline_assembly can be tested live on a disposable project; this is the next step towards M-LFE-03.
+3. Lukas reviews the milestone weights, the proposed finer scale of progress (coordination/mission-2026-12-24b/PROGRESS_REVIEW.md) and the package owners.
 4. Decide Q11 (transcription engine) so M-MED-02 can be finished; it unblocks real-input work for Creator DNA and Creative Director.
 5. Lukas decides whether to approve the milestone weights (weights_status) and who owns the UNRESOLVED packages.
 6. Lukas to confirm, in ChatGPT, that the weekly "Phase 6 Readiness Check" automation can read the repository (public since 2026-11-17) and to report the result of its first completed run; until then its successful access is NOT VERIFIED.

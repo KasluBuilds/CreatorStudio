@@ -153,7 +153,10 @@ OmniRoute:
 ## 6. Change log
 
 ### 2026-12-24
-- Overnight mission authorized by Lukas (record: `coordination/mission-2026-12-24/MISSION.md`). A first pipeline from footage to a checked long-form file and vertical shorts exists on the branch of `T-PRD-001`, tested on synthetic media only; it is not on `main` yet.
+- Continuation mission of the same day (record: `coordination/mission-2026-12-24b/MISSION.md`): the pipeline, quality control, source reading, outlines, preferences from feedback and an estimated subject position are on `main`, tested on synthetic media only.
+- PROPOSED by the implementers, for Lukas to confirm or change: a preference needs three projects and 75 % agreement; a line is left out, and named, when the picture ends before it or when statements name two speakers for it; a finer scale for progress (`coordination/mission-2026-12-24b/PROGRESS_REVIEW.md`), without changing any weight.
+- Two procedures for Lukas: `RESOLVE_LIVE_TEST.md` (disposable Resolve project) and `REAL_FOOTAGE_TEST.md` (a short recording of his own).
+- Overnight mission authorized by Lukas (record: `coordination/mission-2026-12-24/MISSION.md`). A first pipeline from footage to a checked long-form file and vertical shorts was built on the branch of `T-PRD-001`, tested on synthetic media only.
 - PROPOSED by the implementers, for Lukas to confirm or change: a local ffmpeg backend beside Resolve; without marked moments everything the creator said is kept; a noted pause may be shortened only when transcript and sound both show dead air; -14 LUFS for the final file; an idea for a short without its own hook is refused.
 - DECIDED by Lukas on 2026-12-24: Croatian speech recognition is not developed in CreatorStudio. The J.A.R.V.I.S. project will supply the engine; CreatorStudio keeps a replaceable engine boundary with Whisper as the fallback.
 - Still OPEN: Q11 (which engine is used until then). A local Whisper adapter and measurements on one synthetic English voice exist, Croatian is unmeasured. Whether CC BY-SA pictures may be used (most Commons pictures are). Whether Resolve may render into `CreatorStudio\Projects`.
