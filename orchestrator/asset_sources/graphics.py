@@ -344,26 +344,27 @@ def _heading(c: Canvas, title: str, margin: float) -> float:
 
 
 def _steps(c: Canvas, title: str, items: list[str]) -> None:
+    """Numbered cards: one column in a vertical frame, otherwise one row, or two rows from five steps on."""
     u, tall, n = c.u, c.h > c.w, len(items)
     margin = c.w * (0.08 if tall else 0.06)
     top, bottom, gap, r = _heading(c, title, margin), c.h * 0.9, 56 * u, 34 * u
+    cols = 1 if tall else n if n <= 4 else 3
+    rows = math.ceil(n / cols)
+    room = (bottom - top - gap * (rows - 1)) / rows                      # height one card may have
+    w = c.w - 2 * margin if tall else min((c.w - 2 * margin - gap * (cols - 1)) / cols, 560 * u)
     numbers = fit_all([str(i + 1) for i in range(n)], 2 * r, largest=36 * u, smallest=30 * u, max_lines=1, bold=True)
-    if tall:
-        w = c.w - 2 * margin
-        blocks = fit_all(items, w - 190 * u, largest=48 * u, smallest=32 * u, max_lines=3)
-        h = min(max(b.height for b in blocks) + 96 * u, (bottom - top - gap * (n - 1)) / n)
+    extra = 96 * u if tall else 2 * r + (150 if rows == 1 else 110) * u  # card height besides the text
+    for largest in range(int(48 * u), int(30 * u) - 1, -2):
+        blocks = fit_all(items, w - (190 if tall else 56) * u, largest=largest, smallest=30 * u, max_lines=3 if tall else 5)
+        h = max(b.height for b in blocks) + extra
+        if h <= room:
+            break
     else:
-        w = min((c.w - 2 * margin - gap * (n - 1)) / n, 560 * u)
-        blocks = fit_all(items, w - 56 * u, largest=46 * u, smallest=30 * u, max_lines=5)
-        h = max(b.height for b in blocks) + 2 * r + 150 * u
-    if max(b.height for b in blocks) + (56 * u if tall else 2 * r + 100 * u) > h or n * h + (n - 1) * gap > bottom - top and tall \
-            or h > bottom - top:
         raise AssetSourceError("TEXT_DOES_NOT_FIT", "the steps need more room than the frame has")
-    used = n * (h if tall else w) + (n - 1) * gap
-    x, y = margin, top + ((bottom - top) - (used if tall else h)) / 2
-    if not tall:
-        x += (c.w - 2 * margin - used) / 2
+    left = (c.w - cols * w - (cols - 1) * gap) / 2
+    first = top + (bottom - top - rows * h - (rows - 1) * gap) / 2
     for i, (number, block) in enumerate(zip(numbers, blocks)):
+        x, y = left + (i % cols) * (w + gap), first + (i // cols) * (h + gap)
         c.box(x, y, w, h, PANEL, 14 * u)
         cx, cy = (x + 76 * u, y + h / 2) if tall else (x + w / 2, y + 46 * u + r)
         c.disc(cx, cy, r, ACCENT)
@@ -371,11 +372,12 @@ def _steps(c: Canvas, title: str, items: list[str]) -> None:
         if tall:
             c.text(block, x + 144 * u, y + h / 2, TEXT, PANEL)
         else:
-            first = cy + r
-            c.text(block, cx, first + (y + h - 14 * u - first) / 2, TEXT, PANEL, "center")
-        if i < n - 1:
-            c.arrow(x + w / 2 if tall else x + w + gap / 2, y + h + gap / 2 if tall else y + h / 2, 15 * u, MUTED, tall)
-        x, y = (x, y + h + gap) if tall else (x + w + gap, y)
+            under = cy + r
+            c.text(block, cx, under + (y + h - 14 * u - under) / 2, TEXT, PANEL, "center")
+        if i < n - 1 and tall:
+            c.arrow(x + w / 2, y + h + gap / 2, 15 * u, MUTED, True)
+        elif i < n - 1 and i % cols < cols - 1:
+            c.arrow(x + w + gap / 2, y + h / 2, 15 * u, MUTED, False)
 
 
 def _comparison(c: Canvas, title: str, sides: list[tuple[str, list[str]]]) -> None:
