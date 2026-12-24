@@ -57,3 +57,7 @@ uncommitted work. The latest log entry below says what comes next.
 - 17:00 to 19:10 the account's usage limit stopped all agents. Nothing was lost.
 - 19:15 #266 merged (quality control). Open: #278 source reading, #279 preferences, #280 subject position, #281 Supervisor. Then: outline, the pipeline
   itself, status records, this record.
+- 19:28 #278 (source reading), #279 (preferences), #280 (subject position) and #282 (Orbit shows the worker cycle) approved after independent reviews that
+  found real errors in the first three; merging one after another. #281 went back to its builder: three recovery errors after a crash.
+  The pipeline branch passed all seven end-to-end tests with real ffmpeg on generated media. A live research run inside the pipeline found 28 sources,
+  read 6 and took 14 quotes, which nobody has checked. Pipeline and outline are in review.
