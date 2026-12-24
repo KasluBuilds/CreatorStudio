@@ -34,7 +34,7 @@ English question finds nothing on a Croatian page.
 
 - **Network** (`web.py`): https only; the address behind the name must be public and is the one connected to, so a name cannot lead
   into the home network; redirects are checked again; `robots.txt` is respected and an unreadable one means no; 4 MB and 20 s per
-  request, 40 requests and 180 s per run, 1 s between requests to a host (or its `Crawl-delay`, at most 30 s). No cookies, login, proxy
+  request, 40 requests and 180 s per run, 1 s between requests to a host (or its `Crawl-delay`, at most 30 s). Host names with letters outside a-z are refused. No cookies, login, proxy
   or e-mail. Paywalls and refusals are not worked around.
 - **Text** (`extract.py`): menus, scripts, reference lists, footnote numbers and parts hidden by an attribute or a well-known class are left out; words are not changed. Rules in a
   style sheet are not evaluated, so text hidden that way can be read as visible. The

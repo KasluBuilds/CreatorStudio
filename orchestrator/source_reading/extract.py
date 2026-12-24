@@ -24,7 +24,7 @@ _FURNITURE = re.compile(r"(?<!\S)(?:(?:mw-)?references?(?:-(?:list|wrap|columns)
                         r"breadcrumbs?|toc|catlinks|hatnote|mw-editsection|noprint|cookie-?(?:banner|notice|consent|bar)|comments?(?:-(?:list|area|section))?|"
                         r"related(?:-(?:posts|articles|links))?|share(?:-(?:buttons|bar|links))?|advert(?:isement)?s?)(?!\S)", re.I)
 _UNSEEN = re.compile(r"(?<!\S)(?:sr-only|visually-hidden|visuallyhidden|screen-reader-text)(?!\S)", re.I)
-_OPTIONAL_END = {"li", "p", "td", "th", "tr", "dd", "dt"}
+_OPTIONAL_END = {"li", "p", "td", "th", "tr", "dd", "dt", "option", "optgroup", "tbody", "thead", "tfoot", "colgroup", "rt", "rp"}
 _ESCAPES = {"unicode-escape", "raw-unicode-escape", "utf-7", "idna", "punycode"}       # not encodings of pages: they rewrite the text
 _CHARSET = re.compile(rb"<meta[^>]{0,200}charset\s*=\s*[\"']?\s*([A-Za-z0-9_\-]{2,30})", re.I)
 MIN_WORDS = 20
