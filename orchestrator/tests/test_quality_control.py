@@ -16,9 +16,11 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from edit_plan import (SCHEMA_VERSION, Caption, EditPlan, ExportTarget, PlanMeta, QCExpectation, Rate, Rationale,
-                       Segment, SourceEntry, TimelineSettings, Track, TranscriptRange, Transition, validate_plan)
+                       Segment, SourceEntry, TimelineSettings, Track, Transform, TranscriptRange, Transition, validate_plan)
+from quality_control import qc as qc_module
 from quality_control import (CHECKS, HUMAN_REVIEW, RULES, QCThresholds, extract_frames, media, render_markdown,
                              revision_loop, run_qc)
+from quality_control.content_checks import compare_cells, compare_levels
 from quality_control.correctors import CORRECTORS, Correction, propose, spoken_content
 from quality_control.plan_map import PlanMap
 from quality_control.report import SEVERITIES
@@ -57,6 +59,8 @@ def plan_of(*segments, sources=(source(),), size=(160, 90), **kw):
                     segments=segments or (seg("s1", 0, 0, 50), seg("s2", 50, 60, 110)), **kw)
 
 
+# the comparison with the originals needs real files (RealMediaTests); offline tests are about everything else
+OFFLINE_CHECKS = tuple(c for c in CHECKS if c.check_id not in ("picture_content", "sound_content"))
 TRANSCRIPT = {"S1": [{"start_frame": 0, "end_frame": 50, "text": TEXT},
                      {"start_frame": 60, "end_frame": 110, "text": "and this is the second one"}]}
 
@@ -98,7 +102,8 @@ class OfflineTests(unittest.TestCase):
     def qc(self, plan, path=None, runner=None, **kw):
         d = dict(verify_sources=False, transcript=TRANSCRIPT, runner=runner or fake_tools(
             validate_plan(plan, backend="local").total_duration_frames, plan.timeline.width, plan.timeline.height))
-        return run_qc(plan, path or self.file, **{**d, **kw})
+        with mock.patch.object(qc_module, "CHECKS", OFFLINE_CHECKS):
+            return run_qc(plan, path or self.file, **{**d, **kw})
 
     def only(self, report, code):
         found = [i for i in report.issues if i.code == code]
@@ -117,7 +122,7 @@ class OfflineTests(unittest.TestCase):
         runner = fake_tools()
         rep = self.qc(plan_of(), runner=runner)
         self.assertEqual((rep.verdict, rep.codes()), ("pass", []), rep.not_run_required)
-        self.assertEqual([c.check_id for c in rep.checks], [c.check_id for c in CHECKS])
+        self.assertEqual([c.check_id for c in rep.checks], [c.check_id for c in OFFLINE_CHECKS])
         self.assertEqual(rep.check("originals_unchanged").status, "not_run")
         self.assertEqual(rep.human_review, HUMAN_REVIEW)
         json.dumps(rep.to_dict(), allow_nan=False)
@@ -418,11 +423,45 @@ class OfflineTests(unittest.TestCase):
         def same_result(plan, path):
             seen.append(plan)
             return first
-        res = revision_loop(p, lambda plan, n: self.file, qc=same_result, max_rounds=10)
+        def one_path(plan, n):
+            self.file.write_bytes(b"x" * n)
+            return self.file
+        res = revision_loop(p, one_path, qc=same_result, max_rounds=10)
         self.assertEqual((res.stopped_because, len(seen)), ("no_improvement", 2))
         self.assertEqual(res.plan, p)                                       # the change that did not help is dropped
         self.assertFalse(res.render_is_current)                             # round 2 wrote over the same file
         self.assertIs(res.rounds[1].improved, False)
+
+    def test_a_file_spoiled_by_a_failed_round_is_not_current(self):
+        def spoils(plan, n):
+            self.file.write_bytes(b"good" if n == 1 else b"half")
+            if n > 1:
+                raise RuntimeError("stopped halfway")
+            return self.file
+        res = self.loop(plan_of(captions=(cap("c1", 0, 8),)), spoils)
+        self.assertEqual((res.stopped_because, res.render_is_current), ("no_improvement", False))
+        self.assertTrue(self.loop(plan_of(seg("s1", 0, 15, 50))).render_is_current)
+
+    def test_content_that_cannot_be_compared_is_not_a_pass(self):
+        rep = run_qc(plan_of(sources=(source(path=str(self.dir / "gone.mp4")),)), self.file, transcript=TRANSCRIPT,
+                     verify_sources=False, runner=fake_tools())
+        self.assertEqual(rep.verdict, "incomplete")
+        self.assertEqual(rep.check("sound_content").status, "not_run")
+
+    def test_comparisons(self):
+        ramp = [i % 200 for i in range(576)]
+        self.assertFalse(compare_cells([x * 0.7 + 20 for x in ramp], ramp).clear)     # a grade is not other content
+        self.assertTrue(compare_cells(ramp[::-1], ramp).clear)
+        self.assertTrue(compare_cells([0] * 576, ramp).clear)
+        self.assertTrue(compare_cells([0] * 576, [200] * 576).clear)
+        self.assertFalse(compare_cells([0] * 576, [16] * 576).clear)
+        beat = [1e6 if i // 7 % 3 else 1e3 for i in range(100)]
+        wide = [0.0] * 15 + beat + [0.0] * 15
+        same = compare_levels([wide], [beat])
+        self.assertEqual((round(same.correlation, 2), same.lag_s), (1.0, 0.0))
+        late = compare_levels([[0.0] * 10 + wide[:-10]], [beat])
+        self.assertEqual(round(late.lag_s, 2), 0.2)
+        self.assertIsNone(compare_levels([wide], [[0.0] * 100]))
 
     def test_loop_survives_a_failing_renderer(self):
         def refuses_overlaps(plan, n):
@@ -568,6 +607,88 @@ class RealMediaTests(unittest.TestCase):
         gap = self.plan(seg("s1", 0, 0, 50), seg("s2", 80, 60, 110))         # a planned black, silent second
         rep = self.qc(gap, self.render(gap))
         self.assertEqual(rep.codes(), [], [(i.code, i.evidence) for i in rep.issues])
+
+    def codes(self, plan, path, **kw):
+        return {i.code for i in self.qc(plan, path, **kw).issues}
+
+    def test_other_content_than_planned(self):
+        plan = self.plan()
+        other = self.make("other", "mandelbrot=s=160x90:r=25,trim=duration=6", "anoisesrc=r=48000:d=6:a=0.1")
+        wrong = {"another recording": self.plan(path=other),
+                 "wrong ranges": self.plan(seg("s1", 0, 30, 80), seg("s2", 50, 95, 145)),
+                 "swapped": self.plan(seg("s2", 0, 60, 110), seg("s1", 50, 0, 50))}
+        for name, made_from in wrong.items():
+            for profile in ("review", "final"):
+                with self.subTest(name=name, profile=profile):
+                    self.assertIn("PICTURE_NOT_AS_PLANNED", self.codes(plan, self.render(made_from), profile=profile))
+        good = self.render(plan)
+        self.assertIn("SOUND_NOT_AS_PLANNED", self.codes(plan, self.render(wrong["another recording"])))
+        noise = self.dir / "noise.mp4"
+        self.ff("-i", good, "-f", "lavfi", "-i", "anoisesrc=r=48000:d=4:a=0.01", "-map", "0:v", "-map", "1:a", "-c:v", "copy",
+                "-c:a", "aac", noise)
+        self.assertIn("SOUND_NOT_AS_PLANNED", self.codes(plan, noise))
+        box = self.render(plan, vf="drawbox=enable='between(n,60,79)':color=black:t=fill,"
+                                   "drawbox=enable='between(n,60,79)':x=60:y=75:w=40:h=10:color=white:t=fill")
+        found = self.one(self.qc(plan, box), "PICTURE_NOT_AS_PLANNED")
+        self.assertEqual(found.frame_range, (60, 80))
+
+    def test_missing_b_roll_and_text_and_a_filled_gap(self):
+        base = self.plan().segments
+        still = self.dir / "still.png"
+        self.ff("-f", "lavfi", "-i", "mandelbrot=s=320x240", "-frames:v", "1", still)
+        roll = seg("b1", 60, 0, 30, "I1", purpose="b_roll", track_id="v2", media="video", audio_track_id=None, speaker="none",
+                   transform=Transform(1500, 10, -5))
+        plan = plan_of(*base, roll, captions=(cap("c1", 0, 50),), sources=(self.entry("S1", self.src), self.entry(
+            "I1", still, origin="graphic", is_still=True, has_audio=False, asset_id="x", rights="generated_local")))
+        bare = self.render(self.plan())
+        rep = self.qc(plan, bare, profile="final")
+        self.assertEqual(self.one(rep, "PICTURE_NOT_AS_PLANNED").segment_ids, ("b1",))
+        self.assertEqual(self.one(rep, "TEXT_NOT_VISIBLE").caption_ids, ("c1",))
+        full = self.dir / "full.mp4"                       # fitted: 120x90; zoomed: 180x135; moved 10 right, 5 down
+        self.ff("-i", bare, "-i", still, "-filter_complex", "[1:v]scale=180:135[p];[0:v]drawbox=x=40:y=76:w=80:h=5:"
+                "color=white:t=fill:enable='lt(n,50)'[b];[b][p]overlay=x=0:y=-17.5:enable='between(n,60,89)'", "-c:a", "copy",
+                full)
+        self.assertEqual(self.codes(plan, full, profile="final"), set())
+        gap = self.plan(seg("s1", 0, 0, 50), seg("s2", 75, 60, 110))
+        filled = self.render(self.plan(seg("s1", 0, 0, 75), seg("s2", 75, 60, 110)))
+        self.assertLessEqual({"PICTURE_IN_GAP", "SOUND_IN_GAP"}, self.codes(gap, filled))
+
+    def test_sound_rhythm_and_delay(self):
+        beat = "volume='0.1+0.9*lt(mod(t*t,1.3),0.6)':eval=frame"
+        talk = self.make("talk", "testsrc2=s=160x90:r=25:d=6", f"sine=f=440:r=48000:d=6,volume=2,{beat}")
+        plan = self.plan(seg("s1", 0, 0, 100), path=talk)
+        self.assertEqual(self.codes(plan, self.render(plan), transcript=None), set())
+        moved = self.render(self.plan(seg("s1", 0, 40, 140), path=talk))
+        self.assertIn("SOUND_NOT_AS_PLANNED", self.codes(plan, moved, transcript=None))
+        late = self.render(plan, af="adelay=200,atrim=duration=4")
+        self.assertIn("SOUND_SHIFTED", self.codes(plan, late, transcript=None))
+
+    def test_a_faithful_rough_copy_never_fails(self):
+        plan = self.plan()
+        rough = self.render(plan, vf="scale=80:46,noise=alls=10:allf=t,eq=brightness=0.05:contrast=0.9,"
+                                     "fade=out:st=3.6:d=0.4", af="volume=-3dB,afade=out:st=3.6:d=0.4", out=("-crf", "38"))
+        rep = self.qc(plan, rough)
+        self.assertFalse(rep.by_severity("blocker") + rep.by_severity("major"), rep.codes())
+
+    def test_review_copy_of_a_locked_off_shot(self):
+        for name, extra in (("still", ""), ("speck", ",drawbox=x=300+mod(n\\,60):y=100:w=12:h=12:color=red:t=fill")):
+            shot = self.make(name, f"smptebars=s=640x360:r=25:d=6,noise=alls=12:allf=t{extra.replace('mod(n', 'mod(t*25')}",
+                             "sine=f=440:r=48000:d=6,volume=2")
+            plan = self.plan(seg("s1", 0, 0, 100), path=shot, size=(640, 360))
+            rep = self.qc(plan, self.render(plan, vf="scale=160:90", out=("-crf", "32")), transcript=None)
+            self.assertEqual(rep.codes(), [], name)
+            self.assertTrue(rep.check("frozen_picture").measured["explained"], name)
+
+    def test_words_inside_a_recorded_pause_are_not_lost_silently(self):
+        tone = "sine=f=440:r=48000:d=6,volume=2,volume=0:enable='between(t,0.5,1.7)+between(t,2.2,3.4)'"
+        talk = self.make("words", "testsrc2=s=160x90:r=25:d=6", tone)
+        plan = self.plan(seg("s1", 0, 0, 100), path=talk)
+        words = {"S1": [{"start_frame": 0, "end_frame": 12, "text": "I would"},
+                        {"start_frame": 43, "end_frame": 55, "text": "never sell it"},
+                        {"start_frame": 85, "end_frame": 100, "text": "again"}]}
+        self.assertNotIn("SILENCE_IN_DIALOGUE", self.codes(plan, self.render(plan), transcript=words))
+        rep = self.qc(plan, self.render(plan, af="volume=0:enable='between(t,0.5,3.4)'"), transcript=words)
+        self.assertIn("from 1.7", self.one(rep, "SILENCE_IN_DIALOGUE").evidence)
 
     def test_wrong_size_rate_and_length(self):
         plan = self.plan()

@@ -8,6 +8,7 @@ from typing import Any, Callable
 
 from edit_plan import EditPlan
 
+from . import content_checks as c
 from . import plan_checks as p
 from . import render_checks as r
 from .context import Context, NotApplicable, NotRun, Outcome
@@ -36,6 +37,8 @@ CHECKS: tuple[Check, ...] = (
     Check("frame_count", "Decoded frame count equals the plan", r.frame_count),
     Check("full_decode", "The whole file decodes without errors", r.full_decode),
     Check("av_length", "Picture and sound start together and have the planned length", r.av_length),
+    Check("picture_content", "The planned pictures and texts are shown (samples)", c.picture_content),
+    Check("sound_content", "The planned sound is heard (level over time)", c.sound_content),
     Check("black_frames", "No unplanned black frames", r.black_frames),
     Check("frozen_picture", "No unplanned frozen picture", r.frozen_picture),
     Check("silence", "No unplanned silence", r.silence),
@@ -82,6 +85,7 @@ def run_qc(plan: EditPlan, render_path: str | os.PathLike | None, *, profile: st
                   backend=backend, runner=runner, timeout_s=timeout_s)
     issues: list[Issue] = []
     records: list[CheckRecord] = []
+    for_person: list[str] = []
     for check in CHECKS:
         required, outcome, status, reason = _required(check, ctx), Outcome(), "passed", None
         try:
@@ -95,10 +99,12 @@ def run_qc(plan: EditPlan, render_path: str | os.PathLike | None, *, profile: st
             status, reason = "not_run", f"internal error: {type(exc).__name__}: {exc}"
         found = [replace(i, auto_correction_safe=_correctable(plan, i, backend)) for i in outcome.issues]
         issues += found
+        for_person += outcome.for_person
         records.append(CheckRecord(check.check_id, check.description, status, required, reason, outcome.measured,
                                    tuple(i.issue_id for i in found)))
     return QCReport(verdict_of(tuple(issues), tuple(records)), tuple(issues), tuple(records), profile, path,
-                    _digest(path) if ctx.file_ok else None, ctx.validation.plan_hash, HUMAN_REVIEW,
+                    file_sha256(path) if ctx.file_ok else None, ctx.validation.plan_hash,
+                    (*for_person, *HUMAN_REVIEW),
                     _expectations(ctx, records), limits.describe())
 
 
@@ -128,7 +134,7 @@ def _correctable(plan: EditPlan, issue: Issue, backend: str) -> bool:
         return False                                       # the plan is too broken to correct automatically
 
 
-def _digest(path: str) -> str | None:
+def file_sha256(path: str) -> str | None:
     try:
         with open(path, "rb") as f:
             return hashlib.file_digest(f, "sha256").hexdigest()

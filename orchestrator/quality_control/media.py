@@ -38,14 +38,14 @@ class ToolError(Exception):
         self.code = code
 
 
-def run_tool(name: str, args: list[str], *, runner: Runner | None, timeout: float) -> Any:
+def run_tool(name: str, args: list[str], *, runner: Runner | None, timeout: float, binary: bool = False) -> Any:
     exe = shutil.which(name) or (name if runner is not None else None)
     if exe is None:
         raise ToolError("unavailable", f"{name} was not found")
     try:
-        return (runner or subprocess.run)([exe, *args], capture_output=True, text=True, encoding="utf-8",
-                                          errors="replace", stdin=subprocess.DEVNULL, timeout=timeout, check=False,
-                                          shell=False)
+        text = {} if binary else {"text": True, "encoding": "utf-8", "errors": "replace"}
+        return (runner or subprocess.run)([exe, *args], capture_output=True, stdin=subprocess.DEVNULL, timeout=timeout,
+                                          check=False, shell=False, **text)
     except subprocess.TimeoutExpired:
         raise ToolError("timeout", f"{name} did not finish within {timeout:g} s") from None
     except OSError as exc:
@@ -230,14 +230,16 @@ def parse_signal(stdout: str, stderr: str, returncode: int, *, video: bool) -> S
 
 def measure(path: str, limits: QCThresholds, *, video: bool, audio: bool, frame_s: float, start_s: float | None = None,
             length_s: float | None = None, freeze_min_s: float | None = None, silence_dbfs: float | None = None,
-            silence_min_s: float | None = None, runner: Runner | None = None, timeout: float = 1800) -> Signal:
-    """Decode `path` (or the given range of it) once and measure the chosen streams."""
+            silence_min_s: float | None = None, freeze_noise: float | None = None, small: bool = False, runner: Runner | None = None, timeout: float = 1800) -> Signal:
+    """Decode `path` (or the given range of it) once and measure the chosen streams. `small` averages the picture down
+    first, which removes sensor noise."""
     chains, outputs = [], []
     if video:
         black_s = max(0.5, limits.black_min_frames - 0.5) * frame_s        # half a frame less: times are rounded
         freeze_s = limits.freeze_min_s if freeze_min_s is None else freeze_min_s
-        chains.append(f"[0:V:0]setpts=PTS-STARTPTS,blackdetect=d={black_s:.6f}:pic_th={limits.black_picture_ratio}:"
-                      f"pix_th={limits.black_pixel_level},freezedetect=n={limits.freeze_noise}:d={freeze_s:.6f}[v]")
+        noise_v = limits.freeze_noise if freeze_noise is None else freeze_noise
+        chains.append(f"[0:V:0]{'scale=64:36:flags=area,' if small else ''}setpts=PTS-STARTPTS,blackdetect=d={black_s:.6f}:pic_th={limits.black_picture_ratio}:"
+                      f"pix_th={limits.black_pixel_level},freezedetect=n={noise_v}:d={freeze_s:.6f}[v]")
         outputs += ["-map", "[v]", "-fps_mode", "passthrough", "-f", "null", "-"]
     if audio:
         noise = limits.silence_dbfs if silence_dbfs is None else silence_dbfs
@@ -255,3 +257,19 @@ def measure(path: str, limits: QCThresholds, *, video: bool, audio: bool, frame_
                                "-i", os.path.abspath(path), "-filter_complex", ";".join(chains), *outputs],
                     runner=runner, timeout=timeout)
     return parse_signal(proc.stdout or "", proc.stderr or "", proc.returncode, video=video)
+
+
+def decode_raw(path: str, graph: str, kind: str, *, start_s: float | None = None, length_s: float | None = None,
+               frames: int | None = None, runner: Runner | None = None, timeout: float = 1800) -> bytes:
+    """The output `[o]` of a filter graph as raw bytes ("rawvideo" or "s16le")."""
+    window = [] if start_s is None else ["-ss", f"{max(0.0, start_s):.6f}"]
+    window += [] if length_s is None else ["-t", f"{length_s:.6f}"]
+    count = [] if frames is None else ["-frames:v", str(frames)]
+    pace = ["-fps_mode", "passthrough"] if kind == "rawvideo" else []
+    proc = run_tool("ffmpeg", ["-hide_banner", "-nostdin", "-v", "error", *SAFE_INPUT, *window, "-i",
+                               os.path.abspath(path), "-filter_complex", graph, "-map", "[o]", *pace, *count, "-f", kind,
+                               "-"], runner=runner, timeout=timeout, binary=True)
+    if not proc.stdout:
+        message = proc.stderr.decode("utf-8", "replace") if isinstance(proc.stderr, bytes) else str(proc.stderr or "")
+        raise ToolError("unreadable", "ffmpeg gave no data: " + " ".join(message.split())[:200])
+    return proc.stdout

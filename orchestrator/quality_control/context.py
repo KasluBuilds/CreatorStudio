@@ -33,6 +33,7 @@ class NotApplicable(Exception):
 class Outcome:
     issues: list[Issue] = field(default_factory=list)
     measured: dict[str, Any] = field(default_factory=dict)
+    for_person: list[str] = field(default_factory=list)      # named parts this check could not decide
 
 
 def usable_transcript(transcript: Any) -> tuple[dict[str, list[dict]] | None, str]:
@@ -105,6 +106,15 @@ class Context:
         return self._once("signal", make)
 
     # -------------------------------------------------------------- originals
+    def raw(self, path: str, graph: str, kind: str, **window: Any) -> bytes:
+        """Decoded pictures or samples of a file; NotRun when there are none."""
+        if not path or not os.path.isfile(path):
+            raise NotRun("the file is not available")
+        try:
+            return media.decode_raw(path, graph, kind, runner=self.runner, timeout=self.timeout_s, **window)
+        except media.ToolError as exc:
+            raise NotRun(str(exc), exc.code) from None
+
     def source_signal(self, span: Span, start: int, end: int, kind: str, **settings: Any) -> media.Signal | None:
         """Measure what the original holds where the timeline frames [start, end) come from. None = not possible."""
         pad = 1.0 / float(self.map.rate) if kind == "video" else 0.0     # seeking may land one frame later
