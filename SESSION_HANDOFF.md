@@ -4,7 +4,7 @@
 
 # Session handoff
 
-Status record dated **2026-11-18**. Baseline commit **`93a9a829e073`** on `main`.
+Status record dated **2026-12-24**. Baseline commit **`93a9a829e073`** on `main`.
 
 ## User-action gates (things Lukas must be told at a milestone)
 
@@ -26,8 +26,8 @@ Status record dated **2026-11-18**. Baseline commit **`93a9a829e073`** on `main`
 
 ## Progress (computed from PROJECT_STATUS.json)
 
-- Implementation: **43.0%**  
-- Verification: **16.5%**  
+- Implementation: **58.5%**  
+- Verification: **20.9%**  
 - 29 milestones, total weight 164. Verification never exceeds implementation. Weights are PROPOSED: drafted by an AI session and not yet reviewed by Lukas, so these figures are provisional. 
 - How to read them: *implementation* is the weighted share of milestones whose code exists (half credit if in progress); *verification* is the weighted share demonstrated at the level evidence supports. Neither measures effort, time left, or whether the product works on real footage.
 - Milestones verified on reviewed real input: 0 of 29 (none).
@@ -39,12 +39,12 @@ Status record dated **2026-11-18**. Baseline commit **`93a9a829e073`** on `main`
 | Governance | 6 | 100.0% | 37.5% |
 | Phase 0 | 5 | 100.0% | 50.0% |
 | Phase 1 | 10 | 100.0% | 50.0% |
-| Phase 2 | 22 | 59.1% | 29.5% |
+| Phase 2 | 22 | 72.7% | 29.5% |
 | Phase 3 | 21 | 47.6% | 16.7% |
-| Phase 4 | 22 | 65.9% | 19.3% |
-| Phase 5 | 26 | 23.1% | 5.8% |
+| Phase 4 | 22 | 77.3% | 25.0% |
+| Phase 5 | 26 | 84.6% | 21.2% |
 | Phase 6 | 22 | 0.0% | 0.0% |
-| Phase 7 | 8 | 0.0% | 0.0% |
+| Phase 7 | 8 | 50.0% | 25.0% |
 | Phase 8 | 6 | 0.0% | 0.0% |
 | State foundation | 6 | 100.0% | 25.0% |
 
@@ -59,8 +59,8 @@ Status record dated **2026-11-18**. Baseline commit **`93a9a829e073`** on `main`
 | M-DNA-01 | Creator DNA evidence store and confidence model | 6 | IMPLEMENTED | UNIT_ISOLATED (IN_PROGRESS) |
 | M-DNA-02 | Creator DNA learned from real recordings | 8 | NOT_STARTED | NONE (NOT_STARTED) |
 | M-DNA-03 | Creator-facing review of transcripts, speakers and traits | 3 | NOT_STARTED | NONE (NOT_STARTED) |
-| M-EDT-01 | Validated edit-plan schema and Editor planning workflow | 8 | NOT_STARTED | NONE (NOT_STARTED) |
-| M-EDT-02 | High-level validated Resolve wrapper | 8 | NOT_STARTED | NONE (NOT_STARTED) |
+| M-EDT-01 | Validated edit-plan schema and Editor planning workflow | 8 | IMPLEMENTED | UNIT_ISOLATED (IN_PROGRESS) |
+| M-EDT-02 | High-level validated Resolve wrapper | 8 | IMPLEMENTED | UNIT_ISOLATED (IN_PROGRESS) |
 | M-HRD-01 | Production hardening | 6 | NOT_STARTED | NONE (NOT_STARTED) |
 | M-INF-01 | Canonical GitHub repository and safety configuration | 3 | IMPLEMENTED | INTEGRATION (IN_PROGRESS) |
 | M-INF-02 | Governance layer and deterministic progress calculation | 3 | IMPLEMENTED | UNIT_ISOLATED (IN_PROGRESS) |
@@ -72,12 +72,12 @@ Status record dated **2026-11-18**. Baseline commit **`93a9a829e073`** on `main`
 | M-LFE-02 | Review render, QC loop and export verification | 8 | NOT_STARTED | NONE (NOT_STARTED) |
 | M-LFE-03 | First end-to-end long-form pipeline ready for real-world validation | 4 | NOT_STARTED | NONE (NOT_STARTED) |
 | M-MED-01 | Media analysis foundation | 6 | IN_PROGRESS | UNIT_ISOLATED (IN_PROGRESS) |
-| M-MED-02 | Transcription engine and time-aligned transcripts | 6 | BLOCKED | NONE (NOT_STARTED) |
+| M-MED-02 | Transcription engine and time-aligned transcripts | 6 | IN_PROGRESS | NONE (NOT_STARTED) |
 | M-RSR-01 | Research Agent offline foundation | 6 | IMPLEMENTED | UNIT_ISOLATED (IN_PROGRESS) |
-| M-RSR-02 | Live research providers and pipeline integration | 5 | NOT_STARTED | NONE (NOT_STARTED) |
+| M-RSR-02 | Live research providers and pipeline integration | 5 | IN_PROGRESS | UNIT_ISOLATED (IN_PROGRESS) |
 | M-RSV-01 | Resolve Free scripting, bridge and MCP baseline | 5 | IMPLEMENTED | INTEGRATION (IN_PROGRESS) |
 | M-RSV-02 | Safe, validated Resolve operations | 10 | IMPLEMENTED | INTEGRATION (IN_PROGRESS) |
-| M-SFE-01 | Short-form repurposing and vertical export | 8 | NOT_STARTED | NONE (NOT_STARTED) |
+| M-SFE-01 | Short-form repurposing and vertical export | 8 | IN_PROGRESS | UNIT_ISOLATED (IN_PROGRESS) |
 | M-SHT-01 | Shot, transition and candidate detection with CLI | 5 | IMPLEMENTED | INTEGRATION (IN_PROGRESS) |
 | M-SPK-01 | Speaker attribution and Creator DNA eligibility | 4 | IMPLEMENTED | INTEGRATION (IN_PROGRESS) |
 | M-STA-01 | Persistent project state, checkpoints, handoff and recovery | 6 | IMPLEMENTED | UNIT_ISOLATED (IN_PROGRESS) |
@@ -98,6 +98,12 @@ Status record dated **2026-11-18**. Baseline commit **`93a9a829e073`** on `main`
 | T-RSR-002 Live research providers: Wikipedia, Crossref, arXiv and a brief builder for the pipeline (M-RSR-02) | claude:repository-coordinator | `task/t-rsr-002-research-providers` | ACTIVE | 2026-12-25T01:50:22+00:00 | orchestrator/research_providers/, orchestrator/tests/test_research_providers.py |
 | T-AST-005 Asset sources: Wikimedia Commons adapter, locally generated graphics and a needs-to-manifest resolver (M-AST-02) | claude:repository-coordinator | `task/t-ast-005-asset-sources` | ACTIVE | 2026-12-25T01:50:25+00:00 | orchestrator/asset_sources/, orchestrator/tests/test_asset_sources.py |
 | T-PRD-002 Mission records: package ownership entries, status and roadmap reconciliation, mission record | claude:repository-coordinator | `task/t-prd-002-mission-records` | ACTIVE | 2026-12-25T03:15:24+00:00 | ACTIVE_TASKS.json, PROJECT_STATUS.json, SESSION_HANDOFF.md, CHANGELOG.md, coordination/mission-2026-12-24/, AI_Creator_Studio_Documentation/ROADMAP.md, AI_Creator_Studio_Documentation/DECISIONS_AND_OPEN_QUESTIONS.md |
+| T-DEV-079 dev_supervisor: several workers at once and the whole task cycle, shown on a disposable repository | claude:repository-coordinator | `task/t-dev-079-worker-cycle` | ACTIVE | 2026-12-25T15:22:25+00:00 | orchestrator/dev_supervisor/orchestrate.py, orchestrator/dev_supervisor/dispatch_routing.py, orchestrator/dev_supervisor/config.py, orchestrator/dev_supervisor/cli.py, orchestrator/dev_supervisor/snapshot.py, orchestrator/dev_supervisor/WORKER_CYCLE.md, orchestrator/dev_supervisor/WORKER_DISPATCH.md, orchestrator/tests/test_dev_orchestrate.py, orchestrator/tests/test_dev_dispatch_routing.py, orchestrator/tests/test_dev_cli.py, orchestrator/tests/test_dev_snapshot.py, orchestrator/tests/test_dev_docs.py |
+| T-PRD-003 Records of the continuation mission of 2026-12-24 | claude:repository-coordinator | `task/t-prd-003-continuation` | ACTIVE | 2026-12-25T15:22:25+00:00 | coordination/mission-2026-12-24b/, AI_Creator_Studio_Documentation/RESOLVE_LIVE_TEST.md, AI_Creator_Studio_Documentation/REAL_FOOTAGE_TEST.md |
+| T-DSH-003 Orbit explains its progress figure | claude:repository-coordinator | `task/t-dsh-003-explain-progress` | ACTIVE | 2026-12-25T15:22:25+00:00 | dashboard/desktop/, orchestrator/tests/test_dashboard_app.py |
+| T-RSR-003 Reading sources: retrieval, extraction, claims with evidence, contradictions | claude:repository-coordinator | `task/t-rsr-003-source-reading` | ACTIVE | 2026-12-25T15:22:25+00:00 | orchestrator/source_reading/, orchestrator/tests/test_source_reading.py |
+| T-SCR-001 Outline for a recording from research and the creator's idea | claude:repository-coordinator | `task/t-scr-001-outline` | ACTIVE | 2026-12-25T15:22:25+00:00 | orchestrator/outline/, orchestrator/tests/test_outline.py |
+| T-DNA-003 Creator preferences learned from feedback on finished videos | claude:repository-coordinator | `task/t-dna-003-preferences` | ACTIVE | 2026-12-25T15:22:25+00:00 | orchestrator/creator_preferences/, orchestrator/tests/test_creator_preferences.py |
 
 Leases are not judged here (this file never reads the clock): run `cd orchestrator && python -B -m governance leases` to list expired ones.
 
@@ -126,6 +132,9 @@ Leases are not judged here (this file never reads the clock): run `cd orchestrat
 | `research_providers` | claude:repository-coordinator | ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's mission of 2026-12-24, which authorizes implementing the missing roadmap subsystems; Lukas may reassign it |
 | `asset_sources` | claude:repository-coordinator | ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's mission of 2026-12-24, which authorizes implementing the missing roadmap subsystems; Lukas may reassign it |
 | `production` | claude:repository-coordinator | ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's mission of 2026-12-24, which authorizes implementing the missing roadmap subsystems; Lukas may reassign it |
+| `source_reading` | claude:repository-coordinator | ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's continuation mission of 2026-12-24, which asks for this subsystem; Lukas may reassign it |
+| `outline` | claude:repository-coordinator | ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's continuation mission of 2026-12-24, which asks for this subsystem; Lukas may reassign it |
+| `creator_preferences` | claude:repository-coordinator | ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's continuation mission of 2026-12-24, which asks for this subsystem; Lukas may reassign it |
 
 Unresolved ownership: `creator_state`, `media_analysis`, `speaker_attribution`, `cross_package_tests`. Touching these needs an integration agreement (see PROJECT_OPERATING_PROTOCOL.md).
 
@@ -144,12 +153,14 @@ Unresolved ownership: `creator_state`, `media_analysis`, `speaker_attribution`, 
 
 ## Next actions
 
-1. Lukas reviews the milestone weights and confirms or changes package owners.
-2. Decide Q11 (transcription engine) so M-MED-02 can start; it unblocks real-input work for Creator DNA and Creative Director.
-3. Lukas decides whether to approve the milestone weights (weights_status) and who owns the UNRESOLVED packages.
-4. Lukas to confirm, in ChatGPT, that the weekly "Phase 6 Readiness Check" automation can read the repository (public since 2026-11-17) and to report the result of its first completed run; until then its successful access is NOT VERIFIED.
-5. Deferred from wave w01 (waves/w01-acquisition-providers-review/DEFERRED.md): Research providers (M-RSR-02, offline and transport-injected) to be scheduled in a future wave after PR #32 lands or is withdrawn, and the Creator review workflow (M-DNA-03) after PR #34 lands or is withdrawn; Q30 and Q39 (review workflow shape, how the creator is identified) remain decisions for Lukas.
-6. Lukas: decide whether Resolve renders may be written into CreatorStudio\Projects (bridge output allowlist; currently only the Movies folder). Needed before long-form renders inside project folders.
+1. Main: finish T-QC-001 (#266) and T-PRD-001, then merge them; first fix the editor's too short captions, which block long captioned videos (coordination/mission-2026-12-24/MISSION.md, Remaining work).
+2. Lukas: start the in-app Resolve bridge once so that timeline_assembly can be tested live on a disposable project; this is the next step towards M-LFE-03.
+3. Lukas reviews the milestone weights and confirms or changes package owners.
+4. Decide Q11 (transcription engine) so M-MED-02 can be finished; it unblocks real-input work for Creator DNA and Creative Director.
+5. Lukas decides whether to approve the milestone weights (weights_status) and who owns the UNRESOLVED packages.
+6. Lukas to confirm, in ChatGPT, that the weekly "Phase 6 Readiness Check" automation can read the repository (public since 2026-11-17) and to report the result of its first completed run; until then its successful access is NOT VERIFIED.
+7. Deferred from wave w01 (waves/w01-acquisition-providers-review/DEFERRED.md): Research providers (M-RSR-02, offline and transport-injected) to be scheduled in a future wave after PR #32 lands or is withdrawn, and the Creator review workflow (M-DNA-03) after PR #34 lands or is withdrawn; Q30 and Q39 (review workflow shape, how the creator is identified) remain decisions for Lukas.
+8. Lukas: decide whether Resolve renders may be written into CreatorStudio\Projects (bridge output allowlist; currently only the Movies folder). Needed before long-form renders inside project folders.
 
 ## Where things live
 
