@@ -155,7 +155,8 @@ OmniRoute:
 ### 2026-12-24
 - Overnight mission authorized by Lukas (record: `coordination/mission-2026-12-24/MISSION.md`). A first pipeline from footage to a checked long-form file and vertical shorts exists on the branch of `T-PRD-001`, tested on synthetic media only; it is not on `main` yet.
 - PROPOSED by the implementers, for Lukas to confirm or change: a local ffmpeg backend beside Resolve; without marked moments everything the creator said is kept; a noted pause may be shortened only when transcript and sound both show dead air; -14 LUFS for the final file; an idea for a short without its own hook is refused.
-- Still OPEN: Q11 (engine). A local Whisper adapter and measurements on one synthetic English voice exist, Croatian is unmeasured. Whether CC BY-SA pictures may be used (most Commons pictures are). Whether Resolve may render into `CreatorStudio\Projects`.
+- DECIDED by Lukas on 2026-12-24: Croatian speech recognition is not developed in CreatorStudio. The J.A.R.V.I.S. project will supply the engine; CreatorStudio keeps a replaceable engine boundary with Whisper as the fallback.
+- Still OPEN: Q11 (which engine is used until then). A local Whisper adapter and measurements on one synthetic English voice exist, Croatian is unmeasured. Whether CC BY-SA pictures may be used (most Commons pictures are). Whether Resolve may render into `CreatorStudio\Projects`.
 - Problems reported to other packages, not fixed: `creative_director` can refuse its own brief when a cold open is also a callback's payoff; `media_analysis.save_transcript` refuses a second transcript that differs only in its creation time.
 
 ### 2026-11-18

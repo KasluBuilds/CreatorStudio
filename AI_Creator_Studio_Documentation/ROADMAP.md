@@ -111,7 +111,7 @@ Foundations: `orchestrator/research/` (M-RSR-01) and `orchestrator/assets/` (M-A
 `orchestrator/creative_director/` (M-CRD-01) is an offline story-brief foundation. The edit-plan contract is `orchestrator/edit_plan/` and the editor is `orchestrator/editor/` (M-EDT-01). `[~]` below means: implemented and tested on synthetic media, not on real footage.
 
 - [~] Define validated edit-plan JSON schema. (`edit-plan/0.2`)
-- [~] Build Creative Director workflow. (Runs inside the pipeline; moments come from a person, a model in a session, or weak word heuristics.)
+- [~] Build Creative Director workflow. (Runs inside the pipeline on the branch of `T-PRD-001`, not on `main`; moments come from a person, a model in a session, or weak word heuristics.)
 - [~] Build Editor planning workflow.
 - [~] Add source-range/frame validation.
 - [~] Add track/operation capability validation.

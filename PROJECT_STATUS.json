@@ -30,7 +30,7 @@
     "Main: finish T-QC-001 (#266) and T-PRD-001, then merge them; first fix the editor's too short captions, which block long captioned videos (coordination/mission-2026-12-24/MISSION.md, Remaining work).",
     "Lukas: start the in-app Resolve bridge once so that timeline_assembly can be tested live on a disposable project; this is the next step towards M-LFE-03.",
     "Lukas reviews the milestone weights and confirms or changes package owners.",
-    "Decide Q11 (transcription engine) so M-MED-02 can start; it unblocks real-input work for Creator DNA and Creative Director.",
+    "Decide Q11 (transcription engine) so M-MED-02 can be finished; it unblocks real-input work for Creator DNA and Creative Director.",
     "Lukas decides whether to approve the milestone weights (weights_status) and who owns the UNRESOLVED packages.",
     "Lukas to confirm, in ChatGPT, that the weekly \"Phase 6 Readiness Check\" automation can read the repository (public since 2026-11-17) and to report the result of its first completed run; until then its successful access is NOT VERIFIED.",
     "Deferred from wave w01 (waves/w01-acquisition-providers-review/DEFERRED.md): Research providers (M-RSR-02, offline and transport-injected) to be scheduled in a future wave after PR #32 lands or is withdrawn, and the Creator review workflow (M-DNA-03) after PR #34 lands or is withdrawn; Q30 and Q39 (review workflow shape, how the creator is identified) remain decisions for Lukas.",
@@ -725,7 +725,7 @@
       "weight_rationale": "Real-world integration work with external services, cost and reliability risks.",
       "implementation": {
         "state": "IN_PROGRESS",
-        "summary": "Web, encyclopaedia and scholarly providers work without keys and feed the research contract (`research_providers`, T-RSR-002). NOT done: trend providers, reading the sources, confirming claims."
+        "summary": "Encyclopaedia and scholarly providers (Wikipedia, Crossref, Europe PMC, arXiv) work without keys and feed the research contract (`research_providers`, T-RSR-002). NOT done: general web search, trend providers, reading the sources, confirming claims."
       },
       "verification": {
         "state": "IN_PROGRESS",
@@ -860,7 +860,7 @@
       "weight_rationale": "The contract between creative reasoning and deterministic execution; high design risk.",
       "implementation": {
         "state": "IMPLEMENTED",
-        "summary": "Edit-plan contract 0.2 with frame-exact validation, rights, capability gate and quote checks (`edit_plan`, T-EDT-001), and the editor that turns a brief into a validated plan with a record for every decision (`editor`, T-EDT-003)."
+        "summary": "Edit-plan contract 0.2 with frame-exact validation, rights, capability gate and quote checks (`edit_plan`, T-EDT-001), and the editor that turns a brief into a validated plan with a record for every decision (`editor`, T-EDT-003). Known defect: on long captioned videos a single word can stay on screen too briefly."
       },
       "verification": {
         "state": "IN_PROGRESS",
