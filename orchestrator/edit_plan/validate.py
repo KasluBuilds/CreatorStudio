@@ -16,12 +16,14 @@ from .issues import PlanIssue, ValidationReport, error, warning
 from .schema import (MARKER_COLORS, MEDIA_PARTS, PURPOSES, RANGE_CONVENTIONS, TITLE_POSITIONS, TRACK_KINDS,
                      EditPlan)
 
+MAX_TRACKS = 32       # per kind; the executor refuses more
+
 BACKENDS = ("resolve", "local")
 GAIN_RANGE = (-60, 12)
 ZOOM_RANGE = (10, 20000)
 
-ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$")
-_SHA256 = re.compile(r"^[0-9a-f]{64}$")
+ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,31}")
+_SHA256 = re.compile(r"[0-9a-f]{64}")
 MAX_DIMENSION = 8192
 
 Transcript = Mapping[str, Sequence[Mapping[str, Any]]]
@@ -44,8 +46,17 @@ def validate_plan(plan: EditPlan, *, export_allowlist: Iterable[str] = (),
     if backend not in BACKENDS:
         return ValidationReport(issues=(error("BACKEND_UNKNOWN", "/", f"{backend!r} is not one of {BACKENDS}"),))
     allow = tuple(export_allowlist)
+    # A plan built in code has skipped the loader. Its rules (version, allowed values, exact types) hold for it too.
+    try:
+        EditPlan.from_dict(plan.to_dict())
+        strict: list[PlanIssue] = []
+    except PlanSchemaError as exc:
+        strict = [error(exc.code, exc.path or "/", exc.message)]
+    except Exception as exc:  # noqa: BLE001 - not even a plan-shaped object
+        return ValidationReport(issues=(error("SCHEMA_BAD_VALUE", "/", f"not an edit plan: {type(exc).__name__}: {exc}"),))
     try:
         issues, total, gaps = _Validator(plan, transcript).run()
+        issues = strict + issues
         issues += fidelity.check_dialogue(plan)
         issues += fidelity.check_assets(plan)
         issues += fidelity.check_captions(plan, transcript)
@@ -57,9 +68,10 @@ def validate_plan(plan: EditPlan, *, export_allowlist: Iterable[str] = (),
             digest = plan_hash(plan)
         except (ValueError, TypeError):
             digest = None
-        return ValidationReport(issues=tuple(issues), total_duration_frames=total, gaps=tuple(gaps), plan_hash=digest)
+        return ValidationReport(issues=tuple(issues), total_duration_frames=total, gaps=tuple(gaps), plan_hash=digest,
+                                notes=_unchecked(plan))
     except Exception as exc:  # noqa: BLE001 - the contract is "never raise on bad data"
-        return ValidationReport(issues=(error("VALIDATION_INTERNAL_ERROR", "/", f"{type(exc).__name__}: {exc}"),))
+        return ValidationReport(issues=(*strict, error("VALIDATION_INTERNAL_ERROR", "/", f"{type(exc).__name__}: {exc}"),))
 
 
 def _is_int(v: Any) -> bool:
@@ -100,7 +112,6 @@ class _Validator:
         total, gaps = self.occupancy()
         for i, t in enumerate(self.plan.transitions):
             self.transition(i, t)
-        self.transition_room()
         for i, m in enumerate(self.plan.markers):
             self.marker(i, m, total)
         return self.out, total, gaps
@@ -119,7 +130,7 @@ class _Validator:
             v = getattr(m, name)
             if not isinstance(v, str) or not v.strip():
                 self.e("META_INVALID", f"/meta/{name}", f"{name} must be a non-empty string")
-        if m.source_brief_hash is not None and not _SHA256.match(str(m.source_brief_hash)):
+        if m.source_brief_hash is not None and not _SHA256.fullmatch(str(m.source_brief_hash)):
             self.e("META_INVALID", "/meta/source_brief_hash", "must be 64 lower-case hex characters")
 
     def ids(self) -> None:
@@ -130,12 +141,12 @@ class _Validator:
                   ("markers", [m.marker_id for m in p.markers]), ("captions", [c.caption_id for c in p.captions]),
                   ("qc_expectations", [q.qc_id for q in p.qc_expectations]),
                   ("exports", [x.target_id for x in p.exports]))
-        if not isinstance(p.meta.plan_id, str) or not ID_PATTERN.match(p.meta.plan_id):
+        if not isinstance(p.meta.plan_id, str) or not ID_PATTERN.fullmatch(p.meta.plan_id):
             self.e("ID_INVALID", "/meta/plan_id", "plan_id must match " + ID_PATTERN.pattern)
         for name, ids in groups:
             seen: set[str] = set()
             for i, v in enumerate(ids):
-                if not isinstance(v, str) or not ID_PATTERN.match(v):
+                if not isinstance(v, str) or not ID_PATTERN.fullmatch(v):
                     self.e("ID_INVALID", f"/{name}/{i}", f"id {v!r} must match {ID_PATTERN.pattern}")
                 if v in seen:
                     self.e("DUPLICATE_ID", f"/{name}/{i}", f"id {v!r} is used twice in {name}")
@@ -159,6 +170,7 @@ class _Validator:
 
     def source_inventory(self) -> None:
         from . import paths
+        by_file: dict = {}
         for i, s in enumerate(self.plan.sources):
             p = f"/sources/{i}"
             try:
@@ -167,12 +179,17 @@ class _Validator:
                 self.e("SOURCE_RATE_INVALID", f"{p}/frame_rate", str(exc))
             if not _is_int(s.duration_frames) or s.duration_frames < 1:
                 self.e("SOURCE_DURATION_INVALID", f"{p}/duration_frames", "duration must be an int >= 1 frame")
-            if not _SHA256.match(str(s.content_hash)):
+            if not _SHA256.fullmatch(str(s.content_hash)):
                 self.e("SOURCE_HASH_INVALID", f"{p}/content_hash", "content_hash must be 64 lower-case hex characters")
             if paths.parts_of(s.path) is None:
                 self.e("SOURCE_PATH_INVALID", f"{p}/path", "the source path must be an absolute plain Windows path")
             if not (s.has_video or s.has_audio):
                 self.e("SOURCE_NO_MEDIA", p, "a source must have video, audio or both")
+            if s.is_still and (s.has_audio or not s.has_video):
+                self.e("SOURCE_STILL_INVALID", p, "a still is a picture without sound (has_video, not has_audio)")
+            key = paths.parts_of(s.path)
+            if key is not None and by_file.setdefault(key, s.origin) != s.origin:
+                self.e("SOURCE_ORIGIN_CONFLICT", f"{p}/origin", f"the same file is also listed as {by_file[key]!r}")
 
     def track_list(self) -> None:
         seen: set[tuple[str, int]] = set()
@@ -180,8 +197,8 @@ class _Validator:
             p = f"/tracks/{i}"
             if t.kind not in TRACK_KINDS:
                 self.e("TRACK_KIND_INVALID", f"{p}/kind", f"{t.kind!r} is not one of {TRACK_KINDS}")
-            if not _is_int(t.index) or t.index < 1:
-                self.e("TRACK_INDEX_INVALID", f"{p}/index", "track index is 1-based")
+            if not _is_int(t.index) or not 1 <= t.index <= MAX_TRACKS:
+                self.e("TRACK_INDEX_INVALID", f"{p}/index", f"track index must be 1 to {MAX_TRACKS}")
             if (t.kind, t.index) in seen:
                 self.e("TRACK_INDEX_DUPLICATE", p, f"two {t.kind} tracks share index {t.index}")
             seen.add((t.kind, t.index))
@@ -310,6 +327,8 @@ class _Validator:
     def title(self, p: str, s) -> None:
         if s.source_id is not None or s.source_in is not None or s.source_out is not None:
             self.e("TITLE_HAS_SOURCE", p, "a title has no source range")
+        if s.audio_track_id is not None or s.range_convention is not None or s.speaker != "none":
+            self.e("TITLE_FIELDS_INVALID", p, "a title has no sound, range or speaker")
         if s.title_position not in TITLE_POSITIONS:
             self.e("TITLE_FIELDS_INVALID", f"{p}/title_position", f"{s.title_position!r} is not one of {TITLE_POSITIONS}")
         if not isinstance(s.title_text, str) or not s.title_text.strip():
@@ -351,6 +370,12 @@ class _Validator:
                                             f"([{prev_end}, {a}))")
                 prev_end = max(prev_end, b)
             total = max(total, prev_end)
+        for i, t in enumerate(self.plan.tracks):        # empty space AFTER the last item, or on a track with no items
+            if t.index == 1 and t.kind in ("video", "audio"):
+                end = max((b for _, b, _ in self.occ.get(t.track_id, ())), default=0)
+                if end < total:
+                    gaps.append({"track_id": t.track_id, "start": end, "end": total})
+                    self.w("GAP", f"/tracks/{i}", f"base track {t.track_id!r} is empty from frame {end} to the end ({total})")
         return total, gaps
 
     def transition(self, i: int, t) -> None:
@@ -361,6 +386,12 @@ class _Validator:
             if span is None:
                 self.e("TRANSITION_UNKNOWN_SEGMENT", f"{p}/{name}", f"segment {sid!r} is unknown or has no valid placement")
         if a is None or b is None:
+            return
+        cut = (t.from_segment_id, t.to_segment_id)
+        if any((o.from_segment_id, o.to_segment_id) == cut for o in self.plan.transitions[:i]):
+            self.e("TRANSITION_DUPLICATE", p, "this cut already has a transition")
+        if t.kind != "cut" and any(s.media == "audio" for s in self.plan.segments if s.segment_id in cut):
+            self.e("TRANSITION_NO_PICTURE", p, "transitions act on the picture; an audio-only segment has none")
             return
         if a[0] != b[0] or a[2] != b[1]:
             self.e("TRANSITION_NOT_ADJACENT", p, "a transition joins two consecutive segments on the same track")
@@ -392,20 +423,6 @@ class _Validator:
                 self.e("TRANSITION_NO_HANDLES", p, f"segment {sid!r} needs {frames_needed} source frame(s) {side} its "
                                                    f"range for this dissolve and has {have}")
 
-    def transition_room(self) -> None:
-        """Two transitions on one segment must not overlap each other."""
-        used: dict[str, int] = {}
-        for t in self.plan.transitions:
-            if t.kind != "cut" and _is_int(t.duration_frames):
-                half = t.duration_frames // 2
-                used[t.from_segment_id] = used.get(t.from_segment_id, 0) + t.duration_frames - half
-                used[t.to_segment_id] = used.get(t.to_segment_id, 0) + half
-        for sid, n in used.items():
-            span = self.seg_span.get(sid)
-            if span is not None and n > span[2] - span[1]:
-                self.e("TRANSITION_OVERLAP", "/transitions", f"the transitions of segment {sid!r} need {n} frames, "
-                                                             f"it has {span[2] - span[1]}")
-
     def marker(self, i: int, m, total: int) -> None:
         p = f"/markers/{i}"
         self.rationale(p, m.rationale)
@@ -430,8 +447,8 @@ def _check_qc(plan: EditPlan, total: int, gaps: list[dict]) -> list[PlanIssue]:
         exp = q.expected if isinstance(q.expected, dict) else {}
         shape = {"total_duration_frames": ("frames",), "frame_rate": ("num", "den"),
                  "resolution": ("width", "height")}.get(q.kind)
-        if shape is not None and not all(_is_int(exp.get(k)) for k in shape):
-            out.append(error("QC_EXPECTATION_INVALID", p, f"{q.kind} needs integer {list(shape)} in 'expected'"))
+        if shape is not None and not all(_is_int(exp.get(k)) and exp[k] > 0 for k in shape):
+            out.append(error("QC_EXPECTATION_INVALID", p, f"{q.kind} needs positive integer {list(shape)} in 'expected'"))
             continue
         if q.qc_id in seen:
             out.append(error("QC_DUPLICATE_ID", p, f"duplicate qc id {q.qc_id!r}"))
@@ -449,6 +466,12 @@ def _check_qc(plan: EditPlan, total: int, gaps: list[dict]) -> list[PlanIssue]:
         if unmet:
             out.append(error("QC_EXPECTATION_UNMET", p, unmet))
     return out
+
+
+def _unchecked(plan: EditPlan) -> tuple[str, ...]:
+    """Expectations only a check of the finished file can decide; counting them as met here would be a false pass."""
+    return tuple(f"qc expectation {q.qc_id!r} ({q.kind}) is not evaluated by plan validation" for q in plan.qc_expectations
+                 if q.kind not in ("total_duration_frames", "frame_rate", "resolution", "no_gaps_on_base_tracks"))
 
 
 def _base(plan: EditPlan, track_id: str) -> bool:

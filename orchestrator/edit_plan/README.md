@@ -37,14 +37,15 @@ Structure: `META_INVALID`, `ID_INVALID`, `DUPLICATE_ID`, `TIMELINE_RATE_INVALID`
 `START_TIMECODE_INVALID`, `SOURCE_RATE_INVALID`, `SOURCE_DURATION_INVALID`, `SOURCE_HASH_INVALID`, `SOURCE_PATH_INVALID`,
 `SOURCE_NO_MEDIA`, `TRACK_KIND_INVALID`, `TRACK_INDEX_INVALID`, `TRACK_INDEX_DUPLICATE`, `EMPTY_PLAN`, `PURPOSE_INVALID`,
 `MEDIA_INVALID`, `UNKNOWN_TRACK`, `TRACK_KIND_MISMATCH`, `AUDIO_TRACK_MISSING`, `AUDIO_TRACK_UNEXPECTED`,
-`UNKNOWN_SOURCE`, `SOURCE_LACKS_MEDIA`, `PURPOSE_MEDIA_MISMATCH`, `TITLE_HAS_SOURCE`, `TITLE_FIELDS_INVALID`,
+`UNKNOWN_SOURCE`, `SOURCE_LACKS_MEDIA`, `SOURCE_STILL_INVALID`, `SOURCE_ORIGIN_CONFLICT`, `PURPOSE_MEDIA_MISMATCH`, `TITLE_HAS_SOURCE`, `TITLE_FIELDS_INVALID`,
 `TITLE_FIELDS_ON_NON_TITLE`, `TRANSFORM_INVALID`, `TRANSFORM_NOT_APPLICABLE`, `GAIN_OUT_OF_RANGE`,
 `GAIN_NOT_APPLICABLE`, `BACKEND_UNKNOWN`, `RATIONALE_MISSING`, (warning) `RATIONALE_NOT_LINKED`.
 Frames: `RANGE_CONVENTION_MISSING`, `SEGMENT_MISSING_RANGE`, `RANGE_NEGATIVE`, `RANGE_INVERTED`, `RANGE_EMPTY`,
 `RANGE_OUT_OF_SOURCE`, `RECORD_NEGATIVE`, `ZERO_DURATION`, `TRACK_OVERLAP`, (warnings) `GAP`, `RATE_MIXED`,
-`RATE_CONVERSION_INEXACT`. Gaps are always in `report.gaps`; only gaps on a base track (index 1) also warn.
+`RATE_CONVERSION_INEXACT`. Gaps are always in `report.gaps`, including empty space after the last item
+of a base track (index 1) and a declared base track without items; only gaps on a base track also warn.
 Transitions/markers/captions/QC: `TRANSITION_UNKNOWN_SEGMENT`, `TRANSITION_NOT_ADJACENT`, `TRANSITION_DURATION_INVALID`,
-`TRANSITION_NO_HANDLES`, `TRANSITION_OVERLAP`,
+`TRANSITION_NO_HANDLES`, `TRANSITION_DUPLICATE`, `TRANSITION_NO_PICTURE`,
 `MARKER_OUT_OF_RANGE`, `MARKER_DUPLICATE_FRAME`, `MARKER_COLOR_INVALID`, `MARKER_DURATION_INVALID`,
 `CAPTION_DURATION_INVALID`, `QC_EXPECTATION_INVALID`, `QC_EXPECTATION_UNMET`, `QC_DUPLICATE_ID`.
 Fidelity: `FIDELITY_GENERATED_SPEECH`, `FIDELITY_DIALOGUE_NO_AUDIO`, `FIDELITY_DIALOGUE_NOT_RECORDED`,
@@ -54,7 +55,7 @@ Fidelity: `FIDELITY_GENERATED_SPEECH`, `FIDELITY_DIALOGUE_NO_AUDIO`, `FIDELITY_D
 `EXPORT_UNDER_PROJECTS`, `EXPORT_INSIDE_SOURCE_DIR`, `EXPORT_OVERWRITES_SOURCE`, `EXPORT_NOT_ALLOWLISTED`,
 `EXPORT_DUPLICATE`.
 Capability: `CAP_UNSUPPORTED` (executor capability not executable), `CAP_REQUEST_INVALID` (the executor's own validation
-refuses the request), `CAP_UNMAPPABLE`. Internal: `VALIDATION_INTERNAL_ERROR`.
+refuses the request), `CAP_UNMAPPABLE`, (warning) `CAP_TITLE_SPLIT`. Internal: `VALIDATION_INTERNAL_ERROR`.
 Planner: `PLANNER_BRIEF_UNUSABLE`, `PLANNER_NO_ARC`, `PLANNER_NO_SOURCES`, `PLANNER_UNKNOWN_SOURCE`,
 `PLANNER_NOTHING_TO_PLACE`, `PLANNER_INPUT_INVALID`.
 
@@ -62,14 +63,16 @@ Planner: `PLANNER_BRIEF_UNUSABLE`, `PLANNER_NO_ARC`, `PLANNER_NO_SOURCES`, `PLAN
 Refused as hard errors, never dropped: `audio_gain_db` (set_clip_audio_level), `dissolve`/`dip_to_black` transitions
 (add_transition), still images (never tested through the executor), subtitle tracks and `subtitle_track` captions (add_subtitle). A `cut` needs no operation. Burn-in
 captions and titles map to `place_title` (positions are implementer defaults, never seen in Resolve); a `transform` maps to
-`set_transform`. Requests are also run through `resolve_executor.validation.validate` with an
+`set_transform`. A title or caption longer than one Text+ clip (5 s) becomes equal titles in a row. Every idempotency key holds
+the start of the plan hash, so a revised plan is never taken for one that was already executed. `to_executor_requests` refuses a
+caption whose quote could not be checked: pass the transcript. Requests are also run through `resolve_executor.validation.validate` with an
 offline policy (media roots = the directories of the used sources; output roots = the allowlist; no file checks).
 
 ## Planner
 `plan_from_brief` takes the brief's recommended arc (or `arc_id=`), places each section's ranges in order on V1/A1 as
 `dialogue` (speaker `creator` only when every moment of the section is attributed to the creator, else `unknown`,
 which validation then reports), adds one marker per section and standard QC expectations, with `captions=True` and a
-transcript adds verbatim burn-in captions on V2. Seconds become frames exactly (start floors, end ceils; widened
+transcript adds verbatim burn-in captions on V2 (an entry only partly inside the cut gets none, with a note). Seconds become frames exactly (start floors, end ceils; widened
 ranges are listed in `notes`; ends past the file are clamped and noted). No pacing, B-roll, music, transitions or
 styling: a CANDIDATE for human/QC review only.
 
@@ -78,11 +81,16 @@ styling: a CANDIDATE for human/QC review only.
 * Paths are compared lexically (case-insensitive, `/` = `\`, `..` resolved). Symlinks, junctions, 8.3 short names and
   UNC/device paths cannot be resolved without the filesystem: give the allowlist as real long-form paths. Device and
   `\\?\` paths are refused as invalid.
-* Caption quote check is a normalised substring test (NFC, case, whitespace) against the transcript entries that
+* Caption quote check looks for a run of whole words (NFC, case, whitespace) against the transcript entries that
   overlap the referenced range; punctuation differences count as a mismatch. Whether the transcript itself is right is
   not checked here.
 * `speaker`/`origin` are declared by the inventory and the brief; this package cannot tell who actually speaks.
-* The `place_title` Text+ route is limited to about 5 s per title by the executor; durations are not checked here.
+* Caption timing is not compared with where the quoted source range sits in the cut.
+* The QC expectations `sources_unmodified`, `captions_match_transcript` and `custom` need the finished file or the originals; the
+  report lists them in `notes` as not evaluated.
+* How Text+ measures `Size`, and what Pan/Tilt do to a clip narrower than the timeline (the executor's capability note says they are
+  not raw pixels there), was never looked at in Resolve. A vertical reframe must be checked by eye before it is trusted.
+* The dissolve handle check rounds up at mixed rates, so it refuses some dissolves that would just fit.
 * Variable frame rate media is not detected (inventory must say constant rate); drop-frame timecode is refused.
 * Overlap is checked per track only; no cross-track rules (e.g. audio ducking) exist. No playback speed, effects or
   platform targets yet; the asset manifest itself is not read here.
