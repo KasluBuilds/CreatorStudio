@@ -38,8 +38,8 @@ def _fits(a: Aspect, e: Mapping, value: Any) -> bool:
     if a.switch:
         return _wanted(a, e) == value
     says, used = e.get("says", "right"), e["used"]
-    at_limit = _wanted(a, e) == used                       # asked for less at the lowest value there is
-    return {"less": value < used or (at_limit and value == used), "more": value > used or (at_limit and value == used),
+    at_limit = _wanted(a, e) == a.limit(used)                       # asked for less at the lowest value there is
+    return {"less": value < used or (at_limit and value == a.limit(used)), "more": value > used or (at_limit and value == a.limit(used)),
             "right": abs(value - used) <= a.step / 2 + 1e-9}[says]
 
 
@@ -62,7 +62,9 @@ def _one(a: Aspect, entries: Sequence[Mapping], project: str | None) -> Preferen
         yes = sum(_wanted(a, v) for v in remarks)
         value: Any = yes * 2 > len(remarks)
     else:
-        value = a.limit(statistics.median(_wanted(a, v) for v in remarks))
+        wanted = [_wanted(a, v) for v in remarks]
+        middle = statistics.median(wanted)          # the wish that fits most remarks; of equals the one in the middle
+        value = min(wanted, key=lambda w: (-sum(_fits(a, v, w) for v in remarks), abs(w - middle)))
     weight = {k: 1.0 if v["kind"] == "remark" else ACCEPTED for k, v in votes.items()}
     good = [k for k, v in votes.items() if _fits(a, v, value)]
     share = sum(weight[k] for k in good) / sum(weight.values())
@@ -77,6 +79,7 @@ def _one(a: Aspect, entries: Sequence[Mapping], project: str | None) -> Preferen
 
 def preferences(entries: Sequence[Mapping], project: str | None = None) -> list[Preference]:
     """`entries`: `Store.valid()`. With `project`, its own instructions come before the general ones."""
+    project = project.strip().casefold() if project else None
     return [p for a in ASPECTS.values() if (p := _one(a, entries, project))]
 
 
@@ -112,4 +115,6 @@ def apply(found: Sequence[Preference], settings: Mapping[str, Mapping[str, Any]]
             if before != p.value:
                 out[a.target][a.setting] = p.value
                 changes.append(Change(a.key, a.target, a.setting, before, p.value, p.why, p.because))
+        else:
+            left.append(f"{a.key}: no {a.target} settings were given")
     return out, changes, left

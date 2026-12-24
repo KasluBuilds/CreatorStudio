@@ -59,6 +59,24 @@ class LearningTests(Base):
             self.remark(p, "titles", says, True)
         self.assertEqual(self.get("titles").state, "mixed")
 
+    def test_wishes_in_one_direction_do_not_contradict(self):
+        for p, used in (("a", 0.9), ("b", 0.5), ("c", 0.3)):
+            self.remark(p, "pauses", "less", used)
+        self.assertEqual((self.get("pauses").state, self.get("pauses").value), ("learned", 0.2))
+
+    def test_a_video_outside_the_limits_can_be_judged(self):
+        for p in "abc":
+            self.remark(p, "short_length", "less", 120)
+            self.remark(p, "pauses", "more", 0.1)
+        self.assertEqual((self.get("short_length").value, self.get("pauses").value), (90.0, 0.25))
+
+    def test_spelling_does_not_make_three_projects(self):
+        for p in ("my-video", "My-video", "my-video "):
+            self.remark(p, "titles", "off", True)
+        self.assertEqual(self.get("titles").state, "too_little")
+        self.store.add(kind="instruction", project="My-Video", aspect="music", value=False, by=ANA)
+        self.assertEqual(self.get("music", "my-video ").state, "instructed")
+
     def test_a_change_of_mind_within_a_project_replaces_the_older_vote(self):
         for p in "abc":
             self.remark(p, "titles", "off", True)
@@ -131,7 +149,7 @@ class SettingsTests(Base):
 class StoreTests(Base):
     def test_only_a_person_and_only_sensible_values(self):
         good = dict(kind="remark", project="a", aspect="pauses", says="less", used=0.5, by=ANA)
-        for bad in ({"by": "model:x"}, {"by": "human:"}, {"by": None}, {"aspect": "colour"}, {"says": "on"}, {"used": True}, {"used": float("nan")}, {"used": 7}, {"project": "*"},
+        for bad in ({"by": "model:x"}, {"by": "human:"}, {"by": None}, {"aspect": "colour"}, {"says": "on"}, {"used": True}, {"used": float("nan")}, {"used": 1e9}, {"project": "*"},
                     {"project": ""}, {"kind": "guess"}, {"note": 3}, {"extra": 1}, {"aspect": []}):
             with self.subTest(bad=bad), self.assertRaises(PreferenceError):
                 self.store.add(**{**good, **bad})
@@ -148,6 +166,29 @@ class StoreTests(Base):
             with self.assertRaisesRegex(PreferenceError, "line 2"):
                 call()
         self.assertEqual(self.store.path.read_bytes(), before)
+
+    def test_any_text_can_be_read_back(self):
+        for note in ("a\u2028b", "a\u2029b", "a\x85b", "a\nb\r\nc", "\x1c"):
+            self.remark("p", "titles", "off", True, note=note)
+        self.assertEqual([e["note"] for e in self.store.entries()][:2], ["a\u2028b", "a\u2029b"])
+        self.store.path.write_bytes(self.store.path.read_bytes().rstrip(b"\n"))        # saved by an editor without a last line break
+        self.remark("q", "titles", "off", True)
+        self.assertEqual(len(self.store.entries()), 6)
+        for damage in (b"\xff\xfe\n", b"[" * 100000 + b"\n"):
+            before = self.store.path.read_bytes()
+            self.store.path.write_bytes(before + damage)
+            with self.assertRaisesRegex(PreferenceError, "line 7"):
+                self.store.entries()
+            self.store.path.write_bytes(before)
+
+    def test_what_an_erased_person_took_back_stays_taken_back(self):
+        one = self.store.add(kind="instruction", project="*", aspect="music", value=False, by="human:Marko")["id"]
+        self.store.add(kind="withdraw", entry=one, by=ANA, note="private")
+        self.store.erase(person=ANA)
+        self.assertIsNone(self.get("music"))
+        text = self.store.path.read_text(encoding="utf-8")
+        self.assertNotIn("Ana", text)
+        self.assertNotIn("private", text)
 
     def test_erasing_is_complete_and_only_what_was_named(self):
         one = self.remark("a", "titles", "off", True, note="private words")

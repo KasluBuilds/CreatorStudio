@@ -30,7 +30,15 @@ class Aspect:
             return value
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not self.low <= value <= self.high:
             raise ValueError(f"{self.key} must be a number from {self.low:g} to {self.high:g}")
-        return int(value) if isinstance(self.default, int) else round(float(value), 3)
+        return round(value) if isinstance(self.default, int) else round(float(value), 3)
+
+    def seen(self, value: Any) -> Any:
+        """The value a judged video had. It may lie outside the limits: a short of 120 s can be "too long"."""
+        if self.switch:
+            return self.clean(value)
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not -1000 <= value <= 100_000:
+            raise ValueError(f"{self.key}: the value the video had must be a number")
+        return round(float(value), 3)
 
     def limit(self, value: float) -> Any:
         return self.clean(min(self.high, max(self.low, round(value) if isinstance(self.default, int) else value)))
