@@ -168,7 +168,8 @@ def audio_extract(batch: list[tuple[AudioClip, SourceMedia, str]]) -> list[str]:
         n, ramp = clip.samples, min(DECLICK, clip.samples // 2)
         stereo = "pan=stereo|c0=c0|c1=c0" if m.channels == 1 else "aformat=channel_layouts=stereo"
         zero = round((m.container_start + real) * SAMPLE_RATE)       # late sound is preceded by silence
-        f = [stereo, f"aresample={SAMPLE_RATE}:async=1:first_pts={zero}", "aformat=sample_fmts=fltp",
+        # Two steps: with a rate change in the same step, first_pts is not applied at the output rate and the sound shifts.
+        f = [stereo, f"aresample={SAMPLE_RATE}", f"aresample={SAMPLE_RATE}:async=1:first_pts={zero}", "aformat=sample_fmts=fltp",
              f"atrim=start_sample={skip}:end_sample={skip + n}", "asetpts=N"]
         if clip.gain_db:
             f.append(f"volume={clip.gain_db}dB:precision=float")

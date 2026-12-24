@@ -424,6 +424,28 @@ class RealRenderTests(unittest.TestCase):
         self.assertAlmostEqual(self.power(s, 1.35, 800), 0.1, delta=0.015)
         self.assertLess(self.power(s, 1.42, 800), 0.01)
 
+    def test_sound_of_any_sample_rate_comes_from_the_right_place(self):
+        """A click every 0.7 s; the cut starts anywhere in the file, and the clicks must be where the original has them."""
+        for n, (hz, codec, ext) in enumerate(((44100, "aac", "mp4"), (44100, "pcm_s16le", "mov"), (32000, "aac", "mkv"),
+                                              (96000, "pcm_s24le", "mov"), (48000, "aac", "mp4"))):
+            name = f"click{n}.{ext}"
+            ff("-f", "lavfi", "-i", f"color=gray:s={W}x{H}:r=25:d=40", "-f", "lavfi", "-i",
+               f"aevalsrc='0.8*sin(2*PI*3000*t)*lt(mod(t,0.7),0.004)':s={hz}:d=40", "-c:v", "libx264", "-preset", "ultrafast",
+               "-pix_fmt", "yuv420p", "-c:a", codec, self.inp / name)
+            src = self.add(f"C{n}", name, Rate(25), 1000)
+            for first in (0, 61, 310, 905):
+                r = self.render(plan((src,), (seg("a", 0, first, first + 50, src.source_id, media="video_audio",
+                                                  audio_track_id="a1"),)))
+                s = self.sound(r)
+                want = [k * 0.7 - first / 25 for k in range(60) if 0.02 < k * 0.7 - first / 25 < 1.95]
+                self.assertTrue(want)
+                for t in want:
+                    lo = max(0, int((t - 0.1) * 48000))
+                    part = [abs(x) for x in s[lo:int((t + 0.1) * 48000)]]
+                    at = next((i for i, x in enumerate(part) if x > 0.2), None)
+                    self.assertIsNotNone(at, (hz, codec, first, t))
+                    self.assertAlmostEqual((lo + at) / 48000, t, delta=0.003, msg=(hz, codec, first))
+
     def test_text_is_drawn_literally_on_its_exact_frames(self):
         words = ["iiiii Nixon Hixon", "čćžšđ ČĆŽŠĐ xxxx", "it's \"50%\": a, b; [c]", r"C:\Nixon\hixon\nixon",
                  r"{\fs200}x{\an7} {bold}", "xxxxxxxxxxx čćžšđ", "xxxxxxxxxxx cczsd", "xxxxx xxxxx\nxxxxx xxxxx",
