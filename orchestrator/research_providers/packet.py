@@ -22,7 +22,7 @@ from research.scoring import CreatorInterests
 from research.sources import parse_partial_date
 
 from .client import Client, ResponseCache, Transport, UrllibTransport
-from .providers import MAX_WORDS, WIKI_LANGUAGES, QueryRejected, default_providers, query_words
+from .providers import MAX_WORDS, WIKI_LANGUAGES, QueryRejected, default_providers, topic_words, utf8
 
 
 class InputRejected(ValueError):
@@ -45,8 +45,8 @@ class Budget:
 
 @dataclass(frozen=True)
 class ResearchReport:
-    """status: "ok"; "partial" (usable, but something failed or was cut short); "empty" (searched, found nothing);
-    "failed" (no source could be searched)."""
+    """status: "ok"; "partial" (something failed or was cut short; there may even be no source); "empty" (every search
+    worked and found nothing); "failed" (no source could be searched)."""
     status: str
     topic: str
     searches: tuple[dict, ...]
@@ -82,7 +82,7 @@ def build_packet(topic: str, *, questions: Iterable[str] = (), transport: Option
     Raises InputRejected only for an unusable topic or language."""
     report, sources, agent = _run(topic, questions, transport, budget, languages, cache_dir)
     brief_id = "research-" + hashlib.sha256(report.topic.encode("utf-8")).hexdigest()[:12]
-    audience = sanitize_text(audience, NOTE_MAX)
+    audience = sanitize_text(utf8(audience), NOTE_MAX)
     b = BriefBuilder(brief_id, report.topic, AudienceProfile(audience or "not specified", language=languages[0]), agent,
                      BriefType.ON_DEMAND, topic_kind)
     for s in sources:
@@ -104,7 +104,7 @@ def build_packet(topic: str, *, questions: Iterable[str] = (), transport: Option
 def _run(topic: str, questions: Iterable[str], transport: Optional[Transport], budget: Budget, languages: tuple[str, ...],
          cache_dir) -> tuple[ResearchReport, list[Source], ResearchAgent]:
     try:
-        topic_words = query_words(topic)
+        words, _ = topic_words(topic)
     except QueryRejected as e:
         raise InputRejected(e.code, "the topic cannot be used as a public search query") from None
     if not languages or any(lang not in WIKI_LANGUAGES for lang in languages):
@@ -120,13 +120,19 @@ def _run(topic: str, questions: Iterable[str], transport: Optional[Transport], b
 
     failures: list[dict] = []
     asked: list[str] = []
-    queries = [" ".join(topic_words)]
-    known = {w.casefold() for w in topic_words}
+    if len(words) > MAX_WORDS:
+        failures.append({"provider": "", "error": "QUERY_CUT",
+                         "message": f"only the first {MAX_WORDS} words of the topic were searched"})
+    queries = [" ".join(words[:MAX_WORDS])]
     for q in [questions] if isinstance(questions, str) else questions:
-        asked.append(sanitize_text(q, NOTE_MAX))
+        asked.append(sanitize_text(utf8(q) if isinstance(q, str) else "", NOTE_MAX))
         try:
-            extra = [w for w in query_words(q) if w.casefold() not in known]
-            queries.append(" ".join((topic_words + extra)[:MAX_WORDS]))
+            question, telling = topic_words(q)
+            extra = [w for w in dict.fromkeys(question) if w not in words] if telling else []
+            queries.append(" ".join((words + extra)[:MAX_WORDS]))
+            if extra and len(words) + len(extra) > MAX_WORDS:
+                failures.append({"provider": "", "error": "QUERY_CUT", "message":
+                                 f"a question was not searched with all its words (limit {MAX_WORDS} with the topic)"})
         except QueryRejected as e:
             failures.append({"provider": "", "error": e.code, "message": "a question was not sent to any source"})
     queries = list(dict.fromkeys(queries))
@@ -147,13 +153,13 @@ def _run(topic: str, questions: Iterable[str], transport: Optional[Transport], b
     planned = len(queries) * len(providers)
     if not any(e["status"] == "ok" for e in client.searches):
         status = "failed"
-    elif not sources:
-        status = "empty"
+    elif failures or exhausted or len(client.searches) < planned:
+        status = "partial"
     else:
-        status = "partial" if failures or exhausted or len(client.searches) < planned else "ok"
+        status = "ok" if sources else "empty"
     failures += [{"provider": "cache", "error": "CacheError", "message": m} for m in dict.fromkeys(client.cache_problems)]
     report = ResearchReport(
-        status=status, topic=sanitize_text(topic, TITLE_MAX), searches=tuple(client.searches),
+        status=status, topic=sanitize_text(utf8(topic), TITLE_MAX), searches=tuple(client.searches),
         searches_planned=planned, requests=client.requests, cache_hits=client.cache_hits, budget_exhausted=exhausted,
         sources=tuple(_source_entry(s, providers) for s in sources),
         background_topics=tuple({"title": s.title, "language": s.language, "source_id": s.id}
@@ -199,10 +205,11 @@ def _unverified(status: str, count: int, failures: list[dict], exhausted: bool) 
            f"sources. {count} source(s) are unread leads for a person to assess."]
     if status == "failed":
         out.append("No source could be searched, so this result says nothing about the topic.")
-    elif status == "empty":
+    elif not count:
         out.append("The searches returned no usable source. That is not evidence that none exists.")
     down = dict.fromkeys(f["provider"] for f in failures if f["provider"] and f["provider"] != "cache")
     out += [f"Incomplete search: {name} failed for at least one query." for name in down]
+    out += [f"Incomplete search: {m}." for m in dict.fromkeys(f["message"] for f in failures if not f["provider"])]
     if exhausted:
         out.append("Incomplete search: the budget of this run was used up.")
     return out

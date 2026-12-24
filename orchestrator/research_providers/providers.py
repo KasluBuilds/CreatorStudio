@@ -18,7 +18,7 @@ from urllib.parse import quote, urlencode
 from research.discovery import DiscoveryRequest, TopicCandidate
 from research.models import SourceType, TopicKind
 from research.providers import RawHit, SearchQuery
-from research.safety import has_token_pattern
+from research.safety import PLACEHOLDER, sanitize_text
 from research.sources import make_source, normalize_doi, parse_partial_date, stable_source_id
 
 from .client import Client, FetchError
@@ -27,9 +27,16 @@ MAX_WORDS = 12
 MAX_ROWS = 20
 WIKI_LANGUAGES = ("hr", "en")
 
+_SECRET_LABEL = (r"(?:(?:api|access|secret|private|licen[cs]e|product|encryption|ssh|wi-?fi)[ _-]?key|passcode|pin|"
+                 r"lozink[aeu]|zapork[aeu]|[šs]ifr[aeu])")
 _PRIVATE = [re.compile(p, re.I) for p in (
-    r"\S@\S", r"://|\bwww\.", r"\\|\b[a-z]:/|(?:^|\s)~?/\w",
-    r"\w\.(?:mp4|mov|mkv|avi|mxf|wav|mp3|m4a|srt|vtt|json|txt|csv|docx?|pdf|png|jpe?g|drp)\b")]
+    r"\S@\S", r"://|\bwww\.",
+    r"\\|\b[a-z]:/|(?:^|\s)~?/\w|\w/[^\s/]+/|\w/(?:\s|$)",                    # C:\x, d:/x, /x, a/b/c, a/  (not TCP/IP)
+    r"\w{2}\.[a-z][a-z0-9]{1,5}\b",                                          # name.ext and host.tld alike
+    r"\w\.(?:mp4|mov|mkv|avi|mxf|wav|mp3|m4a|srt|vtt|braw|r3d|json|txt|csv|docx?|xlsx?|pdf|png|jpe?g|heic|7z|zip|drp)\b",
+    r"\b\d{1,3}(?:\.\d{1,3}){3}\b", rf"\b{_SECRET_LABEL}\s*(?:[:=]|(?:is|je)\b)")]
+# Ordinary words that the secret redactor would take for a label: "Mushroom key: species", "enzyme secretion: laccase".
+_HARMLESS = re.compile(r"(?<![\w.\-])(?:key(?=\s*:\s+[^\W\d_]+(?:[\s,;.?!)]|$))|secret[eio][^\W\d_]*(?![\w.\-]))", re.I)
 _WORD = re.compile(r"\w+(?:[-'’.]\w+)*")
 _STOP = frozenset((
     "a an the and or of in on for to with by from at as is are was were be do does did can could should would will "
@@ -46,24 +53,36 @@ class QueryRejected(ValueError):
         super().__init__(f"{code}: {message}")
 
 
-def query_words(text: object) -> list[str]:
-    """The topic words of `text`: the only thing that ever leaves this machine. Punctuation goes (so no search
-    operator survives), question words go, and text that looks like an address, a path, a file or a key is refused."""
+def utf8(text: str) -> str:
+    """`text` with lone surrogates replaced: JSON can carry them, but they cannot be written or sent."""
+    return text.encode("utf-8", "replace").decode("utf-8")
+
+
+def topic_words(text: object) -> tuple[list[str], bool]:
+    """(all words of `text`, whether any of them says something). Lower case, so AND / OR / NOT are no operators."""
     if not isinstance(text, str):
         raise QueryRejected("QUERY_INVALID", "query must be text")
-    text = unicodedata.normalize("NFC", text)
-    if has_token_pattern(text) or any(p.search(text) for p in _PRIVATE):
-        raise QueryRejected("QUERY_PRIVATE", "query looks like it holds an e-mail, web address, path, file name or key")
-    words = _WORD.findall(text)
-    words = [w for w in words if w.casefold() not in _STOP] or words
+    text = "".join(c for c in unicodedata.normalize("NFC", utf8(text)) if unicodedata.category(c) != "Cf")
+    probe = unicodedata.normalize("NFKC", text)
+    redacted = PLACEHOLDER in sanitize_text(_HARMLESS.sub("word", probe), 10 ** 9)
+    if redacted or any(p.search(probe) for p in _PRIVATE):
+        raise QueryRejected("QUERY_PRIVATE", "query looks like it holds an e-mail, web address, path, file name or secret")
+    words = [w.lower() for w in _WORD.findall(text)]
     if not words:
         raise QueryRejected("QUERY_EMPTY", "query has no words")
-    return words[:MAX_WORDS]
+    telling = [w for w in words if w not in _STOP]
+    return telling or words, bool(telling)
+
+
+def query_words(text: object) -> list[str]:
+    """The topic words of `text`: the only thing that ever leaves this machine. Punctuation goes (so no search
+    operator survives), question words go, and text that looks like an address, a path, a file or a secret is refused."""
+    return topic_words(text)[0][:MAX_WORDS]
 
 
 # ------------------------------------------------------------------ reading untrusted answers
 def _str(value: Any) -> str:
-    return value if isinstance(value, str) else ""
+    return utf8(value) if isinstance(value, str) else ""
 
 
 def _dict(value: Any) -> dict:
@@ -150,7 +169,9 @@ class _ApiProvider:
         got = self._client.fetch(self._url(words, rows), self._parse, accept=self.accept)
         pairs = got.value[:rows]
         for hit, extra in pairs:
-            self.facts[hit.url] = {"doi": normalize_doi(hit.doi), "cached_on": got.cached_on, **extra}
+            # The catalog keeps the first record of a source, so its facts stay; a retraction seen in any answer counts.
+            known = self.facts.setdefault(hit.url, {"doi": normalize_doi(hit.doi), "cached_on": got.cached_on, **extra})
+            known["retracted"] = bool(known.get("retracted") or extra.get("retracted"))
         entry.update(status="ok", hits=len(pairs), from_cache=got.cached_on is not None)
         return [hit for hit, _ in pairs]
 
@@ -200,9 +221,9 @@ class WikipediaProvider(_ApiProvider):
                 if h.title]
 
 
-_CROSSREF_TYPES = {"journal-article": SourceType.PRIMARY_RESEARCH, "proceedings-article": SourceType.PRIMARY_RESEARCH,
-                   "dataset": SourceType.PRIMARY_RESEARCH, "reference-entry": SourceType.REFERENCE_WORK,
-                   "reference-book": SourceType.REFERENCE_WORK}
+# "journal-article" and "dataset" are not here: Crossref uses them for editorials, retraction notes and recommendation
+# records too, so they do not state that something is primary research.
+_CROSSREF_TYPES = {"reference-entry": SourceType.REFERENCE_WORK, "reference-book": SourceType.REFERENCE_WORK}
 
 
 class CrossrefProvider(_ApiProvider):
@@ -245,13 +266,17 @@ class CrossrefProvider(_ApiProvider):
         return _date("-".join(f"{n:0{4 if i == 0 else 2}d}" for i, n in enumerate(nums)))
 
 
+_NOT_PRIMARY = re.compile(r"review|meta-analysis|editorial|comment|letter|news|retraction|erratum|corrigendum|correction|"
+                          r"concern|guideline|biograph|interview|lecture|address|historical|introductory|obituary")
+
+
 class EuropePmcProvider(_ApiProvider):
     """Europe PMC: life-science articles and preprints, a good fit for biology and mycology."""
     name = "europepmc"
 
     def _url(self, words: list[str], rows: int) -> str:
         return "https://www.ebi.ac.uk/europepmc/webservices/rest/search?" + urlencode({
-            "query": " ".join(w.lower() for w in words), "format": "json", "resultType": "lite", "pageSize": rows})
+            "query": " ".join(words), "format": "json", "resultType": "lite", "pageSize": rows})
 
     def _parse(self, body: bytes) -> list[tuple[RawHit, dict]]:
         out = []
@@ -260,7 +285,9 @@ class EuropePmcProvider(_ApiProvider):
             ok = re.fullmatch(r"[A-Z]{2,5}", db) and re.fullmatch(r"[A-Za-z0-9._/-]{1,60}", ident)
             kinds = _str(item.get("pubType")).lower()
             declared = (SourceType.PREPRINT if db == "PPR" or "preprint" in kinds else
-                        SourceType.PRIMARY_RESEARCH if "journal article" in kinds or "research-article" in kinds else None)
+                        # "journal article" accompanies reviews and editorials too, so it states nothing
+                        SourceType.PRIMARY_RESEARCH if "research-article" in kinds and not _NOT_PRIMARY.search(kinds)
+                        else None)
             out.append((RawHit(f"https://europepmc.org/article/{db}/{ident}" if ok else "", _plain(item.get("title")),
                                publisher=_plain(item.get("journalTitle")),
                                authors=[a for a in _plain(item.get("authorString")).rstrip(".").split(", ") if a],
@@ -281,7 +308,7 @@ class ArxivProvider(_ApiProvider):
 
     def _url(self, words: list[str], rows: int) -> str:
         return "https://export.arxiv.org/api/query?" + urlencode({
-            "search_query": " AND ".join(f'all:"{w.lower()}"' for w in words), "start": 0, "max_results": rows})
+            "search_query": " AND ".join(f'all:"{w}"' for w in words), "start": 0, "max_results": rows})
 
     def _parse(self, body: bytes) -> list[tuple[RawHit, dict]]:
         root = _xml(body)

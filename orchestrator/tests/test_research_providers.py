@@ -40,7 +40,7 @@ CROSSREF = {"message": {"items": [
 EPMC = {"resultList": {"result": [
     {"id": "123", "source": "MED", "doi": "10.5555/alpha", "title": "Growth of &lt;i&gt;Synthetica&lt;/i&gt;",
      "authorString": "Test A, Second B.", "journalTitle": "Example J", "pubYear": "2021",
-     "firstPublicationDate": "2021-04-09", "pubType": "retracted publication; journal article"},
+     "firstPublicationDate": "2021-04-09", "pubType": "retracted publication; research-article; journal article"},
     {"id": "PPR9", "source": "PPR", "title": "A preprint", "pubYear": "2020"}]}}
 ARXIV = """<?xml version="1.0" encoding="UTF-8"?>
 <feed xmlns="http://www.w3.org/2005/Atom" xmlns:arxiv="http://arxiv.org/schemas/atom">
@@ -238,18 +238,40 @@ class ClientTests(Base):
 
 class QueryTests(unittest.TestCase):
     def test_only_topic_words_leave(self):
-        self.assertEqual(query_words("How to grow Pleurotus ostreatus?"), ["grow", "Pleurotus", "ostreatus"])
+        self.assertEqual(query_words("How to grow Pleurotus ostreatus?"), ["grow", "pleurotus", "ostreatus"])
         self.assertEqual(query_words("gljive bukovača: uzgoj"), ["gljive", "bukovača", "uzgoj"])
-        self.assertEqual(query_words('insource:/x/ -"a b"'), ["insource", "x", "b"])
+        self.assertEqual(query_words('insource:"x" -"a b"'), ["insource", "x", "b"])
         self.assertEqual(query_words("to be"), ["to", "be"])
-        self.assertEqual(query_words("Mushroom key: species of TCP/IP"), ["Mushroom", "key", "species", "TCP", "IP"])
+        self.assertEqual(query_words("Mushroom key: species of TCP/IP"), ["mushroom", "key", "species", "tcp", "ip"])
         self.assertEqual(len(query_words("word " * 99)), 12)
+
+    def test_labelled_secrets_are_refused(self):                                    # review B2
+        for text in ("api_key=abcdef123", "password: hunter22", "password is hunter22", "key=abc", "key: abc123",
+                     "API key: hunter", "api key is hunter", "lozinka: gljiva", "šifra je gljiva", "pass\u200bword: x1",
+                     "passwd\uff1ahunter22"):
+            with self.subTest(text=text), self.assertRaisesRegex(QueryRejected, "QUERY_PRIVATE"):
+                query_words(text)
+
+    def test_files_hosts_and_paths_are_refused(self):                                # review B2
+        for text in ("example.org", "clip.heic", "budget.xlsx", "A001.braw", "Projects/ana-birthday/cut", "Projects/",
+                     "a.mov", "server 192.168.1.5", "ana\uff20example"):
+            with self.subTest(text=text), self.assertRaisesRegex(QueryRejected, "QUERY_PRIVATE"):
+                query_words(text)
+
+    def test_ordinary_topics_are_not_mistaken_for_private_text(self):
+        for text in ("Mushroom key: species", "Enzyme secretion: laccase", "A.niger growth", "ratio 1.5 and 10.5mm",
+                     "TCP/IP", "e.g. substrates", "pin mould", "gljive… uzgoj"):
+            with self.subTest(text=text):
+                self.assertTrue(query_words(text))
+
+    def test_boolean_words_are_not_operators(self):                                  # review N3
+        self.assertEqual(query_words("fungus NOT mushroom"), ["fungus", "not", "mushroom"])
 
     def test_private_or_empty_text_is_refused_and_not_echoed(self):
         for text, code in (("mail ana@example.org", "QUERY_PRIVATE"), ("C:\\Users\\x", "QUERY_PRIVATE"),
                            ("d:/work/x", "QUERY_PRIVATE"), ("see https://example.org", "QUERY_PRIVATE"),
                            ("/home/x", "QUERY_PRIVATE"), ("cut from vlog_01.MP4", "QUERY_PRIVATE"),
-                           ("sk-abcdefghijklmnop", "QUERY_PRIVATE"), ("?!", "QUERY_EMPTY"), (None, "QUERY_INVALID")):
+                           ("sk-" + "abcdefghijklmnop", "QUERY_PRIVATE"), ("?!", "QUERY_EMPTY"), (None, "QUERY_INVALID")):
             with self.subTest(text=text), self.assertRaises(QueryRejected) as e:
                 query_words(text)
             self.assertEqual(e.exception.code, code)
@@ -302,6 +324,33 @@ class ProviderTests(Base):
                          ("https://europepmc.org/article/MED/123", "Growth of Synthetica", "2021-04-09",
                           ["Test A", "Second B"], SourceType.PRIMARY_RESEARCH))
         self.assertEqual((b.published, b.declared_type), ("2020", SourceType.PREPRINT))
+
+    def test_declared_type_says_only_what_the_index_says(self):                      # review B1
+        for kinds, want in (("review-article; review; journal article", None), ("editorial; journal article", None),
+                            ("retraction of publication; journal article", None), ("journal article", None),
+                            ("published erratum; research-article", None), ("research-article; systematic review", None),
+                            ("research-article; journal article", SourceType.PRIMARY_RESEARCH)):
+            with self.subTest(kinds=kinds):
+                h, = self.hits(EuropePmcProvider, ok({"resultList": {"result": [{"pubType": kinds}]}}))
+                self.assertIs(h.declared_type, want)
+        for kind, want in (("journal-article", None), ("dataset", None), ("proceedings-article", None),
+                           ("reference-entry", SourceType.REFERENCE_WORK)):
+            with self.subTest(kind=kind):
+                h, = self.hits(CrossrefProvider, ok({"message": {"items": [{"type": kind}]}}))
+                self.assertIs(h.declared_type, want)
+
+    def test_a_retraction_once_seen_is_kept(self):                                   # review N1
+        def answer(*updates):
+            return ok({"message": {"items": [{"DOI": "10.5555/a", "title": ["x"],
+                                              "updated-by": [{"type": u} for u in updates]}]}})
+        p = CrossrefProvider(self.client({"api.crossref.org": [answer("retraction"), answer(), answer("retraction")]}))
+        for _ in range(3):
+            p.search(SearchQuery("alpha"))
+            self.assertIs(p.facts["https://doi.org/10.5555/a"]["retracted"], True)
+
+    def test_a_lone_surrogate_does_not_lose_the_answer(self):                        # review N4
+        h, = self.hits(WikipediaProvider, ok('{"query": {"search": [{"title": "a\\ud800b"}]}}'), "en")
+        self.assertEqual((h.title, h.url), ("a?b", "https://en.wikipedia.org/wiki/a%3Fb"))
 
     def test_comparison_signs_in_titles_are_kept(self):
         a = self.hits(EuropePmcProvider, ok({"resultList": {"result": [{"title": "p < 0.05 and b > a"}]}}))[0]
@@ -410,6 +459,25 @@ class PacketTests(Base):
         _, r, _ = self.build({**GOOD, **empty})
         self.assertEqual((r.status, r.failures), ("empty", ()))
 
+    def test_nothing_found_while_sources_were_down_is_partial(self):                  # review N5
+        down = {**dict.fromkeys(GOOD, OSError("down")), "hr.wikipedia.org": GOOD["hr.wikipedia.org"]}
+        _, r, ctx = self.build(down)
+        self.assertEqual((r.status, r.sources, len(r.failures)), ("partial", (), 4))
+        self.assertTrue(any("not evidence that none exists" in s["text"] for s in ctx.suggestions))
+
+    def test_words_that_do_not_fit_are_reported(self):                               # review N2
+        long = " ".join(f"word{i}" for i in range(12))
+        for topic, questions in ((long, ("completely different",)), (long + " more", ())):
+            with self.subTest(topic=topic):
+                _, r, ctx = self.build(topic=topic, questions=questions)
+                self.assertEqual((r.status, [f["error"] for f in r.failures], len(r.searches)),
+                                 ("partial", ["QUERY_CUT"], 5))
+                self.assertTrue(any("Incomplete search" in s["text"] for s in ctx.suggestions))
+
+    def test_a_question_of_stop_words_costs_no_search(self):                         # review N7
+        _, r, _ = self.build(questions=("what is it?",))
+        self.assertEqual((r.status, r.requests, r.open_questions), ("ok", 5, ("what is it?",)))
+
     def test_budgets_are_reported(self):
         _, r, _ = self.build(budget=Budget(max_searches=3))
         self.assertEqual((r.status, r.budget_exhausted, len(r.searches), r.searches_planned), ("partial", True, 3, 5))
@@ -466,6 +534,13 @@ class CliTests(Base):
         code, _, err = self.run_cli("packet", "alpha", "--out", str(path))
         self.assertEqual((code, err.split(":")[0]), (2, "OUTPUT_EXISTS"))
         self.assertIn("packet", json.loads(self.run_cli("packet", "alpha")[1]))
+
+    def test_surrogates_reach_the_output_file_as_replacements(self):                 # review N4
+        path = self.tmp() / "s.json"
+        bad = ok('{"message": {"items": [{"DOI": "10.5555/a", "title": ["a\\ud800b"]}]}}')
+        code, _, _ = self.run_cli("search", "alpha \ud800", "--out", str(path), answers={**GOOD, "api.crossref.org": bad})
+        self.assertEqual(code, 0)
+        self.assertIn("a?b", [s["title"] for s in json.loads(path.read_text("utf-8"))["sources"]])
 
     def test_exit_codes(self):
         self.assertEqual(self.run_cli("search", "alpha", answers=dict.fromkeys(GOOD, OSError()))[0], 1)
