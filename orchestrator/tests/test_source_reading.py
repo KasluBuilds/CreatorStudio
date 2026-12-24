@@ -322,6 +322,7 @@ class StatementTests(Case):
         self.assertEqual(one("pH 6.5 ± 0.5"), [("pH", 6, 7)])
         for text, want in (("pH 5.5 to 6.5 and 25 °C", [("pH", 5.5, 6.5), ("temperature", 25, 25)]), ("pH 6.5 and 20 to 25 °C", [("pH", 6.5, 6.5), ("temperature", 20, 25)]),
                            ("pH 5.5-6.5 and 20-25 °C", [("pH", 5.5, 6.5), ("temperature", 20, 25)]), ("pH between 6 and 7 and 25 °C", [("pH", 6, 7), ("temperature", 25, 25)]),
+                           ("between pH 5 and 7", [("pH", 5, 7)]), ("između pH 6 i pH 7", [("pH", 6, 7)]), ("from pH 5 to pH 7", [("pH", 5, 7)]), ("pH meter 100 g", [("mass", 100, 100)]),
                            ("25 °C and pH 6.5", [("pH", 6.5, 6.5), ("temperature", 25, 25)])):
             with self.subTest(text):
                 self.assertEqual(sorted(one(text)), want)
