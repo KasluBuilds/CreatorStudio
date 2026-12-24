@@ -27,6 +27,7 @@ opens offline.
 | **Banners** | Red: GitHub cannot be reached (the saved copy is shown). Amber: the data is more than an hour old. Green, pulsing: the filming gate is ready. Blue: a newer dashboard exists, or notes about missing/odd data. |
 | **Overview** | The big progress ring (click it for the global roadmap), current major milestone, current wave and its lanes, active agents, blockers and open decisions, upcoming milestones, progress by agent, and the filming gate card. |
 | **One tab per agent** | The agent's role and streams, implementation/verification rings, its **current assignment**, its **next substantial task**, and its **winding road** with its milestones. Click a milestone for its checklist, dependencies, blockers, wave lanes assigned to it, and evidence with GitHub links. |
+| **Progress figure** | Where the global percentage comes from: what each milestone adds, which work was only tested on synthetic data, how old the status record is, the last recorded test run, gaps in the record, the calculation, and open pull requests that would change the figure. |
 | **Global roadmap** | All milestones in dependency order, grouped by phase, with the responsible agent on every label. |
 | **Filming gate** | Pending or ready, what fires it, the five readiness criteria, the recorded procedure, and the full `FIRST_REAL_VIDEO_CHECKLIST.md`. |
 

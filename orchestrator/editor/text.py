@@ -96,16 +96,33 @@ def match_keywords(keywords: Sequence[str], text: str) -> tuple[int, int, int | 
     return exact, inflected, first
 
 
-def chunk_words(text: str, times: Sequence[tuple[int, int]], max_chars: int, max_frames: int) -> list[tuple[str, int, int]]:
-    """Split at word boundaries into (exact slice of `text`, start, end). `times`: one (start, end) per word."""
+def chunk_words(text: str, times: Sequence[tuple[int, int]], max_chars: int, max_frames: int,
+                min_frames: int = 0) -> list[tuple[str, int, int]]:
+    """Split at word boundaries into (exact slice of `text`, start, end). `times`: one (start, end) per word.
+
+    `max_chars` and `max_frames` are limits (only a single word may exceed them). Within them the split that comes closest
+    to `min_frames` for every chunk wins, then the fewest chunks, then even lengths and breaks after punctuation: a line that is one
+    word too long becomes two balanced captions, not a full one and a flash."""
     spans = [m.span() for m in re.finditer(r"\S+", text)]
+    n = len(spans)
+    best: list[tuple[int, int, float, int]] = [(0, 0, 0.0, 0)]      # per word count: (missing frames squared, chunks, unevenness, last start)
+    for end in range(1, n + 1):
+        until = times[end][0] if end < n else times[end - 1][1]     # a chunk stays until the next one appears
+        options = []
+        for i in range(end - 1, -1, -1):
+            chars = spans[end - 1][1] - spans[i][0]
+            if i < end - 1 and (chars > max_chars or times[end - 1][1] - times[i][0] > max_frames):
+                break
+            missing, chunks, uneven, _ = best[i]
+            cost = max(0.0, 1 - chars / max_chars) ** 2
+            if end < n and text[spans[end - 1][1] - 1] not in ".,;:!?…":
+                cost += 0.1
+            options.append((missing + max(0, min_frames - (until - times[i][0])) ** 2, chunks + 1, uneven + cost, i))
+        best.append(min(options))
     out: list[tuple[str, int, int]] = []
-    i = 0
-    while i < len(spans):
-        j = i
-        while j + 1 < len(spans) and spans[j + 1][1] - spans[i][0] <= max_chars \
-                and times[j + 1][1] - times[i][0] <= max_frames:
-            j += 1
-        out.append((text[spans[i][0]:spans[j][1]], times[i][0], times[j][1]))
-        i = j + 1
-    return out
+    end = n
+    while end:
+        i = best[end][3]
+        out.append((text[spans[i][0]:spans[end - 1][1]], times[i][0], times[end - 1][1]))
+        end = i
+    return out[::-1]
