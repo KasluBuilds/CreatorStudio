@@ -358,6 +358,17 @@ class OfflineTests(unittest.TestCase):
         self.assertFalse(next(i for i in self.qc(plan_of(), runner=loud, backend="resolve").issues
                               if i.code == "AUDIO_CLIPPING").auto_correction_safe)
 
+    def test_dead_channel_and_loudness(self):
+        def quiet(args, **kw):
+            out = fake_tools()(args, **kw)
+            out.stdout = out.stdout.replace("lavfi.astats.1.Peak_level=-10",
+                                            "lavfi.astats.1.Peak_level=-10\nlavfi.astats.2.Peak_level=-inf")
+            out.stderr = out.stderr.replace("I: -16.0", "I: -31.5").replace("LRA:  2.0", "LRA:  25.0")
+            return out
+        rep = self.qc(plan_of(), runner=quiet)
+        self.assertEqual(sorted(rep.codes()), ["CHANNEL_SILENT", "LOUDNESS_LOW", "LOUDNESS_RANGE_WIDE"])
+        self.assertIn("[2] of 2", self.only(rep, "CHANNEL_SILENT").evidence)
+
     def test_a_corrector_may_not_touch_speech(self):
         p = plan_of(captions=(cap("c1", 0, 8),))
         issue = self.only(self.qc(p), "CAPTION_FLASH")
