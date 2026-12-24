@@ -56,27 +56,31 @@ test('an open pull request that changes the record is named with the figure it w
   target.implementation.state = 'IMPLEMENTED';
   s.computed.implementation_percent = 58.5;
   const pr = (number, status) => ({ number, title: 'Records', url: `https://github.com/KasluBuilds/CreatorStudio/pull/${number}`, status });
-  const model = buildModel(fixtureSnapshot({ proposals: [pr(1, JSON.stringify(s)), pr(2, 'not json'), pr(3, fixtureSnapshot().files['PROJECT_STATUS.json'])] }));
-  assert.equal(model.progress.pending.length, 1);
+  const model = buildModel(fixtureSnapshot({ proposals: { more: false, list: [pr(1, JSON.stringify(s)), pr(2, 'not json'), pr(3, fixtureSnapshot().files['PROJECT_STATUS.json'])] } }));
+  assert.deepEqual(model.progress.pending.map((p) => [p.number, p.unknown]), [[1, false], [2, true]]);
   assert.deepEqual([model.progress.pending[0].number, model.progress.pending[0].implementation, model.progress.pending[0].changed[0].id], [1, 58.5, target.id]);
   assert.notEqual(model.global.implementation, 58.5);
   assert.equal(buildModel(fixtureSnapshot()).progress.pending, null);       // not known is not the same as none
 });
 
-test('open pull requests are read with their status file; forks, unchanged records and a silent GitHub change nothing', async () => {
+test('open pull requests: only a change of the record since the branch began counts, and what is not known is said', async () => {
   const { syncFromGitHub } = require('../src/sync');
-  const [main, head] = ['a'.repeat(40), 'b'.repeat(40)];
+  const [main, old, touched, untouched, broken, nobase, fork] = ['a', 'b', 'c', 'd', 'e', 'f', '1'].map((c) => c.repeat(40));
   const files = fixtureSnapshot().files;
+  const older = '{"milestones": [], "computed": {}}';
+  const status = { [old]: older, [touched]: '{"milestones": [{"id": "M-NEW-01"}], "computed": {}}', [untouched]: older, [nobase]: older, [fork]: older };
   const pull = (number, sha, repo = 'KasluBuilds/CreatorStudio') => ({ number, title: `PR ${number}`, head: { sha, repo: { full_name: repo } } });
+  const reply = (code, body) => ({ status: code, ok: code < 400, text: async () => (typeof body === 'string' ? body : JSON.stringify(body)), json: async () => body });
   const fetchWith = (pulls) => async (url) => {
-    const reply = (status, body) => ({ status, ok: status < 400, text: async () => (typeof body === 'string' ? body : JSON.stringify(body)), json: async () => body });
     if (url.includes('info/refs')) { const line = `${main} refs/heads/main\n`; return reply(200, `${(line.length + 4).toString(16).padStart(4, '0')}${line}0000`); }
     if (url.includes('/pulls?')) return pulls ? reply(200, pulls) : reply(403, {});
-    if (url.includes(`/${head}/PROJECT_STATUS.json`)) return reply(200, '{"milestones": []}');
+    if (url.includes('/compare/')) return url.includes(`...${nobase}`) ? reply(500, {}) : reply(200, { merge_base_commit: { sha: old } });
+    if (url.endsWith('PROJECT_STATUS.json') && !url.includes(main)) { const sha = Object.keys(status).find((x) => url.includes(x)); return sha ? reply(200, status[sha]) : reply(500, ''); }
     const name = Object.keys(files).find((f) => url.endsWith(f));
     return name ? reply(200, files[name]) : reply(404, '');
   };
-  const got = (await syncFromGitHub(fetchWith([pull(5, head), pull(6, main), pull(7, head, 'someone/fork')]))).proposals;
-  assert.deepEqual(got.map((p) => [p.number, p.url]), [[5, 'https://github.com/KasluBuilds/CreatorStudio/pull/5']]);
+  const got = (await syncFromGitHub(fetchWith([pull(1, touched), pull(2, untouched), pull(3, main), pull(4, broken), pull(5, nobase), pull(6, fork, 'someone/fork')]))).proposals;
+  assert.deepEqual(got.list.map((p) => [p.number, !!p.unknown, !!p.outdated]), [[1, false, true], [4, true, false], [5, true, false]]);
+  assert.equal(got.more, false);
   assert.equal((await syncFromGitHub(fetchWith(null))).proposals, null);
 });

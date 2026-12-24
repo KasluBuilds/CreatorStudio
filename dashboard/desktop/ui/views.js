@@ -245,7 +245,7 @@
   // ------------------------------------------------------------ where the figure comes from
   function recordLine(p) {
     const age = p.record.ageDays === null ? 'has no date' : p.record.ageDays === 0 ? 'was updated today' : `was updated ${p.record.ageDays} day${p.record.ageDays === 1 ? '' : 's'} ago`;
-    const next = (p.pending || []).map((x) => `#${x.number} would make it ${fmtPct(x.implementation)}`).join('; ');
+    const next = (p.pending || []).filter((x) => !x.unknown && !x.outdated).map((x) => `#${x.number} would make it ${fmtPct(x.implementation)}`).join('; ');
     return h('p', { id: 'record-age' }, pill(p.record.old ? 'Old record' : 'Current record', p.record.old ? 'blocked' : 'done'), ` The status record ${age}.`, next ? ` Waiting to be merged: ${next}.` : '');
   }
 
@@ -263,8 +263,9 @@
         recordLine(p), h('p', { class: 'muted' }, 'Read from ', link(model.sync.commitUrl, `commit ${model.sync.shortCommit}`), '.',
           p.lastRun ? ` Last recorded test run: ${p.lastRun.date}, ${p.lastRun.result || p.lastRun.id}.` : ' No test run is recorded.')),
       card('How well the work is shown to work', table(['State', 'Milestones', 'Adds to the figure', 'Meaning'], p.groups.map((g) => [g.title, g.count ? `${g.count}: ${g.ids.join(', ')}` : '0', fmtPct(g.share), g.note]))),
-      card('Open pull requests that change the record', p.pending === null ? empty('GitHub did not answer, so this is not known.') : p.pending.length ? h('ul', { class: 'plain' }, p.pending.map((x) => h('li', null, link(x.url, `#${x.number}`), ` ${x.title}: ${fmtPct(x.implementation)} implemented, ${fmtPct(x.verification)} verified`,
-        h('div', { class: 'muted' }, x.changed.map((c) => `${c.id}: ${c.from} → ${c.to}`).join('; '))))) : empty('None.')),
+      card('Open pull requests that change the record', p.pending === null ? empty('GitHub did not answer, so this is not known.') : p.pending.length ? h('ul', { class: 'plain' }, p.pending.map((x) => h('li', null, link(x.url, `#${x.number}`), x.unknown ? ` ${x.title}: its status file could not be read or compared, so its effect is not known.`
+        : ` ${x.title}: ${fmtPct(x.implementation)} implemented, ${fmtPct(x.verification)} verified${x.outdated ? ' (written before the latest record; the figure will differ once it is brought up to date)' : ''}`,
+        h('div', { class: 'muted' }, x.changed.map((c) => `${c.id}: ${c.from} → ${c.to}`).join('; '))))) : empty(p.pendingMore ? 'None among the newest 30 open pull requests.' : 'None.')),
       card('Every milestone', table(['Milestone', 'State', 'Weight', 'Credit', 'Adds', 'Still open', 'Shown by', 'Last evidence'], p.rows.map((r) => [
         h('a', { class: 'link', href: `#/roadmap?m=${r.id}` }, `${r.id} ${r.title}`), r.implState, String(r.weight), String(r.credit), fmtPct(r.share), fmtPct(r.missing), r.verLevel, r.lastEvidence || 'none']))),
       card('Gaps in the record', p.incomplete.length ? h('ul', { class: 'plain' }, p.incomplete.map((r) => h('li', null, h('strong', null, r.id), ` ${r.gaps.join('; ')}`))) : empty('None found.')),

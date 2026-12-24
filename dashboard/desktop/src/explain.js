@@ -7,7 +7,7 @@ const OLD_AFTER_DAYS = 3;
 
 const GROUPS = [
   ['real', 'Shown on real input', 'A person reviewed the result of real input.'],
-  ['integrated', 'Tested as a chain, synthetic data', 'Several parts were run together on generated media or fakes, never on real footage.'],
+  ['integrated', 'Tested as a chain, synthetic data', 'Several parts together, or a real tool on generated or throwaway input. Never real footage.'],
   ['unit', 'Tested alone, synthetic data', 'Tests of the single part pass. It was not shown working with the rest.'],
   ['unproven', 'Written, not demonstrated', 'Code is recorded, but no counted verification.'],
   ['blocked', 'Blocked', 'Recorded as blocked, failed or deferred; counts as zero.'],
@@ -48,7 +48,7 @@ function changes(mainStatus, otherStatus) {
 
 /**
  * status: the parsed PROJECT_STATUS.json; milestones: from model.js; global: the copied figures; proposals: open pull
- * requests with the text of their status file, or null when GitHub did not answer.
+ * requests { list, more } that change the status file or whose file could not be read, or null when GitHub did not answer.
  */
 function explain({ status, milestones, global, proposals, now }) {
   const total = milestones.reduce((n, m) => n + m.weight, 0);
@@ -76,14 +76,14 @@ function explain({ status, milestones, global, proposals, now }) {
   const ageDays = Number.isFinite(updatedMs) ? Math.max(0, Math.floor((now.getTime() - updatedMs) / 86400000)) : null;
 
   let pending = null;
-  if (Array.isArray(proposals)) {
-    pending = proposals.map((p) => {
-      const other = parsedStatus(p.status);
-      if (!other) return null;
+  if (proposals && Array.isArray(proposals.list)) {
+    pending = proposals.list.map((p) => {
+      const other = p.unknown ? null : parsedStatus(p.status);
+      if (!other) return { number: p.number, title: p.title, url: p.url, unknown: true, implementation: null, verification: null, changed: [] };
       const changed = changes(status, other);
       const c = other.computed || {};
       const differs = c.implementation_percent !== global.implementation || c.verification_percent !== global.verification;
-      return changed.length || differs ? { number: p.number, title: p.title, url: p.url, implementation: typeof c.implementation_percent === 'number' ? c.implementation_percent : null,
+      return changed.length || differs ? { number: p.number, title: p.title, url: p.url, unknown: false, outdated: !!p.outdated, implementation: typeof c.implementation_percent === 'number' ? c.implementation_percent : null,
         verification: typeof c.verification_percent === 'number' ? c.verification_percent : null, changed } : null;
     }).filter(Boolean);
   }
@@ -97,7 +97,7 @@ function explain({ status, milestones, global, proposals, now }) {
     }),
     record: { updated, ageDays, old: ageDays === null || ageDays > OLD_AFTER_DAYS },
     lastRun: last ? { id: last.id || '', date: last.date, result: last.result || '', summary: last.summary || '' } : null,
-    pending, incomplete: rows.filter((r) => r.gaps.length).map((r) => ({ id: r.id, gaps: r.gaps })),
+    pending, pendingMore: !!(proposals && proposals.more), incomplete: rows.filter((r) => r.gaps.length).map((r) => ({ id: r.id, gaps: r.gaps })),
   };
 }
 
