@@ -39,7 +39,8 @@ class Case:
         n = int((length_s or lines[-1][1] + 5) * fps)
         self.inventory = {"sources": [{"source_id": sid, "path": "C:\\Synth\\Media\\a.mp4", "frame_rate": {"num": fps, "den": 1},
                                        "duration_frames": n, "content_hash": H, "origin": "creator_recording"}]}
-        self.transcript = {sid: [{"start_frame": round(a * fps), "end_frame": round(b * fps), "text": t} for a, b, t in lines]}
+        self.transcript = {sid: [{"start_frame": round(a * fps), "end_frame": round(b * fps), "text": t,
+                                  "speaker": speaker} for a, b, t in lines]}
 
     def quiet(self, *extra_loud):
         """Audio that is quiet in every gap between lines, except in the given (start_s, end_s) parts."""
@@ -377,8 +378,8 @@ class FullCoverageTests(Base):
 
     def test_neighbour_rounding_does_not_lend_attribution(self):
         c = self.case([None] * 6)
-        c.transcript["v1"][1]["end_frame"] = 230
-        c.transcript["v1"][2].update(start_frame=229, end_frame=300)   # one frame of overlap, as rounding outwards gives
+        c.transcript["v1"][1]["end_frame"] = 226
+        c.transcript["v1"][2].update(start_frame=225, end_frame=300)   # one frame of overlap, as rounding outwards gives
         res = self.ok(c.build(config=self.FULL))
         left_out = " ".join(e for d in picked(res.decisions, "range", "skipped") for e in d.evidence)
         self.assertIn("transcript entry 2:", left_out)
@@ -409,7 +410,7 @@ class FullCoverageTests(Base):
         for r in c.transcript["v1"]:
             r["speaker"] = "creator"
         extra = copy.deepcopy(c.inventory["sources"][0])
-        extra.update(source_id="a0", path="C:\\Synth\\Media\\b.mp4")
+        extra.update(source_id="a0", content_hash="c" * 64, path="C:\\Synth\\Media\\b.mp4")
         c.inventory["sources"].append(extra)
         c.transcript["a0"] = [{"start_frame": 10, "end_frame": 90, "text": "Dodatna snimka.", "speaker": "creator"}]
         res = self.ok(c.build(config=EditorConfig(coverage="full", force_cold_open=True)))
@@ -423,6 +424,84 @@ class FullCoverageTests(Base):
     def test_bad_value(self):
         with self.assertRaises(ValueError):
             EditorConfig(coverage="all")
+
+
+class ReviewTests(Base):
+    """Findings of the independent review of pull request 267."""
+    FULL = EditorConfig(coverage="full")
+
+    def test_unstated_speaker_is_left_out_not_relabelled(self):
+        c = Case(HR, WHOLE)
+        c.transcript["v1"][2]["speaker"] = None
+        res = self.ok(c.build(config=EditorConfig(captions=True)))
+        rows = c.transcript["v1"]
+        self.assertFalse(any(a < rows[2]["end_frame"] and rows[2]["start_frame"] < b for a, b in ranges(res)))
+        self.assertNotIn("mjerim", " ".join(x.text for x in res.plan.captions))
+        self.assertEqual(picked(res.decisions, "range", "skipped")[0].evidence, ("transcript entry 2: speaker not stated",))
+        w = next(i.message for i in res.report.warnings if i.code == "EDITOR_SPEECH_NOT_ATTRIBUTED")
+        self.assertTrue(w.endswith("speaks them: 2"), w)
+
+    def test_cold_open_does_not_borrow_an_unattributed_line(self):
+        c = ColdOpenTests().case()
+        c.transcript["v1"][4]["speaker"] = None                        # the reaction after the joke
+        res = self.ok(c.build())
+        self.assertEqual(picked(res.decisions, "cold_open")[0].action, "skipped")
+
+    def second(self, c, **kw):
+        s = copy.deepcopy(c.inventory["sources"][0])
+        s.update({"source_id": "v2", "path": "C:\\Synth\\Media\\b.mp4", "content_hash": "c" * 64, **kw})
+        c.inventory["sources"].append(s)
+
+    def test_full_coverage_reports_recordings_it_cannot_use(self):
+        c = Case(HR, WHOLE)
+        self.second(c)
+        res = self.ok(c.build(config=self.FULL))
+        self.assertIn("EDITOR_NO_TRANSCRIPT", res.report.codes("warning"))
+        self.assertEqual([d.source_id for d in picked(res.decisions, "range", "skipped")], ["v2"])
+        c.inventory["sources"].pop()
+        c.transcript["lost"] = [{"start_frame": 0, "end_frame": 9, "text": "Bok.", "speaker": "creator"}]
+        res = self.ok(c.build(config=self.FULL))
+        w = next(i.message for i in res.report.warnings if i.code == "EDITOR_SOURCE_LEFT_OUT")
+        self.assertIn("1 transcript entries of 'lost'", w)
+
+    def test_full_coverage_places_the_same_recording_once(self):
+        for kw in ({"content_hash": H}, {"path": "C:\\Synth\\Media\\a.mp4"}, {"path": "c:/synth/media/A.mp4"}):
+            with self.subTest(kw):
+                c = Case(HR, WHOLE)
+                once = self.ok(c.build(config=self.FULL)).report.total_duration_frames
+                self.second(c, **kw)
+                c.transcript["v2"] = copy.deepcopy(c.transcript["v1"])
+                res = self.ok(c.build(config=self.FULL))
+                self.assertEqual(res.report.total_duration_frames, once)
+                self.assertEqual([d.source_id for d in picked(res.decisions, "range", "skipped")], ["v2"])
+
+    def test_other_segmentation_is_refused(self):
+        lines = [(0, 5, "Danas testiram komoru."), (5.4, 9, "Vlaga pada.")]
+        c = Case(lines, [note(5.4, 9, "opinion")])
+        c.transcript["v1"] = [{"start_frame": 0, "end_frame": 225, "text": "Danas testiram komoru. Vlaga pada.",
+                               "speaker": "creator"}]
+        for cfg in (EditorConfig(), self.FULL):
+            self.refused(c.build(audio=None, config=cfg), "EDITOR_TRANSCRIPT_MISMATCH")
+
+    def test_zero_length_last_word_does_not_raise(self):
+        c = Case(HR, WHOLE, length_s=25)
+        r = c.transcript["v1"][-1]
+        end = r["end_frame"]
+        r["words"] = [{"start_frame": r["start_frame"], "end_frame": end, "text": "Sutra"},
+                      {"start_frame": end, "end_frame": end, "text": "dodajem"}, {"start_frame": end, "end_frame": end, "text": "ovlaživač."}]
+        res = self.ok(c.build(assets=[asset(keywords=["ovlaživač"])]))
+        self.assertEqual(ranges(res, "b_roll"), [])
+
+    def test_duplicate_source_id_is_refused(self):
+        c = Case(HR, WHOLE)
+        self.second(c, source_id="v1")
+        self.refused(c.build(), "EDITOR_INVENTORY_INVALID")
+
+    def test_signs_and_units_are_words(self):
+        for a, b in (("Vani je danas bilo oko 5 stupnjeva.", "Vani je danas bilo oko -5 stupnjeva."),
+                     ("Vlaga je danas pala za 5 %.", "Vlaga je danas pala za 5 \u20ac.")):
+            self.assertEqual(classify_repeat(a, b)[0], "similar")
+        self.assertEqual(classify_repeat("Imamo 3-5 dana za to.", "Imamo 3-5 dana za to.")[0], "exact")
 
 
 class OverlayTests(Base):
@@ -609,6 +688,8 @@ class PlanTests(Base):
 
     def test_missing_transcript_places_ranges_whole(self):
         c = Case(HR, WHOLE)
+        self.refused(build_edit(c.brief, c.inventory, {}), "EDITOR_SPEAKER_NOT_CREATOR")       # lines nobody attributed
+        c = Case(HR, [note(a, b, "opinion", 0.3) for a, b, _ in HR])
         res = self.ok(build_edit(c.brief, c.inventory, {}))
         self.assertEqual(ranges(res), [(25, 625)])
         self.assertIn("EDITOR_NO_TRANSCRIPT", res.report.codes())
@@ -648,7 +729,7 @@ class PlanTests(Base):
         src["frame_rate"], src["duration_frames"] = {"num": 30000, "den": 1001}, 900
         rate = Fraction(30000, 1001)
         c.transcript = {"v1": [{"start_frame": int(Fraction(str(a)) * rate), "end_frame": -int(-Fraction(str(b)) * rate // 1),
-                                "text": t} for a, b, t in HR]}
+                                "text": t, "speaker": "creator"} for a, b, t in HR]}
         c.inventory["timeline"] = {"name": "Cut", "frame_rate": {"num": 25, "den": 1}, "width": 1920, "height": 1080}
         res = self.ok(c.build(config=EditorConfig(captions=True), assets=[asset(keywords=["gljive"])]), transcript=c.transcript)
         self.assertWordsWhole(c, res)

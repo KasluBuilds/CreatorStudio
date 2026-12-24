@@ -19,13 +19,15 @@ result.stats         # seconds: speech chosen / kept / removed / left out, silen
   recommended arc is used.
 * `config.coverage`: `"brief"` (default) places the arc's ranges. `"full"` keeps every transcript entry known to be the
   creator's, in recording order, sources in inventory order; the brief then only supplies protected moments, notes, section
-  titles and markers. Use it when nobody has judged the material. An entry counts as the creator's when its `speaker` is
+  titles and markers. Use it when nobody has judged the material. In both modes an entry counts as the creator's when its `speaker` is
   `"creator"` (and no moment says `other`), or when it has no `speaker` and lies in a moment attributed to the creator.
-  Everything else is left out with a record. No cold open. Speech before the first section gets a "Lead-in" marker.
+  Unlabelled entries outside such moments are left out with a record; a line labelled as someone
+  else's is left out with full coverage and refuses the edit when the brief's ranges include it. Full coverage uses equal
+  files (same hash or path) once and warns about recordings without a transcript or missing from the inventory. No cold open. Speech before the first section gets a "Lead-in" marker.
 * `inventory`: the shape in `edit_plan/planner.py`.
 * `transcript`: `{source_id: [{"start_frame", "end_frame", "text"}]}`, source frames, half-open. Optional per entry: `words`
   (`text` plus `start_frame`/`end_frame` or `start_s`/`end_s`; used only when they match the text word for word), `speaker`
-  (`"creator"`; anything else refuses the edit, or is left out with full coverage) and `verification`.
+  (`"creator"`, another label, or null) and `verification`.
 * `audio`: `{source_id: [{"start_s", "end_s", "kind": "quiet"}]}` (`media_analysis.audio_analysis` gaps). A source without an
   entry was not measured; an empty list means measured and never quiet.
 * `assets`: `asset_id`, `kind` (`b_roll`, `diagram`, `music`; `title_card`, `label`, `sfx` are recorded, not placed), `path`,
@@ -60,11 +62,12 @@ result.stats         # seconds: speech chosen / kept / removed / left out, silen
 ## Refusals and warnings
 Refused (`plan=None`): `EDITOR_INPUT_INVALID`, `EDITOR_BACKEND_UNKNOWN`, `EDITOR_BRIEF_INVALID`, `EDITOR_BRIEF_UNUSABLE`,
 `EDITOR_NO_ARC`, `EDITOR_NO_SOURCES`, `EDITOR_UNKNOWN_SOURCE`, `EDITOR_SOURCE_NOT_AV`, `EDITOR_INVENTORY_INVALID`,
-`EDITOR_TRANSCRIPT_INVALID`, `EDITOR_TRANSCRIPT_MISMATCH` (the brief quotes other words), `EDITOR_AUDIO_INVALID`,
+`EDITOR_TRANSCRIPT_INVALID`, `EDITOR_TRANSCRIPT_MISMATCH` (the brief quotes other words, or its ranges and
+moments do not start and end with transcript entries), `EDITOR_AUDIO_INVALID`,
 `EDITOR_ASSETS_INVALID`, `EDITOR_RANGE_OUTSIDE_SOURCE`, `EDITOR_NOTHING_TO_PLACE`, `EDITOR_SPEAKER_NOT_CREATOR`.
-Warnings: `EDITOR_TRANSCRIPT_UNREVIEWED`, `EDITOR_NO_TRANSCRIPT`, `EDITOR_SPEAKER_NOT_STATED`,
-`EDITOR_SPEECH_NOT_CHOSEN`; with full coverage `EDITOR_SPEECH_NOT_ATTRIBUTED` and `EDITOR_OTHER_VOICE_AUDIBLE` (a left-out
-line overlaps a kept one).
+Warnings: `EDITOR_TRANSCRIPT_UNREVIEWED`, `EDITOR_NO_TRANSCRIPT`, `EDITOR_SPEECH_NOT_ATTRIBUTED`,
+`EDITOR_SPEECH_NOT_CHOSEN`; `EDITOR_OTHER_VOICE_AUDIBLE` (a left-out line overlaps a kept one);
+with full coverage `EDITOR_SOURCE_LEFT_OUT`.
 
 ## Limits
 * The Creative Director lists the pauses of 1.5 s or more around its moments in `preserve`, so without audio data those are
@@ -76,7 +79,7 @@ line overlaps a kept one).
 * Dialogue sources need picture and sound. Only plain cuts; no transforms, dissolves, ducking or loudness measurement.
 
 ## Observed
-`cd orchestrator && python -B -I -m unittest discover -s tests -p test_editor.py`: 53 tests passed in about 14 s on Windows 11,
+`cd orchestrator && python -B -I -m unittest discover -s tests -p test_editor.py`: 61 tests passed in about 14 s on Windows 11,
 Python 3.14. They build briefs with the real `CreativeDirector` and validate every plan again with
 `edit_plan.validate_plan`; one test checks cut and picture placement rules on 60 random transcripts. Separately, 2,500
 random single-value corruptions of the inputs raised no exception (one-off script, not in the repository).

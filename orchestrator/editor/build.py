@@ -13,7 +13,7 @@ from typing import Any, Mapping, Sequence
 
 from creative_director import CreativeDirector
 from creative_director.schema import to_plain
-from edit_plan import PlanSchemaError, frames
+from edit_plan import PlanSchemaError, frames, paths
 from edit_plan.issues import ValidationReport, error, warning
 from edit_plan.planner import brief_hash
 from edit_plan.schema import (SCHEMA_VERSION, EditPlan, Marker, PlanMeta, QCExpectation, Rate, Rationale, Segment,
@@ -58,7 +58,7 @@ def build_edit(brief: Any, inventory: Mapping[str, Any], transcript: Mapping[str
         return _build(brief, inventory, transcript, audio, assets, config, backend, plan_id, project_slug, decisions)
     except Refusal as exc:
         problems = exc.problems
-    except (KeyError, TypeError, ValueError, AttributeError, OverflowError, frames.TimebaseError) as exc:
+    except (LookupError, StopIteration, TypeError, ValueError, AttributeError, OverflowError, frames.TimebaseError) as exc:
         problems = (("EDITOR_INPUT_INVALID", f"{type(exc).__name__}: {exc}"),)
     return EditorResult(None, ValidationReport(issues=tuple(error(c, "/", m) for c, m in problems)), tuple(decisions.items))
 
@@ -68,7 +68,10 @@ def _build(brief, inventory, transcript, audio, assets, cfg, backend, plan_id, p
         raise Refusal(("EDITOR_BACKEND_UNKNOWN", f"backend {backend!r} is not one of {', '.join(BACKENDS)}"))
     b = to_plain(brief)
     arc = _arc(b)
-    sources = {s["source_id"]: source_entry(s) for s in inventory.get("sources", ())}
+    listed = [source_entry(s) for s in inventory.get("sources", ())]
+    sources = {s.source_id: s for s in listed}
+    if len(sources) < len(listed):
+        raise Refusal(("EDITOR_INVENTORY_INVALID", "the inventory uses the same source_id for more than one entry"))
     if not sources:
         raise Refusal(("EDITOR_NO_SOURCES", "the inventory has no sources"))
     spoken = parse_transcript(transcript, sources)
@@ -77,17 +80,15 @@ def _build(brief, inventory, transcript, audio, assets, cfg, backend, plan_id, p
     warnings: list[tuple[str, str]] = []
 
     full = cfg.coverage == "full"
-    wanted = [sid for sid, s in sources.items() if spoken.get(sid) and s.origin == "creator_recording"] if full else \
+    wanted = _full_sources(b, sources, spoken, transcript, decisions, warnings) if full else \
         sorted({u["ref"]["source_id"] for s in arc["sections"] for u in s["ranges"]})
     contexts = _contexts(b, arc, wanted, sources, spoken, quiet)
     if full:
-        for sid in sorted(k for k, es in spoken.items() if es and k not in wanted):
-            decisions.add("range", "skipped", "its speech is left out: the source is not listed as the creator's own recording",
-                          (f"origin: {sources[sid].origin}",), 1.0, source_id=sid)
         ranges = _full_ranges(b, arc, contexts, cfg, decisions, warnings)
     else:
         ranges = _ranges(b, arc, sources, spoken, contexts, cfg, decisions)
-        _check_speakers(b, ranges, contexts, warnings)
+        _check_speakers(b, ranges, contexts)
+        ranges = [x for r in ranges for x in _creator_only(b, r, contexts[r.source_id], decisions, warnings)]
     _check_words(b, ranges, spoken, contexts)
     if (full and any(s["unverified_segments"] for s in b["sources"] if s["source_id"] in contexts)) or any(u["ref"]["verification"] != "reviewed" for s in arc["sections"] for u in s["ranges"]) or \
             any(e.reviewed is False for r in ranges for e in r.entries):
@@ -196,7 +197,7 @@ def _build(brief, inventory, transcript, audio, assets, cfg, backend, plan_id, p
     quoted = {sid: [{"start_frame": e.start, "end_frame": e.end, "text": e.text} for e in es] for sid, es in spoken.items()}
     stats = _stats(ranges, placed, spoken, contexts, cursor, tl, decisions, removed)
     if stats["speech_left_out_s"] and not full:
-        warnings.append(("EDITOR_SPEECH_NOT_CHOSEN", f"the brief's arc leaves out {stats['speech_left_out_s']:g} s of "
+        warnings.append(("EDITOR_SPEECH_NOT_CHOSEN", f"the brief's arc (or a missing speaker label) leaves out {stats['speech_left_out_s']:g} s of "
                          f"speech in the sources it uses ({stats['speech_chosen_s']:g} s chosen); the editor does not "
                          "add ranges the brief did not choose"))
     report = validate_plan(plan, transcript=quoted, backend=backend)
@@ -273,26 +274,41 @@ def _moments(b, ctx: SourceContext) -> list[tuple[dict, Span]]:
     return list(zip((m for m in b["moments"] if m["ref"]["source_id"] == ctx.source_id), ctx.moments))
 
 
-def _range(ref, section_id, opener, sources, spoken, ctx) -> _Range:
+def _fits(entries: Sequence[Entry], a: int, z: int) -> bool:
+    """The span starts where some entry starts and ends where some entry ends (one frame of rounding allowed)."""
+    return any(abs(e.start - a) <= 1 for e in entries) and any(abs(e.end - z) <= 1 for e in entries)
+
+
+def _range(ref, section_id, opener, sources, spoken, ctx, creator_ids) -> _Range:
     total = sources[ref["source_id"]].duration_frames
     a, z = to_frame(ref["start_s"], ctx.rate, "floor"), min(to_frame(ref["end_s"], ctx.rate, "ceil"), total)
     if a >= z:
         raise Refusal(("EDITOR_RANGE_OUTSIDE_SOURCE", f"section {section_id!r} uses {ref['start_s']:g}-{ref['end_s']:g} s of "
                        f"{ref['source_id']!r}, which has only {float(ctx.seconds(total)):g} s"))
     inside = tuple(e for e in spoken.get(ref["source_id"], ()) if 2 * a <= e.start + e.end < 2 * z)
-    if inside:
+    if ctx.entries:
+        if not inside or not _fits(ctx.entries, a, z):
+            raise Refusal(("EDITOR_TRANSCRIPT_MISMATCH", f"section {section_id!r} uses {ref['start_s']:g}-{ref['end_s']:g} s of "
+                           f"{ref['source_id']!r}, which does not start and end with entries of this transcript; the brief was "
+                           "made from another version of it. Make a new brief"))
         a, z = inside[0].start, max(e.end for e in inside)
+    elif not set(ref["segment_ids"]) <= creator_ids:
+        raise Refusal(("EDITOR_SPEAKER_NOT_CREATOR", f"source {ref['source_id']!r} has no transcript and section {section_id!r} "
+                       "holds speech outside the creator's moments, so nobody can tell who speaks. Needed: its transcript with "
+                       "speaker labels"))
     return _Range(section_id, ref["source_id"], a, z, inside, opener)
 
 
 def _ranges(b, arc, sources, spoken, contexts, cfg, decisions) -> list[_Range]:
     out = []
+    creator_ids = _creator_ids(b)
     first = arc["sections"][0]
     has_opener = bool(first["ranges"]) and all(u["reused"] for u in first["ranges"])
     for s in arc["sections"]:
         for u in s["ranges"]:
             ctx = contexts[u["ref"]["source_id"]]
-            r = _range(u["ref"], s["section_id"], has_opener and s is first, sources, spoken, ctx)
+            r = _range(u["ref"], s["section_id"], has_opener and s is first, sources, spoken, ctx,
+                       creator_ids)
             r = _whole_moment(b, r, ctx, decisions) if r.opener else r
             if r is not None:
                 out.append(r)
@@ -314,44 +330,99 @@ def _full_ranges(b, arc, contexts, cfg, decisions, warnings) -> list[_Range]:
     if cfg.force_cold_open or (first["ranges"] and all(u["reused"] for u in first["ranges"])):
         decisions.add("cold_open", "skipped", "full coverage repeats nothing and moves nothing", (), 1.0)
     out: list[_Range] = []
-    left_out, overlapped = 0, 0
     for sid, ctx in contexts.items():
         starts = sorted((to_frame(u["ref"]["start_s"], ctx.rate, "floor"), s["section_id"]) for s in arc["sections"]
                         for u in s["ranges"] if u["ref"]["source_id"] == sid and not u["reused"])
-        moments = _moments(b, ctx)
-        runs: list[list[Entry]] = []
-        others: list[list[Entry]] = []
-        previous = None                                     # whose line came last: "ours", "others" or None
-        for e in ctx.entries:
-            heard = {m["attribution"] for m, s in moments if 2 * s.start <= e.start + e.end < 2 * s.end}
-            ours = (e.speaker == "creator" and "other" not in heard) or (e.speaker is None and heard == {"creator"})
-            group = runs if ours else others
-            if previous == ours or (ours and runs and e.start < max(x.end for x in runs[-1])):
-                group[-1].append(e)                         # overlapping lines stay in one range: no footage twice
-            else:
-                group.append([e])
-            previous = ours
-        overlapped += sum(any(e.start < max(x.end for x in run) - 1 and run[0].start + 1 < e.end for run in runs)
-                          for o in others for e in o)
-        for run in others:
-            left_out += len(run)
-            decisions.add("range", "skipped", "not known to be the creator speaking, so it is left out",
-                          tuple(f"transcript entry {e.index}: speaker {e.speaker or 'not stated'}" for e in run), 1.0,
-                          source_id=sid, source_in=run[0].start, source_out=max(e.end for e in run))
-        for run in runs:
+        for run in _creator_runs(b, ctx.entries, ctx, decisions, warnings):
             a, z = run[0].start, max(e.end for e in run)
             where = {e.index: next((s for at, s in reversed(starts) if 2 * at <= e.start + e.end), arc["arc_id"]) for e in run}
             out.append(_Range(where[run[0].index], sid, a, z, tuple(run), False, where))
     if not out:
         raise Refusal(("EDITOR_SPEAKER_NOT_CREATOR", "no transcript entry is known to be the creator speaking. Needed: speaker "
                        "labels confirmed by a person, given as 'speaker': 'creator' on the transcript entries"))
-    if left_out:
-        warnings.append(("EDITOR_SPEECH_NOT_ATTRIBUTED", f"{left_out} transcript entries are left out because nobody has said "
-                         "that the creator speaks them; see the decisions"))
-    if overlapped:
-        warnings.append(("EDITOR_OTHER_VOICE_AUDIBLE", f"{overlapped} left-out entries overlap the creator's own lines and can "
-                         "be heard there"))
     return out
+
+
+def _full_sources(b, sources, spoken, transcript, decisions, warnings) -> list[str]:
+    """The creator's recordings to use, each content once. Whatever cannot be used is recorded and warned about."""
+    copies: list[list[str]] = []
+    for sid, s in sources.items():
+        if s.origin == "creator_recording":
+            same = next((ids for ids in copies for o in (sources[ids[0]],) if o.content_hash == s.content_hash
+                         or paths.parts_of(o.path) == paths.parts_of(s.path)), None)
+            copies.append([sid]) if same is None else same.append(sid)
+        elif spoken.get(sid):
+            decisions.add("range", "skipped", "its speech is left out: the source is not listed as the creator's own recording",
+                          (f"origin: {s.origin}",), 1.0, source_id=sid)
+            warnings.append(("EDITOR_SOURCE_LEFT_OUT", f"{len(spoken[sid])} transcript entries of {sid!r} are left out: the "
+                             "source is not listed as the creator's own recording"))
+    for sid in sorted(str(k) for k in transcript if k not in sources):
+        decisions.add("range", "skipped", "its speech is left out: the source is not in the inventory", (), 1.0, source_id=sid)
+        warnings.append(("EDITOR_SOURCE_LEFT_OUT", f"{len(transcript.get(sid) or ())} transcript entries of {sid!r} are left "
+                         "out: the source is not in the inventory"))
+    out = []
+    for ids in copies:                          # of equal files, the one the brief says most about; then the first
+        usable = [sid for sid in ids if spoken.get(sid)]
+        if not usable:
+            decisions.add("range", "skipped", "nothing can be used: the recording has no transcript entries", (), 1.0,
+                          source_id=ids[0])
+            warnings.append(("EDITOR_NO_TRANSCRIPT", f"source {ids[0]!r} has no transcript entries, so the whole recording is "
+                             "missing from this edit"))
+            continue
+        best = max(usable, key=lambda sid: (sum(m["ref"]["source_id"] == sid for m in b["moments"]), -ids.index(sid)))
+        out.append(best)
+        for sid in ids:
+            if sid != best:
+                decisions.add("range", "skipped", f"the same recording as {best!r}, which is used", ("same file content or path",),
+                              1.0, source_id=sid)
+    return [sid for sid in sources if sid in out]
+
+
+def _creator_ids(b) -> set[str]:
+    return {i for m in b["moments"] if m["attribution"] == "creator" for i in m["ref"]["segment_ids"]}
+
+
+def _is_creator(e: Entry, moments) -> bool:
+    heard = {m["attribution"] for m, s in moments if 2 * s.start <= e.start + e.end < 2 * s.end}
+    return (e.speaker == "creator" and "other" not in heard) or (e.speaker is None and heard == {"creator"})
+
+
+def _creator_runs(b, entries: Sequence[Entry], ctx: SourceContext, decisions, warnings) -> list[list[Entry]]:
+    """Unbroken stretches of the creator's own lines. Every other line is left out, recorded and warned about."""
+    moments = _moments(b, ctx)
+    runs: list[list[Entry]] = []
+    others: list[list[Entry]] = []
+    previous = None                                         # was the last line the creator's?
+    for e in entries:
+        ours = _is_creator(e, moments)
+        group = runs if ours else others
+        if previous == ours or (ours and runs and e.start < max(x.end for x in runs[-1])):
+            group[-1].append(e)                             # overlapping lines stay in one range: no footage twice
+        else:
+            group.append([e])
+        previous = ours
+    for run in others:
+        decisions.add("range", "skipped", "not known to be the creator speaking, so it is left out",
+                      tuple(f"transcript entry {e.index}: speaker {e.speaker or 'not stated'}" for e in run), 1.0,
+                      source_id=ctx.source_id, source_in=run[0].start, source_out=max(e.end for e in run))
+    out = [e for run in others for e in run]
+    if out:
+        names = ", ".join(str(e.index) for e in out[:20]) + (f" and {len(out) - 20} more" if len(out) > 20 else "")
+        warnings.append(("EDITOR_SPEECH_NOT_ATTRIBUTED", f"{len(out)} transcript entries of {ctx.source_id!r} are left out "
+                         f"because nobody has said that the creator speaks them: {names}"))
+    heard = sum(any(e.start < max(x.end for x in run) - 1 and run[0].start + 1 < e.end for run in runs) for e in out)
+    if heard:
+        warnings.append(("EDITOR_OTHER_VOICE_AUDIBLE", f"{heard} left-out entries of {ctx.source_id!r} overlap the creator's "
+                         "own lines and can be heard there"))
+    return runs
+
+
+def _creator_only(b, r: _Range, ctx: SourceContext, decisions, warnings) -> list[_Range]:
+    """A range of the brief without the lines that are not known to be the creator's."""
+    if r.opener or not r.entries or all(_is_creator(e, _moments(b, ctx)) for e in r.entries):
+        return [r]
+    return [replace(r, start=run[0].start, end=max(e.end for e in run), entries=tuple(run))
+            for run in _creator_runs(b, r.entries, ctx, decisions, warnings)]
 
 
 def _forced_opener(b, ranges, sources, spoken, contexts, decisions):
@@ -364,7 +435,7 @@ def _forced_opener(b, ranges, sources, spoken, contexts, decisions):
         return None, "nothing in the video is known to deliver on the hook"
     if ref["source_id"] not in contexts:
         return None, "the hook's footage is not part of the chosen story"
-    r = _range(ref, hook["hook_id"], True, sources, spoken, contexts[ref["source_id"]])
+    r = _range(ref, hook["hook_id"], True, sources, spoken, contexts[ref["source_id"]], _creator_ids(b))
     if not any(x.source_id == r.source_id and x.start <= r.start and r.end <= x.end for x in ranges):
         return None, "the chosen story does not return to the hook's footage"
     if ranges and ranges[0].source_id == r.source_id and ranges[0].start == r.start:
@@ -386,7 +457,7 @@ def _whole_moment(b, r: _Range, ctx: SourceContext, decisions) -> _Range | None:
     if hi + 1 < len(all_e) and ctx.seconds(all_e[hi + 1].start - all_e[hi].end) <= REACTION_S:
         hi += 1
     whole = tuple(all_e[lo:hi + 1])
-    foreign = [e for e in whole if e.speaker not in (None, "creator")] or [
+    foreign = [e for e in whole if not _is_creator(e, _moments(b, ctx))] or [
         m for m, s in _moments(b, ctx) if m["attribution"] != "creator" and s.touches(whole[0].start, whole[-1].end)]
     if foreign and len(whole) > len(es):
         decisions.add("cold_open", "skipped", "the moment only works with its setup or reaction, and that part is not known to "
@@ -408,15 +479,19 @@ def _check_words(b, ranges, spoken, contexts) -> None:
         a, z = to_frame(m["ref"]["start_s"], rate, "floor"), to_frame(m["ref"]["end_s"], rate, "ceil")
         if not any(r.source_id == sid and r.start < z and a < r.end for r in ranges):
             continue
+        if not _fits(spoken[sid], a, min(z, contexts[sid].duration)):
+            raise Refusal(("EDITOR_TRANSCRIPT_MISMATCH", f"moment {m['moment_id']} does not start and end with entries of this "
+                           "transcript; the brief was made from another version of it. Make a new brief"))
         said = norm(" ".join(e.text for e in spoken[sid] if e.start < z and a < e.end))
         if norm(m["excerpt"]) not in said:
             raise Refusal(("EDITOR_TRANSCRIPT_MISMATCH", f"moment {m['moment_id']} quotes words that are not at its place in the "
                            "transcript; the brief was made from another transcript version. Make a new brief"))
 
 
-def _check_speakers(b, ranges, contexts, warnings) -> None:
-    """Only the creator's own speech may become dialogue. Unknown stays unknown: the edit is refused, never relabelled."""
-    problems, unstated = [], set()
+def _check_speakers(b, ranges, contexts) -> None:
+    """A range whose moments or labels name another speaker is refused. Lines without any label are left out later
+    (`_creator_only`); nothing is ever relabelled as the creator's."""
+    problems = []
     for sid, ctx in contexts.items():
         for r in (r for r in ranges if r.source_id == sid):
             inside = [(m, s) for m, s in _moments(b, ctx) if s.touches(r.start + 1, r.end - 1)]
@@ -424,15 +499,10 @@ def _check_speakers(b, ranges, contexts, warnings) -> None:
             bad += [f"transcript entry {e.index} ({e.speaker})" for e in r.entries if e.speaker not in (None, "creator")]
             if bad or not inside:
                 problems.append(f"section {r.section_id!r}: {', '.join(bad) or 'no moment says who speaks'}")
-            unstated |= {(sid, e.index) for e in r.entries if e.speaker is None
-                         and not any(s.touches(e.start, e.end) for _, s in inside)}
     if problems:
         raise Refusal(("EDITOR_SPEAKER_NOT_CREATOR", "speech that is not known to be the creator's cannot be used as dialogue: "
                        + "; ".join(dict.fromkeys(problems)) + ". Needed: speaker labels confirmed by a person, and a brief made "
                        "with them (creator_speakers), or a brief whose ranges leave this speech out"))
-    if unstated:
-        warnings.append(("EDITOR_SPEAKER_NOT_STATED", f"{len(unstated)} transcript entries lie between the creator's moments "
-                         "without a speaker of their own; they are used as the brief's ranges include them"))
 
 
 # ----------------------------------------------------------------------------- layout helpers
