@@ -1,0 +1,345 @@
+"""One handler per project stage (WORKFLOW.md). A handler returns the files it made, or raises NeedsInput / StageFailed.
+
+Handlers connect packages; the rules live in those packages. Every handler reads its inputs from the project folder, so it gives
+the same result after a crash or in a new session. Nothing here edits a transcript, invents speech or changes an original.
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from creator_state import ingest
+from media_analysis import pipeline as analysis
+
+from . import material as M
+from .context import Context, StageResult
+from .errors import NeedsInput, StageFailed
+
+BRIEF, RESEARCH = "analysis/story_brief.json", "research/research_packet.json"
+DRAFT, NEEDS = "edit_plans/draft-plan.json", "edit_plans/asset_needs.json"
+MANIFEST, PLAN, FINAL_PLAN = "assets/asset_manifest.json", "edit_plans/plan-v1.json", "edit_plans/plan-final.json"
+QC_REVIEW, QC_FINAL = "qc/review_qc.json", "qc/final_qc.json"
+LONG_FORM, REVIEW_COPY = "final_exports/long_form.mp4", "review_renders/review.mp4"
+SHORTS_INDEX = "short_form/shorts.json"
+
+
+# ------------------------------------------------------------------------------------------------------------ helpers
+def _plan_from(ctx: Context, rel: str):
+    from edit_plan import EditPlan
+    return EditPlan.from_dict(ctx.read_json(rel))
+
+
+def _brief(ctx: Context):
+    from creative_director import CreativeDirector
+    data = ctx.read_json(BRIEF)
+    return CreativeDirector.load(json.dumps(data), _material(ctx)).brief
+
+
+def _material(ctx: Context):
+    from creative_director import inputs as I
+    cfg = ctx.cfg
+    kw = {}
+    if cfg.central_idea or cfg.audience or cfg.audience_promise:
+        kw["judgement"] = I.Judgement(cfg.central_idea, cfg.audience, cfg.audience_promise, annotator=cfg.judged_by)
+    if cfg.annotations:
+        try:
+            rows = json.loads(Path(cfg.annotations).read_text(encoding="utf-8-sig"))
+            names = {i["name"]: i["id"] for i in M.items(ctx.project)}
+            kw["annotations"] = [I.Annotation(**{**r, "source_id": names.get(r["source_id"], r["source_id"])}) for r in rows]
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            raise NeedsInput("ANNOTATIONS_INVALID", f"{type(exc).__name__}: {exc}", "correct the annotations file") from exc
+    return I.Material.build(M.segments(ctx.project, cfg), creator_speakers=["creator"], project_id=ctx.dir.name, **kw)
+
+
+def _asset_sources(ctx: Context) -> list:
+    from asset_sources import manifest_to_sources
+    return manifest_to_sources(ctx.read_json(MANIFEST))
+
+
+def _build_edit(ctx: Context, assets, plan_id: str):
+    from editor import EditorConfig, build_edit
+    inv = M.inventory(ctx.project, ctx.cfg)
+    res = build_edit(_brief(ctx), inv, M.frame_transcript(ctx.project, ctx.cfg, inv), audio=M.quiet_gaps(ctx.project, ctx.cfg),
+                     assets=assets, config=EditorConfig(captions=ctx.cfg.captions), backend=ctx.cfg.backend, plan_id=plan_id,
+                     project_slug=ctx.dir.name)
+    if res.plan is None or not res.report.ok:
+        raise StageFailed("EDIT_PLAN_INVALID", "the editor could not make a valid plan",
+                          [f"{i.code} {i.path}: {i.message}" for i in res.report.issues if i.severity == "error"])
+    return res
+
+
+def _transcript(ctx: Context) -> dict:
+    return M.frame_transcript(ctx.project, ctx.cfg, M.inventory(ctx.project, ctx.cfg))
+
+
+def _roots(ctx: Context) -> tuple[str, ...]:
+    return tuple(str(ctx.dir / d) for d in ("review_renders", "final_exports", "short_form"))
+
+
+# ------------------------------------------------------------------------------------------------------------- stages
+def ingest_stage(ctx: Context) -> StageResult:
+    raise NeedsInput("NOT_INGESTED", "footage has not been catalogued yet", "python -B -m production start <folder>")
+
+
+def _transcriber(ctx: Context):
+    if ctx.services.transcriber is not None:
+        return ctx.services.transcriber
+    if ctx.cfg.whisper_model:
+        from transcription_engines import FfmpegWhisperProvider
+        return FfmpegWhisperProvider(ctx.cfg.whisper_model, language=ctx.cfg.language or "auto")
+    return None
+
+
+def _transcribe(ctx: Context, item: dict) -> None:
+    from media_analysis.transcription import save_transcript
+    file = ctx.cfg.transcripts.get(item["name"])
+    folder = analysis.workspace(ctx.project) / "transcripts"
+    if file:
+        from transcription_engines import import_transcript
+        t = import_transcript(file, item["id"], duration_s=(item["container"] or {}).get("duration_seconds"),
+                              language=ctx.cfg.language)
+        ctx.op(f"import-transcript:{t.transcript_id}", f"import a transcript for {item['name']}",
+               lambda: save_transcript(folder, t))
+        return
+    provider = _transcriber(ctx)
+    if provider is not None:
+        analysis.transcribe(ctx.project, item["id"], provider, language=ctx.cfg.language)
+    elif not list(folder.glob(f"{item['id']}.*.transcript.json")):
+        raise NeedsInput("NO_TRANSCRIPT", f"{item['name']} has no transcript and no speech engine is configured",
+                         "set whisper_model (a local model file) or transcripts (an SRT, VTT or JSON file) in production.json")
+
+
+def understand(ctx: Context) -> StageResult:
+    """Original check, analysis copy, quiet gaps, shot boundaries, transcript, speaker attribution, evidence index."""
+    from media_analysis.scene_detection import FfmpegSceneDetector
+    chosen, notes = M.dialogue_items(ctx.project, ctx.cfg)
+    for n in notes:
+        ctx.warn(n)
+    for item in chosen:
+        analysis.analyze_audio(ctx.project, item["id"])
+        if item["video"]:
+            analysis.detect_scenes(ctx.project, item["id"], FfmpegSceneDetector())
+        _transcribe(ctx, item)
+    segs = M.segments(ctx.project, ctx.cfg)
+    if not segs:
+        raise NeedsInput("NO_SPEECH_FOUND", "the transcript is empty", "check the recording's sound and the language setting")
+    if not any(s["speaker"] == "creator" for s in segs):
+        raise NeedsInput("SPEAKER_UNKNOWN", "nobody has said who speaks in this footage, so nothing may be used as the creator's words",
+                         f"python -B -m production attribute {ctx.dir.name} --all --by human:<name>")
+    unknown = sum(s["speaker"] is None for s in segs)
+    if unknown:
+        ctx.warn(f"{unknown} of {len(segs)} transcript segments have no confirmed speaker and will not be used as dialogue")
+    raw = sum(s["verification"] != "reviewed" for s in segs)
+    if raw:
+        ctx.warn(f"{raw} of {len(segs)} transcript segments were not reviewed by a person; captions may quote recognition errors")
+    ids = [i["id"] for i in chosen]
+    analysis.build_moment_index(ctx.project, ids)
+    analysis.evaluate_eligibility(ctx.project, ids)
+    analysis.prepare_dna_handoff(ctx.project, media_ids=ids)
+    ctx.write_json("analysis/content_map.json", {
+        "segments": segs, "notes": ctx.notes, "sources": [{"id": i["id"], "name": i["name"]} for i in chosen]})
+    return StageResult((*analysis.outputs(ctx.project), "analysis/content_map.json"),
+                       f"{len(chosen)} recording(s), {len(segs)} transcript segments, {len(segs) - unknown} with a known speaker, "
+                       f"{len(segs) - raw} reviewed")
+
+
+def research(ctx: Context) -> StageResult:
+    if not ctx.cfg.research_topic:
+        return StageResult(summary="no research topic was set for this project", skipped=True)
+    from research_providers import build_packet
+    kw = {} if ctx.services.research_transport is None else {"transport": ctx.services.research_transport}
+    packet, report = ctx.op("research", "search public sources",
+                            lambda: build_packet(ctx.cfg.research_topic, questions=ctx.cfg.research_questions, **kw))
+    ctx.write_json(RESEARCH, packet)
+    ctx.write_json("research/research_report.json", report.to_dict() if hasattr(report, "to_dict") else report)
+    return StageResult((RESEARCH, "research/research_report.json"), f"research packet for the topic: {ctx.cfg.research_topic}")
+
+
+def creative_plan(ctx: Context) -> StageResult:
+    from creative_director import CreativeDirector
+    from creative_director.inputs import CreatorProfileView, ResearchContext
+    dna = None
+    if ctx.cfg.dna_store:
+        from creator_dna import DNAStore
+        if not Path(ctx.cfg.dna_store).is_dir():
+            raise NeedsInput("DNA_STORE_MISSING", "dna_store is not a folder", "correct dna_store in production.json")
+        dna = CreatorProfileView.from_export(DNAStore(ctx.cfg.dna_store).export())
+    packet = ResearchContext.from_packet(ctx.read_json(RESEARCH)) if (ctx.dir / RESEARCH).exists() and ctx.cfg.research_topic else None
+    brief = CreativeDirector().plan(_material(ctx), mode="both", dna=dna, research=packet, brief_id=f"{ctx.dir.name}-brief")
+    ctx.write_json(BRIEF, brief.to_dict())
+    blocking = [i.text for i in brief.issues if i.severity == "blocking"]
+    if brief.status != "ok" or blocking:
+        raise NeedsInput("STORY_NOT_PLANNABLE", "; ".join(blocking) or f"brief status {brief.status}",
+                         "supply more or better material, or state the central idea in production.json")
+    res = _build_edit(ctx, (), "draft")
+    ctx.write_json(DRAFT, res.plan.to_dict())
+    ctx.write_json(NEEDS, [n.to_dict() for n in res.asset_needs])
+    return StageResult((BRIEF, DRAFT, NEEDS), f"story arc {brief.recommended_arc_id}, {len(res.plan.segments)} segments in the "
+                                             f"draft, {len(brief.short_concepts)} short ideas, {len(res.asset_needs)} asset needs")
+
+
+def asset_acquisition(ctx: Context) -> StageResult:
+    from asset_sources import resolve_needs
+    needs = ctx.read_json(NEEDS)
+    c = ctx.cfg
+    res = ctx.op("resolve-needs", f"find or make {len(needs)} asset(s)",
+                 lambda: resolve_needs(needs, workdir=ctx.path("assets/files/x").parent, library=c.asset_library,
+                                       providers=ctx.services.asset_providers, attestations=c.asset_attestations,
+                                       allow_external=c.external_assets))
+    ctx.write_json(MANIFEST, res.manifest)
+    ctx.write_json("assets/need_outcomes.json", res.to_dict()["outcomes"])
+    unmet = [o for o in res.to_dict()["outcomes"] if o["status"] != "satisfied"]
+    if unmet:
+        ctx.warn(f"{len(unmet)} asset need(s) are not met; the edit works without them (assets/need_outcomes.json)")
+    return StageResult((MANIFEST, "assets/need_outcomes.json"), f"{len(needs) - len(unmet)} of {len(needs)} asset needs met")
+
+
+def plan_validation(ctx: Context) -> StageResult:
+    """The final candidate plan with the assets that were really found, checked against the real files."""
+    analysis.originals(ctx.project, [i["id"] for i in M.dialogue_items(ctx.project, ctx.cfg)[0]], deep=True)
+    res = _build_edit(ctx, _asset_sources(ctx), "plan-v1")
+    ctx.write_json(PLAN, res.plan.to_dict())
+    ctx.write_json("edit_plans/edit_decisions.json", {k: v for k, v in res.to_dict().items() if k != "plan"})
+    from edit_plan import plan_hash
+    return StageResult((PLAN, "edit_plans/edit_decisions.json"),
+                       f"valid for backend {ctx.cfg.backend}: {len(res.plan.segments)} segments, hash {plan_hash(res.plan)[:16]}")
+
+
+def _assemble(ctx: Context, plan, round_no: int):
+    """A new timeline per plan version; an existing timeline is never edited."""
+    from timeline_assembly import assemble
+    if ctx.services.resolve_adapter is not None:
+        adapter = ctx.services.resolve_adapter()
+    else:
+        from resolve_executor.live import LiveResolveAdapter
+        adapter = LiveResolveAdapter()
+    media = tuple({str(Path(s.path).parent) for s in plan.sources})
+    res = assemble(plan, adapter, project_name=f"CreatorStudio {ctx.dir.name}", state_dir=ctx.path(f"resolve/r{round_no}/x").parent,
+                   media_roots=media, output_roots=_roots(ctx))
+    ctx.write_json(f"resolve/assembly-r{round_no}.json", res.to_dict())
+    if res.status == "blocked_uncertain":
+        raise NeedsInput("RESOLVE_UNCERTAIN", "a Resolve step may or may not have happened; it is not repeated",
+                         f"inspect the timeline in Resolve, then follow resolve/assembly-r{round_no}.json")
+    if not res.ok:
+        raise StageFailed("RESOLVE_ASSEMBLY", f"assembly ended as {res.status}", [str(p) for p in (*res.problems, *res.differences)])
+    return res
+
+
+def resolve_assembly(ctx: Context) -> StageResult:
+    if ctx.cfg.backend == "local":
+        return StageResult(summary="local backend: the plan is rendered with ffmpeg and no Resolve timeline is built", skipped=True)
+    res = _assemble(ctx, _plan_from(ctx, PLAN), 1)
+    return StageResult(("resolve/assembly-r1.json",), f"Resolve timeline built and read back: {len(res.operations)} operations")
+
+
+def _render_local(ctx: Context, plan, rel: str, profile: str) -> Path:
+    from local_render import render_plan
+    out = ctx.path(rel)
+    res = render_plan(plan, out, profile=profile, allowed_output_roots=_roots(ctx), overwrite=True)
+    if not res.ok:
+        raise StageFailed("RENDER_FAILED", f"{rel} could not be rendered", [str(p) for p in res.problems])
+    return out
+
+
+def _qc(ctx: Context, plan, path, profile: str):
+    from quality_control import run_qc
+    return run_qc(plan, path, profile=profile, transcript=_transcript(ctx))
+
+
+def _require_pass(report, what: str) -> None:
+    """"incomplete" is not a pass: a check that could not run is a reason to stop, not to deliver."""
+    if report.verdict != "pass":
+        raise StageFailed("QC_" + report.verdict.upper(), f"{what} did not pass quality control",
+                          [f"{i.severity} {i.type}: {i.description}" for i in report.issues])
+
+
+def _write_qc(ctx: Context, rel: str, report) -> tuple[str, str]:
+    from quality_control import render_markdown
+    md = str(Path(rel).with_suffix(".md")).replace("\\", "/")
+    ctx.path(md).write_text(render_markdown(report), encoding="utf-8")
+    return ctx.write_json(rel, report.to_dict()), md
+
+
+def review_iteration(ctx: Context) -> StageResult:
+    """Review copy, checks, and at most `max_qc_rounds` targeted corrections. A correction makes a new plan version."""
+    from quality_control import revision_loop
+    plan = _plan_from(ctx, PLAN)
+    if ctx.cfg.backend == "resolve":
+        def render(p, round_no):
+            from timeline_assembly import render_timeline
+            if round_no > 1:
+                _assemble(ctx, p, round_no)
+            return _resolve_render(ctx, p, round_no, f"review_renders/review-r{round_no}")
+    else:
+        def render(p, round_no):
+            return ctx.op(f"review-render-r{round_no}", f"render review copy {round_no}",
+                          lambda: _render_local(ctx, p, f"review_renders/review-r{round_no}.mp4", "review"), str)
+    loop = revision_loop(plan, render, qc=lambda p, path, **kw: _qc(ctx, p, path, "review"), max_rounds=ctx.cfg.max_qc_rounds)
+    ctx.write_json("qc/review_rounds.json", loop.to_dict())
+    outputs = _write_qc(ctx, QC_REVIEW, loop.report)
+    _require_pass(loop.report, "the review copy")
+    ctx.write_json(FINAL_PLAN, loop.plan.to_dict())
+    return StageResult((FINAL_PLAN, "qc/review_rounds.json", *outputs),
+                       f"review copy passed after {len(loop.rounds)} round(s): {loop.stopped_because}")
+
+
+def long_form_delivery(ctx: Context) -> StageResult:
+    from edit_plan import plan_hash
+    plan = _plan_from(ctx, FINAL_PLAN)
+    ctx.op(f"final-render-{plan_hash(plan)[:12]}", "render the long-form video",
+           lambda: _render_local(ctx, plan, LONG_FORM, "final"), str)
+    report = _qc(ctx, plan, ctx.dir / LONG_FORM, "final")
+    outputs = _write_qc(ctx, QC_FINAL, report)
+    _require_pass(report, "the final video")
+    credits = ctx.read_json(MANIFEST).get("attribution_text") or ""
+    ctx.write_json("final_exports/delivery.json", {
+        "file": LONG_FORM, "plan_hash": plan_hash(plan), "backend": ctx.cfg.backend,
+        "resolve_timeline": ctx.cfg.backend == "resolve", "credits_for_the_description": credits})
+    return StageResult((LONG_FORM, "final_exports/delivery.json", *outputs), "long-form video rendered and checked")
+
+
+def short_form(ctx: Context) -> StageResult:
+    """Every short is rendered and checked on its own. One that fails is left out and reported, it does not stop the others."""
+    if not ctx.cfg.shorts:
+        return StageResult(summary="shorts are switched off for this project", skipped=True)
+    from short_form import derive_shorts
+    inv = M.inventory(ctx.project, ctx.cfg)
+    res = derive_shorts(_brief(ctx), inv, _transcript(ctx), backend="local", project_slug=ctx.dir.name)
+    made, failed = [], []
+    for s in res.shorts:
+        rel = f"short_form/{s.concept_id}"
+        ctx.write_json(f"{rel}/plan.json", s.plan.to_dict())
+        try:
+            path = ctx.op(f"short-{s.concept_id}", f"render short {s.concept_id}",
+                          lambda: _render_local(ctx, s.plan, f"{rel}/{s.concept_id}.mp4", "final"), str)
+            report = _qc(ctx, s.plan, path, "final")
+            _write_qc(ctx, f"{rel}/qc.json", report)
+            _require_pass(report, f"short {s.concept_id}")
+        except StageFailed as exc:
+            failed.append({"concept_id": s.concept_id, "reason": str(exc), "details": list(exc.details)})
+            ctx.warn(f"short {s.concept_id} was not delivered: {exc}")
+            continue
+        made.append({"concept_id": s.concept_id, "file": f"{rel}/{s.concept_id}.mp4"})
+    ctx.write_json(SHORTS_INDEX, {"delivered": made, "failed": failed, "derivation": res.to_dict()})
+    if failed and not made:
+        raise StageFailed("NO_SHORT_PASSED", "no short passed quality control", [f["reason"] for f in failed])
+    return StageResult((SHORTS_INDEX, *[m["file"] for m in made]),
+                       f"{len(made)} short(s) delivered, {len(failed)} failed checks, {len(res.rejected)} ideas rejected")
+
+
+def completion(ctx: Context) -> StageResult:
+    """Prove the originals are untouched and write the project report. Creator DNA is not updated here: learning needs the
+    creator's review (analysis/media/dna_handoff.json holds what is eligible)."""
+    report = ingest.verify_sources(ctx.project, deep=True)
+    if report["problems"]:
+        raise StageFailed("ORIGINALS_CHANGED", "an original is missing or changed",
+                          [f"{r['name']}: {r['status']} {r['detail']}" for r in report["rows"] if r["status"] != "ok"])
+    from .report import render_report
+    ctx.path("REPORT.md").write_text(render_report(ctx), encoding="utf-8")
+    return StageResult(("REPORT.md",), f"{report['checked']} original(s) unchanged; report written")
+
+
+HANDLERS = {"ingest": ingest_stage, "understand": understand, "research": research, "creative_plan": creative_plan,
+            "asset_acquisition": asset_acquisition, "plan_validation": plan_validation, "resolve_assembly": resolve_assembly,
+            "review_iteration": review_iteration, "long_form_delivery": long_form_delivery, "short_form": short_form,
+            "completion": completion}

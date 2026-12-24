@@ -1,0 +1,105 @@
+"""Per-project production settings: `Projects/<slug>/production.json`.
+
+Everything here is a choice of the creator or operator. Unknown keys are refused, so a typo cannot silently turn a setting off.
+Paths may be absolute; the file lives in the project folder, which is never committed.
+"""
+from __future__ import annotations
+
+import dataclasses
+import json
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Mapping
+
+from creator_state import util
+
+from .errors import ConfigError
+
+FILE_NAME = "production.json"
+BACKENDS = ("local", "resolve")
+
+
+@dataclass(frozen=True)
+class ProductionConfig:
+    backend: str = "local"                      # "local" = ffmpeg render, no Resolve timeline; "resolve" = Resolve timeline
+    language: str | None = None                 # spoken language ("hr", "en"); None lets the engine detect it
+    whisper_model: str | None = None            # path of a local ggml model file
+    transcripts: Mapping[str, str] = field(default_factory=dict)   # media file name -> SRT/VTT/JSON to import instead
+    dialogue_sources: tuple[str, ...] = ()      # media file names that carry the story; empty = every video with sound
+    width: int | None = None                    # long-form frame; None = the first dialogue video's size
+    height: int | None = None
+    captions: bool = False                      # burn captions into the long-form video (shorts always have them)
+    shorts: bool = True
+    central_idea: str | None = None             # the creator's own statement of what the video is about
+    audience: str | None = None
+    audience_promise: str | None = None
+    judged_by: str | None = None                # "human:<name>" or "model:<name>"; required with the three above
+    annotations: str | None = None              # JSON file: creative_director Annotation records
+    research_topic: str | None = None           # None = no research
+    research_questions: tuple[str, ...] = ()
+    dna_store: str | None = None                # Creator DNA store directory (read only)
+    asset_library: str | None = None            # folder with the creator's own reusable media
+    asset_attestations: str | None = None       # JSON file with human rights attestations
+    external_assets: bool = False               # allow downloading candidates into quarantine
+    max_qc_rounds: int = 3
+
+    def __post_init__(self) -> None:
+        if self.backend not in BACKENDS:
+            raise ConfigError(f"backend must be one of {BACKENDS}, not {self.backend!r}")
+        if (self.width is None) != (self.height is None):
+            raise ConfigError("set both width and height, or neither")
+        for n in ("width", "height"):
+            v = getattr(self, n)
+            if v is not None and (isinstance(v, bool) or not isinstance(v, int) or not 16 <= v <= 16384 or v % 2):
+                raise ConfigError(f"{n} must be an even number of pixels")
+        for n in ("captions", "shorts", "external_assets"):
+            if not isinstance(getattr(self, n), bool):
+                raise ConfigError(f"{n} must be true or false")
+        if isinstance(self.max_qc_rounds, bool) or not isinstance(self.max_qc_rounds, int) or not 0 <= self.max_qc_rounds <= 10:
+            raise ConfigError("max_qc_rounds must be 0 to 10")
+        if not isinstance(self.transcripts, Mapping) or not all(
+                isinstance(k, str) and isinstance(v, str) for k, v in self.transcripts.items()):
+            raise ConfigError("transcripts must map a media file name to a transcript file")
+        for n in ("dialogue_sources", "research_questions"):
+            v = getattr(self, n)
+            if isinstance(v, str) or not all(isinstance(x, str) for x in v):
+                raise ConfigError(f"{n} must be a list of texts")
+            object.__setattr__(self, n, tuple(v))
+        for f in dataclasses.fields(self):
+            if f.type == "str | None" and not isinstance(getattr(self, f.name), (str, type(None))):
+                raise ConfigError(f"{f.name} must be text or null")
+        if (self.central_idea or self.audience or self.audience_promise) and not (
+                self.judged_by or "").startswith(("human:", "model:")):
+            raise ConfigError("central_idea, audience and audience_promise need judged_by ('human:<name>' or 'model:<name>')")
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> "ProductionConfig":
+        if not isinstance(data, Mapping):
+            raise ConfigError("production settings must be a JSON object")
+        unknown = sorted(set(data) - {f.name for f in dataclasses.fields(cls)})
+        if unknown:
+            raise ConfigError(f"unknown setting(s): {', '.join(unknown)}")
+        try:
+            return cls(**data)
+        except TypeError as exc:
+            raise ConfigError(str(exc)) from exc
+
+    def to_dict(self) -> dict:
+        return {f.name: (list(v) if isinstance(v := getattr(self, f.name), tuple) else dict(v) if isinstance(v, Mapping) else v)
+                for f in dataclasses.fields(self)}
+
+
+def load(project_dir: Path) -> ProductionConfig:
+    p = Path(project_dir) / FILE_NAME
+    if not p.exists():
+        return ProductionConfig()
+    try:
+        return ProductionConfig.from_dict(json.loads(p.read_text(encoding="utf-8-sig")))
+    except (OSError, ValueError) as exc:
+        raise ConfigError(f"{FILE_NAME}: {exc}") from exc
+
+
+def save(project_dir: Path, cfg: ProductionConfig) -> Path:
+    p = Path(project_dir) / FILE_NAME
+    util.atomic_write_text(p, util.pretty_json(cfg.to_dict()))
+    return p
