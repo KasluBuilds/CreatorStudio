@@ -11,7 +11,8 @@ SCHEMA = "outline/1"
 NOTICE = "Questions, facts with sources and things to show. Say it in your own words: nothing here is a line to read out."
 PURPOSES = ("hook", "context", "explain", "show", "compare", "own_experience", "payoff", "next_step")
 STANDING = ("checked", "unchecked", "disputed", "careful")
-MAX_TEXT = 300
+MAX_TEXT = 600
+PERSON = re.compile(r"human:\s*[^\W\d_][^:]*")      # "human:<name>"; a model or an empty name is nobody
 
 
 class OutlineError(ValueError):
@@ -82,12 +83,16 @@ class Finding:
 
 # a line meant to be read out: speech marks, a stage direction for a voice, or an address to the audience in the first person
 _SPOKEN = re.compile(r"^\s*[\"“„»].{15,}[\"”“«]\s*$|\b(?:say|recite|read out|voice-?over|narrator|reci|izgovori|pročitaj)\s*:", re.I)
-_GREETING = re.compile(r"^\s*(?:hi|hey|hello|welcome|bok|pozdrav|dobrodošli)\b.{0,60}\b(?:guys|everyone|everybody|friends|back|channel|svima|ljudi|ekipo|kanal\w*|prijatelji)\b", re.I)
+_GREETING = re.compile(r"^\s*(?:hi|hey|hello|welcome|bok|pozdrav|dobrodošli)\b.{0,60}\b(?:guys|everyone|everybody|friends|back|channel|svima|ljudi|ekip[ao]|kanal\w*|prijatelji)\b", re.I)
+
+
+_ANNOUNCES = re.compile(r"""^\s*(?:so\W+|ok\W+)?(?:(?:today|in\ this\ video)\b.{0,10}\b(?:i|we)\b|let['’]s\ (?:get\ started|begin|start|go)\b|(?:danas|u\ ovom\ videu)\b.{0,10}\b(?:ću|ćemo)\b)
+    |\b(?:i['’]m\ going\ to|i['’]ll|i\ will|we['’]ll|we\ will)\ (?:show|tell|explain|see|look)\b|\b(?:ću|ćemo)\ (?:vam|ti)\b""", re.I | re.X)
 
 
 def reads_like_a_line(text: str) -> bool:
     """A heuristic for text that puts words in the creator's mouth. It can miss a line that looks like a note."""
-    return bool(_SPOKEN.search(text) or _GREETING.search(text))
+    return bool(_SPOKEN.search(text) or _GREETING.search(text) or not text.rstrip().endswith("?") and _ANNOUNCES.search(text))
 
 
 def check(o: Outline) -> list[Finding]:
@@ -114,7 +119,7 @@ def check(o: Outline) -> list[Finding]:
     for f in o.facts:
         if f.standing not in STANDING or not f.quote or not str(f.url).startswith("https://"):
             add("error", "FACT_WITHOUT_SOURCE", f.id, "a fact needs its quote, an https address and a known standing")
-        if f.standing == "checked" and not re.fullmatch(r"human:\S.*", f.checked_by):
+        if f.standing == "checked" and not PERSON.fullmatch(str(f.checked_by)):
             add("error", "CHECKED_BY_NOBODY", f.id, "only a named person can mark a fact as checked")
         if f.standing == "checked" and f.differs_from:
             add("advice", "CHECKED_BUT_DISPUTED", f.id, "other sources give something else; say so in the video")

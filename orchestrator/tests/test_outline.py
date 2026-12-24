@@ -49,15 +49,36 @@ class BuildTests(unittest.TestCase):
         fact = next(f for f in o.facts if f.id == "s-1")
         self.assertEqual((fact.standing, fact.differs_from), ("checked", ("s-2",)))
         self.assertIn("CHECKED_BUT_DISPUTED", codes(findings))
-        for by in ("model:x", "human:", "Ana"):
-            self.assertIn("CHECKED_BY_NOBODY", codes(self.build(checked={"s-1": by})[1], "error"))
+        for by in ("model:x", "human:", "Ana", "", "human:model:x", "human:?", "human:\u200b"):
+            with self.subTest(by=by), self.assertRaisesRegex(OutlineError, "named person"):
+                self.build(checked={"s-1": by})
+            self.assertIn("CHECKED_BY_NOBODY", codes(check(dataclasses.replace(o, facts=(Fact("s-1", "q", "https://a.org", "checked", by),))), "error"))
         with self.assertRaises(OutlineError):
             self.build(checked={"s-99": "human:Ana"})
 
     def test_disputed_facts_are_never_dropped_silently(self):
         many = {**READING, "statements": [statement(i, f"Quote number {i} about fruiting temperature.", [0]) for i in range(1, 12)], "differences": [{"first": "s-10", "second": "s-11"}]}
-        o, _ = build_outline("x", [Q1], reading=many, language="en")
+        o, findings = build_outline("x", [Q1], reading=many, language="en")
         self.assertEqual(set(o.sections[1].facts), {"s-1", "s-2", "s-3", "s-4", "s-10", "s-11"})
+        self.assertIn("s-5, s-6, s-7, s-8, s-9", next(f.message for f in findings if f.code == "FACTS_LEFT_OUT"))
+
+    def test_every_side_of_a_dispute_is_kept(self):
+        rows = [statement(i, f"Quote number {i} about fruiting temperature.", [0 if i < 9 else 1]) for i in range(1, 11)]
+        many = {**READING, "statements": rows, "differences": [{"first": a, "second": b} for a, b in (("s-5", "s-7"), ("s-6", "s-8"), ("s-5", "s-9"), ("s-1", "s-10"))]}
+        o, _ = build_outline("x", [Q1], reading=many, language="en", checked={"s-1": "human:Ana"})
+        self.assertEqual(set(o.sections[1].facts), {f"s-{i}" for i in range(1, 11)})
+        self.assertEqual({f.id for f in o.facts}, set(o.sections[1].facts))
+
+    def test_a_reading_about_the_topic_only(self):
+        only = {"questions": [], "statements": [statement(1, "Oyster mushrooms grow on straw.", [0])], "differences": []}
+        for questions in ([], ["oyster mushrooms"]):
+            o, findings = build_outline("oyster mushrooms", questions, reading=only, language="EN")
+            self.assertEqual((o.sections[1].question, o.sections[1].facts, codes(findings, "error")), ("oyster mushrooms", ("s-1",), []))
+        self.assertIn("FACTS_LEFT_OUT", codes(build_outline("oyster mushrooms", [Q3], reading=only)[1]))
+
+    def test_a_question_written_a_little_differently_keeps_its_facts(self):
+        o, _ = build_outline("x", ["which  temperature is needed for fruiting"], reading=READING, language="en")
+        self.assertEqual((set(o.sections[1].facts), o.open_questions), ({"s-1", "s-2"}, ()))
 
     def test_without_research_it_asks_the_creator(self):
         o, findings = build_outline("bukovače", ["Kako početi?"])
@@ -75,11 +96,12 @@ class BuildTests(unittest.TestCase):
 class CheckTests(unittest.TestCase):
     def test_it_never_writes_lines_for_the_creator(self):
         for text in ("\"Did you know that mushrooms can grow in your kitchen?\"", "Say: today we grow mushrooms", "Hey everyone, today is a big day", "Bok svima i dobrodošli na kanal",
-                     "Welcome back to the channel, friends"):
+                     "Welcome back to the channel, friends", "Today I'm going to show you how I grow mushrooms.", "In this video we will see three ways to grow mushrooms!",
+                     "Danas ću vam pokazati kako uzgajam bukovače.", "So, let's get started!", "Bok ekipa, danas uzgajamo gljive"):
             self.assertTrue(reads_like_a_line(text), text)
             o = Outline("t", "", (Section("a", "hook", text),))
             self.assertIn("WRITES_DIALOGUE", codes(check(o), "error"))
-        for text in (Q1, "The first harvest you had, and what went wrong", "Show the word \"mycelium\" on the bucket", "Reci gledatelju što je micelij"):
+        for text in (Q1, "The first harvest you had, and what went wrong", "Show the word \"mycelium\" on the bucket", "Reci gledatelju što je micelij", "What will we see after a week?", "What people today think we eat"):
             self.assertFalse(reads_like_a_line(text), text)
         for lang in ("en", "hr"):
             o, findings = build_outline("gljive", [Q1], reading=None, language=lang)
@@ -111,6 +133,8 @@ class AfterFilmingTests(unittest.TestCase):
         self.assertEqual((got[Q3]["state"], got[Q3]["first_place_s"]), ("missing", None))
         self.assertEqual(got[o.sections[0].question]["state"], "look_yourself")
         self.assertEqual(compare_with_transcript(o, [])[1]["state"], "missing")
+        o, _ = build_outline("growing oyster mushrooms", ["How to grow oyster mushrooms?"], language="en")
+        self.assertEqual(compare_with_transcript(o, [{"start_s": 1, "text": "To grow oyster mushrooms you fill a bucket."}])[1]["state"], "look_yourself")
 
 
 class OutputTests(unittest.TestCase):
@@ -132,7 +156,7 @@ class OutputTests(unittest.TestCase):
             self.assertEqual(main(["check", str(d / "o/outline.json")]), 0)
             self.assertEqual(main(["compare", str(d / "o/outline.json"), str(d / "t.json")]), 0)
             self.assertEqual(main(["check", str(d / "t.json")]), 2)
-            self.assertIn("covered", out.getvalue())
+            self.assertIn("words found", out.getvalue())
 
 
 if __name__ == "__main__":
