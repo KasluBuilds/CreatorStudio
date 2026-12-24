@@ -65,3 +65,6 @@ uncommitted work. The latest log entry below says what comes next.
   picture and a last line running over the file's end were lost without a word, a line that was partly somebody else's stayed the creator's, equal file
   names shared one transcript, warnings disappeared on the second run, and others. All are fixed, each with a test; the reviewer checks the fixes.
   #281 has one finding left (a task could be called merged although its work was not on `main`).
+- 20:06 **#285 merged: the production pipeline is on `main`.** Before it #281 (Supervisor worker cycle, after three review rounds) and #284 (Orbit).
+  A dry run of the worker cycle on the real repository says "nothing to do", which is right: no task waits for assignment.
+  Running: the acceptance tests on `main`. In review: #286 (disk space question, time per stage, four remarks). Next: status records (T-PRD-002), this record.
