@@ -296,7 +296,10 @@ def build_snapshot(telemetry: Optional[Mapping] = None, registry=None, events: O
     snap["supervisor_health"] = _group(health, HEALTH_KEYS, "supervisor health not supplied", "state_store", n, kw)
     snap["handoff"] = _group(handoff, HANDOFF_KEYS, "handoff state not supplied", "handoff", n, kw)
     snap["overall_freshness"] = _worst(_walk_fields(snap))
-    snap["orchestration"] = _orchestration(orchestration, registry, n, stale_after_seconds)
+    try:
+        snap["orchestration"] = _orchestration(orchestration, registry, n, stale_after_seconds)
+    except Exception:  # noqa: BLE001 - a damaged document is no record; the other sections stay
+        snap["orchestration"] = _orchestration(None, registry, n, stale_after_seconds)
     return json.loads(json.dumps(snap, default=str))
 
 

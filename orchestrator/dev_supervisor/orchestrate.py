@@ -21,7 +21,7 @@ import json
 import os
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
@@ -81,7 +81,7 @@ def log_facts(stdout: str, stderr: str) -> Dict[str, Any]:
 def classify_failure(w: Worker, facts: Mapping[str, Any]) -> Tuple[str, str]:
     """(kind, detail) of a worker that did not finish its work."""
     text, last = str(facts["errors"]), (w.failures[-1] if w.failures else "")
-    if w.status == WorkerStatus.LOST and "launch outcome unknown" in w.note:
+    if w.status == WorkerStatus.LOST and "launch outcome unknown" in w.note and facts["result"] is None:
         return "launch_unknown", w.note
     if w.status in (WorkerStatus.FAILED, WorkerStatus.BLOCKED):
         if last == "timeout":
@@ -129,9 +129,16 @@ class Ports:
     mode: str = SIMULATED                  # only live_ports() says "live"
 
 
+def _reviews(w: Worker) -> bool:
+    return w.role in ("review", "reviewer") or w.allocation.get("role") == "review"
+
+
 class _ToTest:
     """The worker registry as the test scanner sees it: of the driven tasks only the current worker of the one that
-    entered stage TEST first. One runner works at a time anyway, and a waiting task is not evaluated on every pass."""
+    entered stage TEST first. One runner works at a time anyway, and a waiting task is not evaluated on every pass.
+
+    The scanner looks only at workers that ended recently. Here the driver asks for the test, for a head that may be new
+    although the worker ended days ago (a slow review, a base that moved), so its end is given as now, in a copy."""
 
     def __init__(self, orch: "Orchestrator") -> None:
         self._o = orch
@@ -142,7 +149,9 @@ class _ToTest:
         first = min((e["updated"], t) for t, e in tasks.items() if e["stage"] == "TEST")[1] if any(
             e["stage"] == "TEST" for e in tasks.values()) else None
         wanted = {t: e.get("worker_id") if t == first else None for t, e in tasks.items()}
-        return {k: w for k, w in self._o.registry.workers.items() if wanted.get(w.task_id, k) == k}
+        now = utc_iso(self._o.clock())
+        return {k: replace(w, role="worker", ended_at=now) if w.task_id == first else w
+                for k, w in self._o.registry.workers.items() if wanted.get(w.task_id, k) == k}
 
 
 # ------------------------------------------------------------------ the driver
@@ -162,6 +171,7 @@ class Orchestrator:
         self.doc = self._load()
         self._scanner: Any = None
         self._selected = float("-inf")
+        self._fetched = False
 
     # ------------------------------------------------------------ state
 
@@ -213,6 +223,30 @@ class Orchestrator:
     def _tasks(self) -> Dict[str, Dict[str, Any]]:
         doc = json.loads(self._txt(self.git(["show", f"{self.origin}:ACTIVE_TASKS.json"])))
         return {t["id"]: t for t in doc["tasks"]}
+
+    def _fetch(self, again: bool = False) -> None:
+        """Bring origin up to date, once per pass unless ``again``."""
+        if again or not self._fetched:
+            self._txt(self.git(["fetch", "--quiet", "origin"]))
+            self._fetched = True
+
+    def _found_merged(self, e: Dict[str, Any]) -> str:
+        """Main may already contain the task's work: merged by a person, or by this driver right before it died. Asked before
+        every stage that would otherwise start a worker, publish, review or merge; "" when it is not merged."""
+        self._fetch()
+        there = os.path.isdir(e["worktree"])
+        head = self._txt(self._wt(e)(["rev-parse", "HEAD"])) if there else e.get("head")
+        if not head or self.git(["merge-base", "--is-ancestor", head, self.origin])[0] != 0:
+            return ""
+        # A branch without a commit of its own is contained in main too; its head is then on main's own line.
+        if head != e.get("head") and head in self._txt(self.git(["rev-list", "--first-parent", self.origin])).split():
+            return ""
+        self._kept(e)
+        return self._closing(e, head, f"found merged in {self.origin}")
+
+    def _closing(self, e: Dict[str, Any], head: str, detail: str) -> str:
+        merges = self._txt(self.git(["rev-list", "--merges", "--ancestry-path", f"{head}..{self.origin}"])).split()
+        return self._go(e, "CLOSING", detail, head=head, merge_commit=merges[-1] if merges else head)
 
     def _kept(self, e: Dict[str, Any]) -> None:
         """Record where unfinished work is. Nothing is stashed, reset or removed."""
@@ -296,6 +330,7 @@ class Orchestrator:
             self.sup.recover()                                          # marks vanished workers LOST; starts nothing
             self._scanner = self.ports.scanner(self.store, _ToTest(self), self.root)
             self._scanner.scan()                                        # the scanner only tests workers that end after its first scan
+        self._fetched = False
         self.sup.monitor()
         if worker_tests.enabled() and any(e["stage"] == "TEST" for e in self.doc["tasks"].values()):
             self._scanner.scan()
@@ -313,7 +348,7 @@ class Orchestrator:
             done += self._select()
             self._selected = self.clock()
         self._save()
-        return [d for d in done if d]
+        return [str(scrub(d)) for d in done if d]
 
     def _error(self, e: Dict[str, Any], exc: Exception) -> str:
         """An operation of the driver itself failed: the same stage is tried again, a few times."""
@@ -332,8 +367,10 @@ class Orchestrator:
         reg = json.loads((self.root / "ACTIVE_TASKS.json").read_text(encoding="utf-8"))
         tasks = {t["id"]: t for t in reg["tasks"]}
         prio = lambda t: t.get("priority") if isinstance(t.get("priority"), int) else 0      # noqa: E731
+        needs = lambda t: tasks.get(t, {}).get("exclusive_resources") or []                   # noqa: E731
         held = [t for t, e in self.doc["tasks"].items() if e["stage"] != "DONE"]       # a BLOCKED task keeps its unmerged work
         used = sum(1 for e in self.doc["tasks"].values() if e["stage"] in WORKER_STAGES)
+        owner = {r: t for t in [i for i, t in tasks.items() if t.get("status") in gov_tasks.ACTIVE_STATUSES] + held for r in needs(t)}
         start, waiting = [], []
         for v in sorted(rec["verdicts"], key=lambda v: -prio(tasks[v["task_id"]])):     # stable: registry order within a priority
             tid = v["task_id"]
@@ -344,6 +381,7 @@ class Orchestrator:
                 {"id": t, "owned_paths": self.doc["tasks"][t]["owned_paths"]} for t in held if t in self.doc["tasks"]]})
             if conflict:
                 reasons.append(conflict.replace("which has a worker", "which is not merged yet"))
+            reasons += [f"exclusive resource {r} is held by {owner[r]}" for r in needs(tid) if r in owner]
             if not reasons and used >= self.limits[0]:
                 reasons.append(f"waiting for a worker slot ({used} of {self.limits[0]} in use)")
             if reasons:
@@ -351,6 +389,7 @@ class Orchestrator:
             else:
                 start.append(tasks[tid])
                 held.append(tid)
+                owner.update({r: tid for r in needs(tid)})
                 used += 1
         return start, waiting
 
@@ -382,30 +421,44 @@ class Orchestrator:
         free = [r for r in routes if sum(1 for w in busy if (w.provider, w.model) == (r.provider, r.model)) < self.limits[1]]
         return model_allocation.allocate("implementation", free or routes).to_dict()
 
+    def _unjudged(self, e: Dict[str, Any]) -> Optional[Worker]:
+        """The newest worker of this task whose latest run the driver has not judged yet: it died after it started (or
+        assigned) the worker and before it could write that down, or someone assigned the worker by hand. Every launch has its
+        own session id, written to the registry before the process starts, so a run is never taken for an earlier one."""
+        mine = [w for w in self.registry.for_task(e["task_id"]) if not _reviews(w) and (
+            w.active or w.status == WorkerStatus.LOST or w.owner_stream == "cycle" or w.worker_id == e.get("worker_id"))]
+        w = max(mine, key=lambda x: (x.active, x.assigned_at or ""), default=None)
+        return w if w is not None and (w.status == WorkerStatus.ASSIGNED or w.session_id not in (None, *e.get("judged", []))) else None
+
     def _do_launch(self, e: Dict[str, Any]) -> str:
         tid = e["task_id"]
+        mine = self._unjudged(e)
+        if mine is not None and mine.branch != e["branch"]:
+            return self._block(e, f"duplicate assignment: {mine.worker_id} works for this task on {mine.branch}")
+        if mine is not None:
+            e["route"] = e["route"] or dict(mine.allocation) or {"provider": mine.provider, "model": mine.model, "capability": 5}
+            if mine.status != WorkerStatus.ASSIGNED:                     # it was started: RUNNING watches it or judges how it ended
+                self._record(e, "duplicate_assignment", "adopted", f"{mine.worker_id} was already started for this task")
+                return self._go(e, "RUNNING", f"adopted {mine.worker_id}", worker_id=mine.worker_id)
         until = parse_iso(e.get("not_before"))
         if until is not None and self.clock() < until:
             return self._wait(e, f"retry not before {e['not_before']}")
-        mine = next((w for w in self.registry.list(WorkerStatus.ACTIVE) if w.task_id == tid), None)
-        if mine is not None:                                            # a crash after the assignment, or someone assigned it by hand
-            if mine.branch != e["branch"]:
-                return self._block(e, f"duplicate assignment: {mine.worker_id} works for this task on {mine.branch}")
-            self._record(e, "duplicate_assignment", "adopted", f"{mine.worker_id} already works on this task")
-            if mine.status == WorkerStatus.ASSIGNED:
-                self.sup.spawn(mine.worker_id)
-            e["route"] = e["route"] or dict(mine.allocation) or {"provider": mine.provider, "model": mine.model, "capability": 5}
-            return self._go(e, "RUNNING", f"adopted {mine.worker_id}", worker_id=mine.worker_id)
+        merged = self._found_merged(e)
+        if merged:
+            return merged
         known_tasks = self._tasks()
         task = known_tasks[tid]
+        if task.get("status") in cycle.DONE_STATUSES:
+            return self._block(e, f"the registry says {task['status']}, but {self.origin} does not contain the task's branch")
         if not os.path.isdir(e["worktree"]):
-            self._txt(self.git(["fetch", "--quiet", "origin"]))
             known = self.git(["rev-parse", "--verify", "--quiet", "refs/heads/" + e["branch"]])[0] == 0
             self._txt(self.git(["worktree", "add", e["worktree"], e["branch"]] if known else
                                ["worktree", "add", "-b", e["branch"], e["worktree"], self.origin]))
         old = self.registry.workers.get(e.get("worker_id") or "")
-        restart = old is not None and not e["new_worker"]
-        busy = [w for w in self.registry.list(WorkerStatus.ACTIVE + (WorkerStatus.LOST,)) if w is not old or not restart]
+        restart = old is not None and not e["new_worker"] and mine is None
+        if not restart:
+            self._retire(old, "replaced by a new worker")
+        busy = [w for w in self.registry.list(WorkerStatus.ACTIVE + (WorkerStatus.LOST,)) if w is not mine and not (restart and w is old)]
         try:
             route = e["route"] or self._choose_route(e, busy)
         except (worker_spawner.SpawnRefused, model_allocation.AllocationRefused) as exc:
@@ -422,7 +475,10 @@ class Orchestrator:
         os.makedirs(str(prompt.parent), exist_ok=True)
         self.store.atomic_write_bytes(prompt, build_prompt(task, e).encode("utf-8"))
         try:
-            if restart:
+            if mine is not None:                                         # assigned, never launched
+                self._record(e, "duplicate_assignment", "adopted", f"{mine.worker_id} was already assigned to this task")
+                w = self.sup.spawn(mine.worker_id)
+            elif restart:
                 w = self.sup.restart(old.worker_id)
             else:
                 w = self.sup.assign(task_id=tid, role="worker", branch=e["branch"], worktree=e["worktree"], owner_stream="cycle",
@@ -453,7 +509,8 @@ class Orchestrator:
                                       "process: it is never signalled from here; stop it by hand")
             return self._wait(e, f"worker {w.worker_id} is {w.status}" + ("" if owned else ", started by an earlier driver process"))
         facts = self._log(w)
-        if facts["result"] == "success" and w.status == WorkerStatus.LOST and "launch outcome" not in w.note:
+        e["judged"] = (e.get("judged", []) + [w.session_id])[-20:]       # written together with the stage that follows from it
+        if facts["result"] == "success" and w.status == WorkerStatus.LOST:
             # It ended while no driver watched. The exit code was not seen; the log says how it ended and CHECK reads git.
             w.status, w.exit_code, w.note = WorkerStatus.EXITED, 0, "ended unobserved; the log ends with a success result"
             self.registry.update(w)
@@ -491,7 +548,9 @@ class Orchestrator:
         """Commit complete, changed files inside the owned paths, base contained. Then the head is fixed for the tests."""
         if self._ahead(e):
             return self._wait(e, f"merge queue: {self._ahead(e)} is integrated first")
-        self._txt(self.git(["fetch", "--quiet", "origin"]))
+        merged = self._found_merged(e)
+        if merged:
+            return merged
         ok, why = self.sup.check_worktree(e["worktree"], e["branch"])
         if not ok:
             return self._block(e, f"worktree check: {why}")
@@ -526,8 +585,13 @@ class Orchestrator:
         t = ((self.store.read(worker_tests.DOC, default=None) or {}).get("entries") or {}).get(e["worker_id"]) or {}
         if t.get("state") == "BLOCKED":
             return self._block(e, "task tests: " + str(t.get("detail")))
-        if t.get("head") != e["head"] or t.get("diff_sha256") != e["diff"] or t.get("state") not in ("PASSED", "FAILED"):
-            return self._wait(e, "task tests: " + str(t.get("detail") or "not started yet"))
+        if t.get("head") != e["head"] or t.get("diff_sha256") != e["diff"]:
+            status = self._tasks()[e["task_id"]].get("status")
+            if status in cycle.DONE_STATUSES + ("BLOCKED",):             # the scanner does not test such a task
+                return self._found_merged(e) or self._block(e, f"the registry says {status}: its tests are not run")
+            return self._wait(e, f"task tests: not started yet for head {e['head'][:12]}")
+        if t.get("state") not in ("PASSED", "FAILED"):
+            return self._wait(e, "task tests: " + str(t.get("detail")))
         if t["state"] == "PASSED":
             return self._go(e, "PUBLISH", t["detail"], tested_head=e["head"])
         rec, _ = testreq.EvidenceStore(self.store.directory).load(e["task_id"], e["head"])
@@ -535,6 +599,9 @@ class Orchestrator:
         return self._again(e, "tests_failed", t["detail"], new_worker=True, findings=t["detail"] + "\n" + "\n".join(tails))
 
     def _do_publish(self, e: Dict[str, Any]) -> str:
+        merged = self._found_merged(e)
+        if merged:
+            return merged
         r = self.ports.publish(self.registry.get(e["worker_id"]), e)
         if not r.get("ok"):
             n = e["attempts"]["publish_failed"] = e["attempts"].get("publish_failed", 0) + 1
@@ -552,6 +619,9 @@ class Orchestrator:
                 and integrate.diff_hash(git, self.origin, "HEAD") == e["diff"])
 
     def _do_review(self, e: Dict[str, Any]) -> str:
+        merged = self._found_merged(e)
+        if merged:
+            return merged
         done = e.get("review") or {}
         if done.get("verdict") == "APPROVE" and done.get("diff") == e["diff"]:
             return self._go(e, "MERGE", f"diff {e['diff']} was already approved by {done['reviewer']}")
@@ -560,7 +630,7 @@ class Orchestrator:
         verdict, reviewer, diff = r.get("verdict"), str(r.get("reviewer") or "").strip(), r.get("diff")
         if verdict == "PENDING":
             return self._wait(e, "review: " + str(r.get("findings") or "requested"))
-        authors = {x.casefold() for o in self.registry.for_task(e["task_id"]) for x in (o.worker_id, o.model, f"{o.provider}/{o.model}")}
+        authors = {x.casefold() for o in self.registry.for_task(e["task_id"]) if not _reviews(o) for x in (o.worker_id, o.model, f"{o.provider}/{o.model}")}
         bad = ("no reviewer id" if not reviewer else "the reviewer is the author" if reviewer.casefold() in authors else
                f"the review is for diff {diff}, not {e['diff']}" if diff != e["diff"] else
                f"unknown verdict {verdict!r}" if verdict not in ("APPROVE", "CHANGES_REQUESTED") else "")
@@ -579,35 +649,31 @@ class Orchestrator:
             return self._go(e, "MERGE", f"diff {diff} approved by {reviewer}")
         return self._again(e, "review_rejected", f"{reviewer} requested changes for diff {diff}", new_worker=True, findings=rec["findings"])
 
-    def _merged(self, e: Dict[str, Any]) -> bool:
-        self._txt(self.git(["fetch", "--quiet", "origin"]))
-        return self.git(["merge-base", "--is-ancestor", e["head"], self.origin])[0] == 0
-
     def _do_merge(self, e: Dict[str, Any]) -> str:
+        merged = self._found_merged(e)                                   # also after a crash between the merge and its record
+        if merged:
+            return merged
         if self._ahead(e):
             return self._wait(e, f"merge queue: {self._ahead(e)} is integrated first")
-        if not (e.get("merge_asked") == e["head"] and self._merged(e)):  # else: merged before a crash could record it
-            if not self._same(e) or e["review"]["diff"] != e["diff"]:
-                return self._go(e, "CHECK", "the branch or the base changed after the tests or the review")
-            e["merge_asked"] = e["head"]
-            self._save()                                                 # the intent is on disk before the gate can merge
-            r = self.ports.merge(e)
-            detail = str(r.get("detail") or "")
-            if r.get("outcome") == "WAIT":
-                return self._wait(e, "merge gate: " + detail)
-            if not self._merged(e):                                      # git decides, not the gate's answer
-                if r.get("outcome") == "MERGED":
-                    detail = f"the gate reported a merge, but {self.origin} does not contain it"
-                # A base that moved is not the task's fault (another task merged): CHECK merges it in and the tests run again.
-                behind = self._wt(e)(["merge-base", "--is-ancestor", self.origin, "HEAD"])[0] != 0
-                kind = "base_moved" if behind else "merge_refused"
-                n = e["attempts"][kind] = e["attempts"].get(kind, 0) + 1
-                if n > RETRIES[kind]:
-                    return self._block(e, f"the merge gate refused {n} times: {detail}")
-                self._record(e, kind, "retry", "the merge gate refused: " + detail, attempt=n, of=RETRIES[kind])
-                return self._go(e, "CHECK", "merge refused, checked again: " + detail)
-        merges = self._txt(self.git(["rev-list", "--merges", "--ancestry-path", f"{e['head']}..{self.origin}"])).split()
-        return self._go(e, "CLOSING", "merged", merge_commit=merges[-1] if merges else e["head"])
+        if not self._same(e) or e["review"]["diff"] != e["diff"]:
+            return self._go(e, "CHECK", "the branch or the base changed after the tests or the review")
+        r = self.ports.merge(e)
+        detail = str(r.get("detail") or "")
+        if r.get("outcome") == "WAIT":
+            return self._wait(e, "merge gate: " + detail)
+        self._fetch(again=True)
+        if self.git(["merge-base", "--is-ancestor", e["head"], self.origin])[0] == 0:       # git decides, not the gate's answer
+            return self._closing(e, e["head"], "merged")
+        if r.get("outcome") == "MERGED":
+            detail = f"the gate reported a merge, but {self.origin} does not contain it"
+        # A base that moved is not the task's fault (another task merged): CHECK merges it in and the tests run again.
+        behind = self._wt(e)(["merge-base", "--is-ancestor", self.origin, "HEAD"])[0] != 0
+        kind = "base_moved" if behind else "merge_refused"
+        n = e["attempts"][kind] = e["attempts"].get(kind, 0) + 1
+        if n > RETRIES[kind]:
+            return self._block(e, f"the merge gate refused {n} times: {detail}")
+        self._record(e, kind, "retry", "the merge gate refused: " + detail, attempt=n, of=RETRIES[kind])
+        return self._go(e, "CHECK", "merge refused, checked again: " + detail)
 
     def _do_closing(self, e: Dict[str, Any]) -> str:
         ok, why = self.ports.registry(e["task_id"], "COMPLETED")

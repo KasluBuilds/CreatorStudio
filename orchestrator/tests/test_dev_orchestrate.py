@@ -147,19 +147,31 @@ class ScriptLauncher:
         self.procs[pid].kill()
 
 
+class PowerCut(BaseException):
+    """The driver dies here: nothing after this point runs, so the state directory holds exactly what a crash leaves."""
+
+
 class FakeLauncher:
     """No process: ``play(cwd, run, model)`` does the work at once and returns (exit code or None, log text)."""
 
     def __init__(self, play):
-        self.play, self.codes, self.models, self.prompts = play, {}, [], []
+        self.play, self.codes, self.models, self.prompts, self.cut_at, self.pid = play, {}, [], [], None, None
+
+    def after_crash(self):
+        """The launcher of a new driver process: it owns none of the processes, but the same launches are counted."""
+        new = FakeLauncher(self.play)
+        new.models, new.prompts = self.models, self.prompts
+        return new
 
     def launch(self, spec):
-        pid = 900001 + len(self.codes)
+        pid = self.pid or 900001 + len(self.models)
         self.models.append(spec.argv[spec.argv.index("--model") + 1])
         self.prompts.append(Path(spec.stdin_path).read_text(encoding="utf-8"))
-        code, log = self.play(Path(spec.cwd), len(self.codes) + 1, self.models[-1])
+        code, log = self.play(Path(spec.cwd), len(self.models), self.models[-1])
         Path(spec.stdout_path).write_text(log, encoding="utf-8")
         self.codes[pid] = code
+        if self.cut_at == len(self.models):
+            raise PowerCut                                               # the process exists, its pid was never saved
         return LaunchHandle(pid)
 
     def owns(self, pid):
@@ -528,6 +540,35 @@ class _DriverCases(unittest.TestCase):
         git(e["worktree"], "push", "-q", "origin", e["head"] + ":main")
         return {"outcome": "MERGED", "detail": ""}
 
+    def cut(self, step_until):
+        """Run until the armed PowerCut hits, then start a new driver from what is on disk."""
+        with self.assertRaises(PowerCut):
+            for _ in range(60):
+                step_until()
+                self.box.skip_waits()
+        self.launcher = self.launcher.after_crash()
+        self.again()
+
+    def cut_before_running_is_written(self, nth):
+        """Dies after the nth launch is in the worker registry and before stage RUNNING is in the state document."""
+        go = self.orch._go
+
+        def dying(e, stage, *a, **kw):
+            if stage == "RUNNING" and len(self.launcher.models) == nth:
+                raise PowerCut
+            return go(e, stage, *a, **kw)
+        self.orch._go = dying
+        self.cut(self.orch.step)
+
+    def merge_outside(self, tid="T-CYC-001"):
+        """Someone merges the task's branch with a merge commit; main moves on afterwards."""
+        wt, o = self.box.document()["tasks"][tid]["worktree"], self.box.origin
+        git(wt, "push", "-q", "-f", "origin", "HEAD:refs/heads/outside")
+        new = git(o, *IDENTITY, "commit-tree", git(o, "merge-tree", "--write-tree", "main", "outside"), "-p", "main", "-p", "outside", "-m", "outside merge")
+        git(o, "update-ref", "refs/heads/main", new)
+        self.box.server_commit("NOTES.txt", "later\n", "later change")
+        return new
+
     def again(self):
         self.orch.sup.close()
         self.orch = self.box.driver(self.launcher, **self.ports)
@@ -549,9 +590,6 @@ class _DriverCases(unittest.TestCase):
         self.run_to("MERGE")
         merge = self.ports["merge"]
 
-        class PowerCut(BaseException):
-            pass
-
         def merge_then_die(e):
             merge(e)
             raise PowerCut
@@ -563,20 +601,126 @@ class _DriverCases(unittest.TestCase):
         self.run_to("DONE")
         self.assertEqual(self.box.merge_calls, 1)
 
-    def test_a_crash_after_the_assignment_adopts_the_recorded_worker(self):
+    def test_a_crash_between_assignment_and_launch_uses_the_assigned_worker_through_the_gate(self):
         self.make()
-        self.run_to("LAUNCH")
-        wt = Path(self.orch.doc["tasks"]["T-CYC-001"]["worktree"])
-        git(self.box.repo, "worktree", "add", "-q", "-b", "task/t-cyc-001", str(wt), "origin/main")
-        prompt = self.box.tmp / "p.md"
-        prompt.write_text("x")
-        w = self.orch.sup.assign(task_id="T-CYC-001", role="worker", branch="task/t-cyc-001", worktree=str(wt), owner_stream="cycle",
-                                 model="sim/route-a", provider="gemini", prompt_file=str(prompt))
-        self.again()
-        e = self.run_to("DONE")
-        self.assertEqual(e["worker_id"], w.worker_id)
+
+        def die(worker_id):
+            raise PowerCut
+        self.orch.sup.spawn = die
+        self.cut(self.orch.step)
+        w, = self.orch.registry.for_task("T-CYC-001")
+        self.assertEqual(w.status, WorkerStatus.ASSIGNED)
+        self.orch.free_memory = lambda: 1
+        for _ in range(3):
+            self.orch.step()
+        self.assertEqual(self.launcher.models, [])                               # the gate refuses: too little memory
+        self.assertIn("memory guard", self.box.document()["tasks"]["T-CYC-001"]["waiting"])
+        self.orch.free_memory = lambda: 8000
+        self.assertEqual(self.run_to("DONE")["worker_id"], w.worker_id)
         self.assertEqual(len(self.launcher.models), 1)
-        self.assertIn(("duplicate_assignment", "adopted"), self.kinds())
+
+    def crash_play(self, nth, end):
+        """Every run before the nth fails, the nth ends as given, later ones do the work."""
+        return lambda cwd, run, model: (1, "") if run < nth else end(cwd, run, model) if run == nth else good(cwd, run, model)
+
+    def test_a_crash_inside_a_launch_is_blocked_and_never_started_twice(self):
+        for nth in (1, 2):                                                       # the first launch, and the launch of a retry
+            with self.subTest(launch=nth):
+                self.make(self.crash_play(nth, lambda *a: (None, "")))
+                self.launcher.cut_at = nth
+                self.cut(self.orch.step)
+                self.assertIn("during a launch", self.run_to("BLOCKED")["blocked_reason"])
+                for _ in range(3):
+                    self.orch.step()
+                self.assertEqual(len(self.launcher.models), nth)
+                w, = self.orch.registry.for_task("T-CYC-001")
+                self.assertEqual(w.status, WorkerStatus.STOPPED)                 # it no longer holds a slot
+                self.orch.unblock("T-CYC-001", "no worker session is running")
+                self.run_to("DONE")
+                self.assertEqual(len(self.launcher.models), nth + 1)
+
+    def test_a_worker_that_finished_around_a_crash_is_taken_over_not_repeated(self):
+        for nth in (1, 2):
+            for inside in (True, False):
+                with self.subTest(launch=nth, inside=inside):
+                    self.make(self.crash_play(nth, good))
+                    if inside:
+                        self.launcher.cut_at = nth
+                        self.cut(self.orch.step)
+                    else:
+                        self.cut_before_running_is_written(nth)
+                    self.run_to("DONE")
+                    self.assertEqual(len(self.launcher.models), nth)
+                    self.assertIn(("dead_process", "result_adopted"), self.kinds())
+
+    def test_a_worker_still_running_after_a_crash_is_watched_not_repeated(self):
+        for nth in (1, 2):
+            with self.subTest(launch=nth):
+                self.make(self.crash_play(nth, lambda *a: (None, "")))
+                if nth == 2:
+                    self.run_to("RUNNING")
+                self.launcher.pid = os.getpid() if nth == 1 else None
+                launch = self.launcher.launch
+
+                def alive_second(spec):                                          # only the crashed run has a living pid
+                    self.launcher.pid = os.getpid() if len(self.launcher.models) + 1 == nth else None
+                    return launch(spec)
+                self.launcher.launch = alive_second
+                self.cut_before_running_is_written(nth)
+                self.run_to("RUNNING")
+                for _ in range(4):
+                    self.orch.step()
+                self.assertEqual(self.box.document()["tasks"]["T-CYC-001"]["stage"], "RUNNING")
+                self.assertEqual(len(self.launcher.models), nth)
+
+    def test_a_task_merged_by_someone_else_is_closed_and_not_worked_on_again(self):
+        def rejected(w, e):
+            return {**self.approve(w, e), "verdict": "CHANGES_REQUESTED", "findings": "x"}
+        for stage, review in (("CHECK", None), ("PUBLISH", None), ("REVIEW", None), ("LAUNCH", rejected), ("MERGE", None)):
+            with self.subTest(stage):
+                self.make(**({"review": review} if review else {}))
+                e = self.run_to("REVIEW" if review else stage)
+                if review:
+                    self.orch.step()
+                    self.assertEqual(self.box.document()["tasks"]["T-CYC-001"]["stage"], "LAUNCH")
+                sha = self.merge_outside()
+                if stage == "MERGE":                                             # and its worktree is already cleaned up
+                    git(self.box.repo, "worktree", "remove", "--force", e["worktree"])
+                e = self.run_to("DONE")
+                self.assertEqual((e["merge_commit"], len(self.launcher.models), self.box.merge_calls), (sha, 1, 0))
+
+    def test_a_new_head_is_tested_days_after_the_worker_ended(self):
+        state = {"approve": False}
+
+        def slow_review(w, e):
+            if not state["approve"]:
+                return {"verdict": "PENDING", "findings": "asked"}
+            self.box.approved.add(e["diff"])
+            return self.approve(w, e)
+        def play(cwd, run, model):
+            write(cwd)
+            return 0, OK_LOG
+        self.make(play, scanner=None, registry=lambda t, st: self.box.set_status(t, st), publish=lambda w, e: self.box.publish(w, e),
+                  merge=lambda e: self.box.merge(e), review=slow_review)
+
+        def reach(stage):
+            end = time.time() + 240
+            while time.time() < end:
+                self.orch.step()
+                e = self.box.document()["tasks"]["T-CYC-001"]
+                if e["stage"] in (stage, "BLOCKED"):
+                    return e
+                time.sleep(0.2)
+            self.fail(e)
+        first = reach("REVIEW")
+        self.box.clock.offset += 49 * 3600
+        self.box.server_commit("NOTES.txt", "later\n", "later change")
+        state["approve"] = True
+        e = reach("DONE")
+        self.assertEqual(e["stage"], "DONE", e.get("blocked_reason"))
+        self.assertNotEqual(e["tested_head"], first["head"])
+        self.assertTrue(self.box.refusals)
+        self.assertEqual(len(self.launcher.models), 1)
 
     def test_a_worktree_held_by_another_task_is_a_duplicate_assignment(self):
         self.make(tasks=[task(1, ["alpha/"], "alpha_mod"), {**task(2, ["beta/"], "beta_mod"), "status": "COMPLETED"}])
@@ -685,21 +829,35 @@ class _DriverCases(unittest.TestCase):
                 self.assertEqual(git(self.box.origin, "log", "--format=%s", "main"), "base")
 
     def test_a_failing_port_is_retried_and_then_blocked(self):
-        def broken(w, e):
-            raise OSError("no network")
-        self.make(publish=broken)
-        self.assertIn("stage PUBLISH failed 4 times: OSError", self.run_to("BLOCKED")["blocked_reason"])
+        token = "ghp_" + "a1B2" * 9
+        printed = []
 
-    def test_an_unknown_launch_outcome_is_never_repeated(self):
-        self.make(lambda cwd, run, model: (None, ""))
-        e = self.run_to("RUNNING")
-        w = self.orch.registry.get(e["worker_id"])
-        w.status, w.pid = WorkerStatus.STARTING, None                            # as a crash inside the launch leaves it
-        self.orch.registry.update(w)
-        self.again()
-        self.assertIn("during a launch", self.run_to("BLOCKED")["blocked_reason"])
-        self.assertEqual(len(self.launcher.models), 1)
-        self.assertEqual(self.orch.registry.get(e["worker_id"]).status, WorkerStatus.STOPPED)      # it no longer holds a slot
+        def broken(w, e):
+            raise OSError("no network " + token)
+        self.make(publish=broken)
+        step = self.orch.step
+        self.orch.step = lambda: printed.extend(step())
+        self.assertIn("stage PUBLISH failed 4 times: OSError", self.run_to("BLOCKED")["blocked_reason"])
+        self.assertTrue(any("BLOCKED" in p for p in printed))
+        self.assertNotIn(token, "".join(printed))                                # what the command prints is scrubbed too
+
+    def test_a_supervised_reviewer_of_the_task_is_not_its_author(self):
+        def by_worker(w, e):
+            self.orch.registry.workers.setdefault("w-reviewer", Worker(
+                worker_id="w-reviewer", role="reviewer", task_id="T-CYC-001", branch="b", worktree="elsewhere", owner_stream="s",
+                provider="gemini", model="sim/reviewer", status=WorkerStatus.EXITED))
+            return {**self.approve(w, e), "reviewer": "w-reviewer"}
+        self.make(review=by_worker)
+        self.assertEqual(self.run_to("DONE", "BLOCKED")["stage"], "DONE")
+
+    def test_an_exclusive_resource_has_one_holder(self):
+        two = [{**task(1, ["alpha/"], "alpha_mod"), "exclusive_resources": ["resolve"]},
+               {**task(2, ["beta/"], "beta_mod"), "exclusive_resources": ["resolve"]}]
+        self.make(tasks=two)
+        self.orch.step()
+        doc = self.box.document()
+        self.assertEqual(list(doc["tasks"]), ["T-CYC-001"])
+        self.assertEqual(doc["queue"][0]["reasons"], ["exclusive resource resolve is held by T-CYC-001"])
 
     def test_per_route_limit_uses_the_second_route(self):
         two = [task(1, ["alpha/"], "alpha_mod"), task(2, ["beta/"], "beta_mod")]
@@ -832,7 +990,8 @@ class SnapshotTests(unittest.TestCase):
         self.assertEqual(view(doc)["waiting"], [{"task_id": "T", "stage": "BLOCKED", "reason": "why"}])
         self.assertEqual(view({**doc, "updated": utc_iso(now - 5000)})["data_state"], "stale")
         self.assertEqual(view({**doc, "mode": None})["data_state"], "simulated")
-        self.assertEqual(view(None)["data_state"], "unavailable")
+        for damaged in (None, {"tasks": {"T": {}}}, {"tasks": {"T": None}}, {"tasks": {}, "reviews": 3}, {"tasks": {}, "limits": 7}):
+            self.assertEqual(view(damaged)["data_state"], "unavailable", damaged)
 
 
 if __name__ == "__main__":
