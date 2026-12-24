@@ -202,6 +202,8 @@ class EndToEndTests(unittest.TestCase):
         report = (project.dir / "REPORT.md").read_text(encoding="utf-8")
         self.assertIn("no DaVinci Resolve timeline exists", report)
         self.assertIn("not reviewed by a person", report)
+        self.assertRegex(report, r"dead air reduced to .* \(synthetic talk\.mp4 0:2\d\.\d-0:2\d\.\d\)")
+        self.assertIn("- [ ] The story is coherent", report)
         self.assertFalse(json.loads((project.dir / "final_exports/delivery.json").read_text(encoding="utf-8"))["resolve_timeline"])
 
     def check_long_form(self, project):

@@ -284,7 +284,8 @@ def _resolve_outcome(ctx: Context, res, rel: str, what: str) -> None:
         raise NeedsInput("RESOLVE_UNCERTAIN", f"{what}: a Resolve step may or may not have happened and is not repeated",
                          f"inspect the timeline in Resolve and follow {rel}")
     if not res.ok:
-        raise StageFailed("RESOLVE_" + res.status.upper(), what, [str(p) for p in (*res.problems, *res.differences)])
+        raise StageFailed("RESOLVE_" + res.status.upper(), what,
+                          [f"{p.get('code')}: {p.get('message')}" for p in res.problems] + [str(d) for d in res.differences])
 
 
 def _assemble(ctx: Context, plan, round_no: int):
@@ -293,7 +294,7 @@ def _assemble(ctx: Context, plan, round_no: int):
     res = assemble(*args, **kw, create_project=ctx.cfg.resolve_create_project)
     _resolve_outcome(ctx, res, f"resolve/assembly-r{round_no}.json", f"timeline version {round_no}")
     for n in res.notices:
-        ctx.warn(f"Resolve timeline: {n}")
+        ctx.warn(f"Resolve timeline: {n.get('code')}: {n.get('message')}")
     return res
 
 

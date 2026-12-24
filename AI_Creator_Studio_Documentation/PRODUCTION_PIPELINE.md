@@ -60,6 +60,7 @@ python -B -m production status <slug>
 
 - With `annotations`, the edit follows the story plan built on the moments a person or model marked.
 - Without them everything the creator said is kept in recording order, and only measured dead air and exact restarts are removed. Word heuristics alone may not throw speech away.
+- The edges of every recognised line are moved to where the measured sound begins and ends, so a pause that the recogniser counted to a sentence can be shortened. The saved transcript is not changed. A pause or a restart in the middle of a line is only suggested in `REPORT.md`, because there are no word times.
 - Words are never written or reordered inside a sentence. Captions quote the transcript, and the report says how many lines nobody has reviewed.
 
 ## Pictures from outside

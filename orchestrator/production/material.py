@@ -18,6 +18,10 @@ from media_analysis import pipeline as analysis
 from .config import ProductionConfig
 from .errors import NeedsInput
 
+EDGE_MARGIN_S = 0.15        # quiet kept before and after the words of a line; an implementer default
+SLIVER_S = 0.15
+DRIFT_S = 0.3
+MIN_LINE_S = 0.3
 CHOICE = "analysis/chosen_transcripts.json"
 AUDIO_ONLY_RATE = Fraction(25)      # frame grid for a sound-only source when no video sets one
 
@@ -104,14 +108,35 @@ def speaker_of(store, media_id: str, start_s: float, end_s: float) -> str | None
     return {Identity.CREATOR: "creator", Identity.OTHER_IDENTIFIED: "other"}.get(r.identity)
 
 
+def speech_span(start: float, end: float, quiet: list[tuple[float, float]]) -> tuple[float, float]:
+    """The line with its edges moved to where the measured sound begins and ends. Recognition counts a pause to the sentence
+    before or after it, and its times drift; a cut may never fall inside a line, so such a pause could not be shortened.
+    A sliver of sound beyond the pause (up to SLIVER_S) belongs to the neighbouring line, whose edge moves out to meet it.
+    EDGE_MARGIN_S of quiet stays, because word endings are soft. A line that would nearly vanish is left alone: then the
+    measurement or the recognition is wrong."""
+    a, b = start, end
+    for g0, g1 in quiet:
+        if g1 - g0 < 2 * EDGE_MARGIN_S:
+            continue
+        if g0 - SLIVER_S <= start <= g1 + DRIFT_S and g1 < end:
+            a = g1 - EDGE_MARGIN_S
+        if g0 - DRIFT_S <= end <= g1 + SLIVER_S and start < g0:
+            b = g0 + EDGE_MARGIN_S
+            break               # a later pause is not at this line's end
+    return (a, b) if b - a >= MIN_LINE_S else (start, end)
+
+
 def segments(project: Project, cfg: ProductionConfig) -> list[dict]:
     """Transcript segments for the Creative Director, with speaker and review status."""
     store = analysis.attribution_store(project)
+    gaps = quiet_gaps(project, cfg)
     out = []
     for mid, t in transcripts(project, cfg).items():
+        quiet = [(g["start_s"], g["end_s"]) for g in gaps.get(mid, ())]
         for s in t.segments:
             o = s.original
-            out.append({"source_id": mid, "start_s": o.start_s, "end_s": o.end_s, "text": s.text,
+            start, end = speech_span(o.start_s, o.end_s, quiet)
+            out.append({"source_id": mid, "start_s": start, "end_s": end, "text": s.text,
                         "verification": "reviewed" if s.reviewed else "unverified",
                         "speaker": speaker_of(store, mid, o.start_s, o.end_s)})
     return out
@@ -122,7 +147,9 @@ def frame_transcript(project: Project, cfg: ProductionConfig, inv: dict) -> dict
     out: dict[str, list] = {}
     loaded = transcripts(project, cfg)
     store = analysis.attribution_store(project)
+    gaps = quiet_gaps(project, cfg)
     for src in inv["sources"]:
+        quiet = [(g["start_s"], g["end_s"]) for g in gaps.get(src["source_id"], ())]
         t = loaded.get(src["source_id"])
         if t is None:
             continue
@@ -134,7 +161,7 @@ def frame_transcript(project: Project, cfg: ProductionConfig, inv: dict) -> dict
             return lo, max(lo + 1, min(math.ceil(_seconds(b) * rate), last))
         rows = []
         for s in t.segments:
-            a, b = span(s.original.start_s, s.original.end_s)
+            a, b = span(*speech_span(s.original.start_s, s.original.end_s, quiet))
             row = {"start_frame": a, "end_frame": b, "text": s.text,
                    "speaker": speaker_of(store, src["source_id"], s.original.start_s, s.original.end_s)}
             if s.original.words and s.text == s.original.text:      # a corrected wording has no word times

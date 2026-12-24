@@ -14,6 +14,7 @@ from creator_state.project import Project
 from creator_state.schema import STAGE_IDS
 from production import ConfigError, NeedsInput, ProductionConfig, StageFailed, cli, config, run, runner, stages
 from production.context import StageResult
+from production.material import speech_span
 
 
 class RunnerCase(unittest.TestCase):
@@ -147,6 +148,22 @@ class RunTests(RunnerCase):
         res = run(self.project)
         self.assertNotEqual(res.status, "completed")
         self.assertEqual(self.calls, [])
+
+
+class SpeechSpanTests(unittest.TestCase):
+    def test_quiet_at_the_edges_is_taken_off_and_words_are_not(self):
+        for line, quiet, want in (((0.0, 7.0), [(5.3, 7.4)], (0.0, 5.45)),            # pause counted to the line's end
+                                  ((2.0, 6.0), [(1.0, 3.0)], (2.85, 6.0)),            # and to its start
+                                  ((2.0, 6.0), [(3.0, 4.0)], (2.0, 6.0)),             # a pause inside stays
+                                  ((0.0, 7.08), [(5.3, 7.0)], (0.0, 5.45)),           # the sliver after it is the next line's
+                                  ((7.08, 9.0), [(5.3, 7.0)], (6.85, 9.0)),           # which starts early enough to have it
+                                  ((2.0, 6.0), [(6.2, 8.0)], (2.0, 6.35)),            # the last word was cut short
+                                  ((2.0, 6.0), [(1.0, 3.95), (4.1, 9.0)], (3.8, 4.25)),
+                                  ((2.0, 6.0), [(1.9, 5.95)], (2.0, 6.0)),            # nearly nothing left: not believed
+                                  ((2.0, 6.0), [(0.0, 1.0), (7.0, 9.0)], (2.0, 6.0)),
+                                  ((2.0, 6.0), [(0.0, 9.0)], (2.0, 6.0))):
+            got = speech_span(*line, quiet)
+            self.assertEqual(tuple(round(x, 6) for x in got), want, (line, quiet))
 
 
 class ConfigTests(unittest.TestCase):
