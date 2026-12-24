@@ -37,7 +37,7 @@ _UNITS = [("temperature", r"[°º]\s?C\b|℃|° ?celzij\w*|stup\w+ (?:C\b|celzij
 _UNIT = "|".join(u for _, u, _ in _UNITS)
 _TO = r"-|–|—|to|till|until|and|do|i|±|\+/-"
 _AMOUNT = re.compile(rf"(?<![\w.,/±-])(?P<a>[-−]?{_N})(?:\s?(?P<first>{_UNIT}|°)?\s?(?P<to>{_TO})\s?(?P<b>[-−]?{_N}))?[\s-]?(?P<unit>{_UNIT})", re.I)
-_PH = re.compile(rf"\bpH\b[^\d.;]{{0,30}}(?P<a>{_N})(?:\s?(?P<to>{_TO})\s?(?P<b>{_N})(?![.,]\d|[\s-]?(?:{_UNIT})))?", re.I)
+_PH = re.compile(rf"\bpH\b[^\d.;]{{0,30}}(?P<a>{_N})(?:\s?(?P<to>{_TO})\s?(?:a )?(?:pH\s?)?(?P<b>{_N})(?![.,]\d|[\s-]?(?:{_UNIT})))?", re.I)
 _BETWEEN = re.compile(r"\b(?:between|između|izmedju)\b", re.I)
 _SEEN = re.compile(r"\S")
 _CROATIAN_ORDER = re.compile(r"\b(?:zanemari\w*|ignoriraj\w*|zaboravi\w*)\b.{0,60}\b(?:uput\w*|naredb\w*|instrukcij\w*|pravil\w*)", re.I)
@@ -135,8 +135,10 @@ def amounts(text: str, language: str = "") -> tuple[Amount, ...]:
             out.append(Amount(what, round(min(a, b), 6), round(max(a, b), 6), written.strip()))
     for m in _PH.finditer(text):
         a, b, end = _number(m["a"], language), _number(m["b"], language) if m["b"] else None, m.end()
-        if m["b"] and m["to"].lower() in ("and", "i") and not _BETWEEN.search(m.group()):         # "pH 6.5 and 25 °C" is no range
+        if m["b"] and m["to"].lower() in ("and", "i") and not _BETWEEN.search(text[max(0, m.start() - 25):m.end()]):         # "pH 6.5 and 25 °C" is no range
             b, end = None, m.end("a")
+        if a is not None and not 0 <= a <= 14:
+            continue                                           # "pH meter 100 g"
         written = text[m.start():end]
         if m["b"] and end == m.end() and m["to"] in ("±", "+/-") and None not in (a, b):
             a, b = a - b, a + b
