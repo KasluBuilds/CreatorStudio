@@ -7,7 +7,7 @@ Transform about the frame centre. So with zoom z the drawn picture is S = (w*f*z
 * a source column at fraction x is drawn at         W/2 + (x - 1/2)*Sx + pan;
 * centring it needs  pan = (1/2 - x)*Sx,  limited to +-(Sx - W)/2 so the picture still covers both sides.
 
-Where the subject is comes only from hints (nobody looks at pixels here). Without hints the centre is used and the
+Where the subject is comes only from hints (nobody looks at pixels here; `motion.py` can estimate them). Without hints the centre is used and the
 framing is reported as unchecked.
 """
 from __future__ import annotations
@@ -30,6 +30,7 @@ class Hint:
     center: Fraction
     left: Fraction
     right: Fraction
+    estimated: bool = False             # measured from movement by a program, not stated by a person
 
 
 @dataclass(frozen=True)
@@ -167,6 +168,9 @@ def frame_piece(piece: Piece, size: tuple[int, int], frame: tuple[int, int], *, 
     if _travel(piece.hints) > max_travel:
         flags.append(("SUBJECT_MOVES", "the subject moves without a pause to cut in; one fixed framing covers all "
                                        "known positions"))
+    if any(h.estimated for h in piece.hints):
+        flags.append(("SUBJECT_ESTIMATED", "the framing follows the place where the picture moves most; nobody checked that this "
+                                           "is the subject"))
     basis = "subject_hint"
     if piece.unhinted:
         basis = "subject_hint_partial"
