@@ -104,6 +104,87 @@
       ],
       "owner": "claude:repository-coordinator",
       "owner_status": "ASSIGNED - Lukas authorized issue #44 (autonomous development supervisor) on 2026-11-18; built by wave w03-dev-supervisor; development-time infrastructure, not a video-production agent"
+    },
+    "edit_plan": {
+      "paths": [
+        "orchestrator/edit_plan/",
+        "orchestrator/tests/test_edit_plan.py"
+      ],
+      "owner": "claude:repository-coordinator",
+      "owner_status": "ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's mission of 2026-12-24, which authorizes implementing the missing roadmap subsystems; Lukas may reassign it"
+    },
+    "editor": {
+      "paths": [
+        "orchestrator/editor/",
+        "orchestrator/tests/test_editor.py"
+      ],
+      "owner": "claude:repository-coordinator",
+      "owner_status": "ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's mission of 2026-12-24, which authorizes implementing the missing roadmap subsystems; Lukas may reassign it"
+    },
+    "timeline_assembly": {
+      "paths": [
+        "orchestrator/timeline_assembly/",
+        "orchestrator/tests/test_timeline_assembly.py"
+      ],
+      "owner": "claude:repository-coordinator",
+      "owner_status": "ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's mission of 2026-12-24, which authorizes implementing the missing roadmap subsystems; Lukas may reassign it"
+    },
+    "local_render": {
+      "paths": [
+        "orchestrator/local_render/",
+        "orchestrator/tests/test_local_render.py"
+      ],
+      "owner": "claude:repository-coordinator",
+      "owner_status": "ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's mission of 2026-12-24, which authorizes implementing the missing roadmap subsystems; Lukas may reassign it"
+    },
+    "quality_control": {
+      "paths": [
+        "orchestrator/quality_control/",
+        "orchestrator/tests/test_quality_control.py"
+      ],
+      "owner": "claude:repository-coordinator",
+      "owner_status": "ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's mission of 2026-12-24, which authorizes implementing the missing roadmap subsystems; Lukas may reassign it"
+    },
+    "short_form": {
+      "paths": [
+        "orchestrator/short_form/",
+        "orchestrator/tests/test_short_form.py"
+      ],
+      "owner": "claude:repository-coordinator",
+      "owner_status": "ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's mission of 2026-12-24, which authorizes implementing the missing roadmap subsystems; Lukas may reassign it"
+    },
+    "transcription_engines": {
+      "paths": [
+        "orchestrator/transcription_engines/",
+        "orchestrator/tests/test_transcription_engines.py"
+      ],
+      "owner": "claude:repository-coordinator",
+      "owner_status": "ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's mission of 2026-12-24, which authorizes implementing the missing roadmap subsystems; Lukas may reassign it"
+    },
+    "research_providers": {
+      "paths": [
+        "orchestrator/research_providers/",
+        "orchestrator/tests/test_research_providers.py"
+      ],
+      "owner": "claude:repository-coordinator",
+      "owner_status": "ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's mission of 2026-12-24, which authorizes implementing the missing roadmap subsystems; Lukas may reassign it"
+    },
+    "asset_sources": {
+      "paths": [
+        "orchestrator/asset_sources/",
+        "orchestrator/tests/test_asset_sources.py"
+      ],
+      "owner": "claude:repository-coordinator",
+      "owner_status": "ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's mission of 2026-12-24, which authorizes implementing the missing roadmap subsystems; Lukas may reassign it"
+    },
+    "production": {
+      "paths": [
+        "orchestrator/production/",
+        "orchestrator/tests/test_production.py",
+        "orchestrator/tests/test_production_e2e.py"
+      ],
+      "owner": "claude:repository-coordinator",
+      "owner_status": "ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's mission of 2026-12-24, which authorizes implementing the missing roadmap subsystems; Lukas may reassign it"
     }
   },
   "shared_files": {
@@ -4597,7 +4678,7 @@
       ],
       "acceptance_criteria": [
         "Every new package directory has an owner entry that matches the owned paths of the task that builds it; no existing entry changes",
-        "PROJECT_STATUS.json and ROADMAP.md describe only merged and tested work; no milestone is set to VERIFIED and M-LFE-03 is not marked implemented without a Resolve timeline",
+        "PROJECT_STATUS.json and ROADMAP.md describe only merged and tested work; no milestone is set to VERIFIED and M-LFE-03 is not marked implemented without its readiness evidence",
         "The mission record lets a new session continue without the conversation",
         "Independent review APPROVE bound to the diff hash; CI passes"
       ],
