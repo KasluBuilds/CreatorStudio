@@ -382,9 +382,10 @@ class EndToEndTests(unittest.TestCase):
         self.assertEqual((code, "QC_FAIL" in text, "blocker" in text), (1, True, True), text)
         self.assertFalse(final.exists())
         self.assertFalse((project.dir / "short_form/shorts.json").exists())
-        with broken("short_form"):
+        with broken("review_renders/short-"):
             code, text = self.cli("run", "demo")
         self.assertEqual((code, "NO_SHORT_PASSED" in text), (1, True), text)
+        self.assertEqual(list((project.dir / "short_form").rglob("*.mp4")), [], "a refused short is not a delivery")
         self.assertTrue(final.exists())
         code, text = self.cli("run", "demo")
         self.assertEqual(code, 0, text)
