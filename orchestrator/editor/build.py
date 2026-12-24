@@ -175,10 +175,15 @@ def _build(brief, inventory, transcript, audio, assets, cfg, backend, plan_id, p
     except PlanSchemaError as exc:              # only values passed through from the inventory or the ids can cause this
         raise Refusal(("EDITOR_INVENTORY_INVALID", f"{exc.path}: {exc.message}")) from None
     quoted = {sid: [{"start_frame": e.start, "end_frame": e.end, "text": e.text} for e in es] for sid, es in spoken.items()}
+    stats = _stats(ranges, placed, spoken, contexts, cursor, tl, decisions)
+    if stats["speech_not_chosen_by_brief_s"]:
+        warnings.append(("EDITOR_SPEECH_NOT_CHOSEN", f"the brief's arc leaves out {stats['speech_not_chosen_by_brief_s']:g} s of "
+                         f"speech in the sources it uses ({stats['speech_chosen_by_brief_s']:g} s chosen); the editor does not "
+                         "add ranges the brief did not choose"))
     report = validate_plan(plan, transcript=quoted, backend=backend)
     report = replace(report, issues=report.issues + tuple(warning(c, "/", m) for c, m in warnings))
     return EditorResult(plan, report, tuple(decisions.items), tuple(suggestions.items),
-                        ov.open_needs(needs, covered, tl, cfg), _stats(ranges, placed, spoken, contexts, cursor, tl, decisions))
+                        ov.open_needs(needs, covered, tl, cfg), stats)
 
 
 # ----------------------------------------------------------------------------- brief

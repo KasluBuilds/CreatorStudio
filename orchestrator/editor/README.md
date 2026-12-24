@@ -56,18 +56,21 @@ Refused (`plan=None`): `EDITOR_INPUT_INVALID`, `EDITOR_BACKEND_UNKNOWN`, `EDITOR
 `EDITOR_NO_ARC`, `EDITOR_NO_SOURCES`, `EDITOR_UNKNOWN_SOURCE`, `EDITOR_SOURCE_NOT_AV`, `EDITOR_INVENTORY_INVALID`,
 `EDITOR_TRANSCRIPT_INVALID`, `EDITOR_TRANSCRIPT_MISMATCH` (the brief quotes other words), `EDITOR_AUDIO_INVALID`,
 `EDITOR_ASSETS_INVALID`, `EDITOR_RANGE_OUTSIDE_SOURCE`, `EDITOR_NOTHING_TO_PLACE`, `EDITOR_SPEAKER_NOT_CREATOR`.
-Warnings: `EDITOR_TRANSCRIPT_UNREVIEWED`, `EDITOR_NO_TRANSCRIPT`, `EDITOR_SPEAKER_NOT_STATED`.
+Warnings: `EDITOR_TRANSCRIPT_UNREVIEWED`, `EDITOR_NO_TRANSCRIPT`, `EDITOR_SPEAKER_NOT_STATED`,
+`EDITOR_SPEECH_NOT_CHOSEN`.
 
 ## Limits
 * The Creative Director lists every pause of 1.5 s or more in `preserve` ("keep unless audio shows it is dead air"). They are
   never cut here, so with its briefs only pauses between 1.0 and 1.5 s are tightened. Longer quiet ones become suggestions.
 * Without audio data its briefs therefore get no pause tightening at all.
+* Speech the brief's arc leaves out stays out. The Creative Director only covers its moments and up to 60 s between them, so
+  material without moments is lost there; `EDITOR_SPEECH_NOT_CHOSEN` and `stats` say how much.
 * Nobody looks at the picture: silent action in a pause is only protected when the brief marks a moment there.
 * Quality depends on transcript segmentation: a restart inside one entry is reported, not cut.
 * Dialogue sources need picture and sound. Only plain cuts; no transforms, dissolves, ducking or loudness measurement.
 
 ## Observed
-`cd orchestrator && python -B -I -m unittest discover -s tests -p test_editor.py`: 43 tests passed in about 12 s on Windows 11,
+`cd orchestrator && python -B -I -m unittest discover -s tests -p test_editor.py`: 44 tests passed in about 12 s on Windows 11,
 Python 3.14. They build briefs with the real `CreativeDirector` and validate every plan again with
 `edit_plan.validate_plan`; one test checks cut and picture placement rules on 60 random transcripts. Separately, 2,500
 random single-value corruptions of the inputs raised no exception (one-off script, not in the repository).

@@ -520,6 +520,13 @@ class PlanTests(Base):
         self.assertEqual(res.report.gaps, ())
         self.assertEqual(res.stats["speech_kept_s"], round(sum(round(b * FPS) - round(a * FPS) for a, b, _ in HR) / FPS, 3))
 
+    def test_speech_left_out_by_the_brief_is_reported(self):
+        lines = [(0, 5, "Danas testiram."), (50, 60, "Ovo nitko nije označio."), (100, 105, "To je sve.")]
+        res = self.ok(Case(lines, [note(0, 5, "opinion"), note(100, 105, "opinion")]).build())
+        self.assertEqual(res.stats["speech_not_chosen_by_brief_s"], 10)
+        self.assertIn("EDITOR_SPEECH_NOT_CHOSEN", res.report.codes("warning"))
+        self.assertNotIn("EDITOR_SPEECH_NOT_CHOSEN", self.ok(Case(HR, WHOLE).build()).report.codes())
+
     def test_mixed_and_fractional_rates(self):
         c = Case(HR, WHOLE)
         src = c.inventory["sources"][0]
