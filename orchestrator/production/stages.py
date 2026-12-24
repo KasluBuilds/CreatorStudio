@@ -18,6 +18,7 @@ from .context import Context, StageResult
 from .errors import NeedsInput, StageFailed
 
 BRIEF, RESEARCH = "analysis/story_brief.json", "research/research_packet.json"
+MOMENTS = "analysis/moments-to-mark.json"
 DRAFT, NEEDS = "edit_plans/draft-plan.json", "edit_plans/asset_needs.json"
 MANIFEST, PLAN, FINAL_PLAN = "assets/asset_manifest.json", "edit_plans/plan-v1.json", "edit_plans/plan-final.json"
 QC_REVIEW, QC_FINAL = "qc/review_qc.json", "qc/final_qc.json"
@@ -47,7 +48,9 @@ def _material(ctx: Context):
         try:
             rows = json.loads(Path(cfg.annotations).read_text(encoding="utf-8-sig"))
             names = {i["name"]: i["id"] for i in M.items(ctx.project)}
-            kw["annotations"] = [I.Annotation(**{**r, "source_id": names.get(r["source_id"], r["source_id"])}) for r in rows]
+            kw["annotations"] = [I.Annotation(**{k: v for k, v in r.items() if k != "text"} |
+                                              {"source_id": names.get(r["source_id"], r["source_id"])})
+                                 for r in rows if r["kind"]]
         except (OSError, ValueError, TypeError, KeyError) as exc:
             raise NeedsInput("ANNOTATIONS_INVALID", f"{type(exc).__name__}: {exc}", "correct the annotations file") from exc
     return I.Material.build(M.segments(ctx.project, cfg), creator_speakers=["creator"], project_id=ctx.dir.name, **kw)
@@ -93,13 +96,16 @@ def _transcriber(ctx: Context):
 
 
 def _transcribe(ctx: Context, item: dict) -> None:
-    from media_analysis.transcription import save_transcript
+    from media_analysis.transcription import load_transcript, save_transcript
     file = ctx.cfg.transcripts.get(item["name"])
     folder = analysis.workspace(ctx.project) / "transcripts"
     if file:
         from transcription_engines import import_transcript
         t = import_transcript(file, item["id"], duration_s=(item["container"] or {}).get("duration_seconds"),
                               language=ctx.cfg.language)
+        saved = folder / f"{t.transcript_id}.transcript.json"       # the id contains the file's hash
+        if saved.exists() and load_transcript(saved).segments == t.segments:
+            return              # imported by an earlier run; only the import time in the provenance differs
         ctx.op(f"import-transcript:{t.transcript_id}", f"import a transcript for {item['name']}",
                lambda: save_transcript(folder, t))
         return
@@ -165,7 +171,10 @@ def research(ctx: Context) -> StageResult:
 
 def creative_plan(ctx: Context) -> StageResult:
     from creative_director import CreativeDirector
+    from creative_director.director import BriefInvalid
     from creative_director.inputs import CreatorProfileView, ResearchContext
+    from creative_director.schema import MomentKind
+    from creative_director.structure import DirectorConfig
     dna = None
     if ctx.cfg.dna_store:
         from creator_dna import DNAStore
@@ -173,12 +182,23 @@ def creative_plan(ctx: Context) -> StageResult:
             raise NeedsInput("DNA_STORE_MISSING", "dna_store is not a folder", "correct dna_store in production.json")
         dna = CreatorProfileView.from_export(DNAStore(ctx.cfg.dna_store).export())
     packet = ResearchContext.from_packet(ctx.read_json(RESEARCH)) if (ctx.dir / RESEARCH).exists() and ctx.cfg.research_topic else None
-    brief = CreativeDirector().plan(_material(ctx), mode="both", dna=dna, research=packet, brief_id=f"{ctx.dir.name}-brief")
+    kw = {"mode": "both", "dna": dna, "research": packet, "brief_id": f"{ctx.dir.name}-brief"}
+    try:
+        brief = CreativeDirector().plan(_material(ctx), **kw)
+    except BriefInvalid as exc:
+        # Known defect in creative_director: a cold open whose moment also pays off a callback is refused by its own check.
+        ctx.warn(f"the story was planned without a cold open, because the first attempt was inconsistent: {exc}")
+        brief = CreativeDirector(DirectorConfig(cold_open_min_position=2.0)).plan(_material(ctx), **kw)
     ctx.write_json(BRIEF, brief.to_dict())
     blocking = [i.text for i in brief.issues if i.severity == "blocking"]
     if brief.status != "ok" or blocking:
+        kinds = ", ".join(k.value for k in MomentKind)
+        ctx.write_json(MOMENTS, [{"source_id": x["source_id"], "start_s": x["start_s"], "end_s": x["end_s"], "text": x["text"],
+                                  "kind": None, "annotator": "human:<name>", "confidence": 0.9, "rationale": ""}
+                                 for x in M.segments(ctx.project, ctx.cfg) if x["speaker"] == "creator"])
         raise NeedsInput("STORY_NOT_PLANNABLE", "; ".join(blocking) or f"brief status {brief.status}",
-                         "supply more or better material, or state the central idea in production.json")
+                         f"say which moments matter: copy {MOMENTS}, give the important rows a kind ({kinds}) and a rationale, "
+                         "and set annotations=<that file>")
     res = _build_edit(ctx, (), "draft")
     ctx.write_json(DRAFT, res.plan.to_dict())
     ctx.write_json(NEEDS, [n.to_dict() for n in res.asset_needs])
@@ -271,9 +291,10 @@ def resolve_assembly(ctx: Context) -> StageResult:
 
 
 def _render_local(ctx: Context, plan, rel: str, profile: str) -> Path:
-    from local_render import render_plan
+    from local_render import LoudnessTarget, render_plan
     out = ctx.path(rel)
-    res = render_plan(plan, out, profile=profile, allowed_output_roots=_roots(ctx), overwrite=True)
+    res = render_plan(plan, out, profile=profile, allowed_output_roots=_roots(ctx), overwrite=True,
+                      loudness=LoudnessTarget() if profile == "final" else None)
     if not res.ok:
         raise StageFailed("RENDER_FAILED", f"{rel} could not be rendered", [str(p) for p in res.problems])
     return out
