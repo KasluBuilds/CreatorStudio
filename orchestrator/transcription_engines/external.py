@@ -24,9 +24,14 @@ MAX_ANSWER_BYTES = 64 * 2**20
 OVERRUN_S = 0.25                    # times may pass the end of the audio by this much (rounding), and are then cut to it
 _CODE = re.compile(r"[A-Z][A-Z0-9_]{2,40}")
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,60}")
-_SECRET = re.compile(r"key|token|secret|password|credential", re.I)
+_SECRET_NAME = re.compile(r"key|token|secret|pass|pwd|credential|auth|bearer|cookie|login|user", re.I)
+# a value that must not reach a transcript: a path on this computer, an address with a login, a credential by its shape
+_PRIVATE = re.compile(r"(?:^|[\s\"'=+(:,;|])[A-Za-z]:[\\/]|(?:^|[\s\"'=+(,;|])(?:\\\\|~?/\S|~\\)|file:|://[^/\s]*@|\b(?:bearer|basic)\s+\S|\b(?:(?:sk|pk)[-_]\w{4}|(?:ghp|gho|hf)_[A-Za-z0-9]{16}|xox[a-z]-\w{4})", re.I)
 _SEGMENT_KEYS = {"start_s", "end_s", "text", "language", "variety", "language_confidence", "confidence", "speaker_id", "words",
                  "language_spans"}
+_WORD_KEYS = {"text", "start_s", "end_s", "confidence"}
+_CAPABILITY_KEYS = {"protocol", "version", "available", "reason", "synthetic", "languages", "varieties", "word_timestamps", "speaker_labels"}
+_RESULT_KEYS = {"protocol", "version", "segments", "warnings"}
 
 
 @dataclass(frozen=True)
@@ -61,8 +66,9 @@ def load_engine_file(path: str | Path) -> EngineFile:
     options = d.get("options", {})
     if not isinstance(options, dict) or not all(isinstance(v, (str, int, float, bool)) for v in options.values()):
         raise bad("\"options\" must map names to text, numbers or true/false")
-    if any(_SECRET.search(k) for k in options):
-        raise bad("options are written into every transcript: keep credentials in the engine's own configuration")
+    if any(_SECRET_NAME.search(k) for k in options) or any(_PRIVATE.search(str(v)) for v in options.values()):
+        raise bad("options are written into every transcript: keep credentials, logins and local paths in the engine's own "
+                  "configuration or in \"command\"")
     for key in ("timeout_s", "capabilities_timeout_s"):
         if key in d and (type(d[key]) not in (int, float) or not 0 < d[key] <= 86400):
             raise bad(f"\"{key}\" must be a number of seconds up to 86400")
@@ -111,12 +117,17 @@ class ExternalProvider:
     def _capabilities(self) -> dict:
         if self._found is None:
             a = self._ask(["capabilities"], self.engine.capabilities_timeout_s)
+            _only(a, _CAPABILITY_KEYS, "capabilities")
             lists = all(isinstance(a.get(k, []), list) and all(isinstance(x, str) and x for x in a.get(k, []))
                         for k in ("languages", "varieties"))
-            flags = all(isinstance(a.get(k, False), bool) for k in ("word_timestamps", "speaker_labels"))
+            flags = all(isinstance(a.get(k, False), bool) for k in ("word_timestamps", "speaker_labels", "synthetic"))
+            if a.get("available") is False:
+                raise EngineError("ENGINE_UNAVAILABLE", str(a.get("reason") or "no reason given")[:500])
             if not isinstance(a.get("available"), bool) or not lists or not flags or not isinstance(a.get("version"), str) \
                     or not a["version"].strip():
-                raise EngineError("ENGINE_ANSWER_INVALID", f"engine {self.name!r} gave incomplete capabilities")
+                raise EngineError("ENGINE_ANSWER_INVALID", f"engine {self.name!r} gave incomplete or wrong capabilities")
+            if _PRIVATE.search(a["version"]):
+                raise EngineError("ENGINE_ANSWER_INVALID", "\"version\" is written into every transcript and holds a local path or a login")
             self._found = a
         return self._found
 
@@ -147,8 +158,6 @@ class ExternalProvider:
             a = self._capabilities()
         except EngineError as exc:
             return ProviderCapabilities(available=False, reason=str(exc))
-        if not a["available"]:
-            return ProviderCapabilities(available=False, reason=f"ENGINE_UNAVAILABLE: {str(a.get('reason') or 'no reason given')[:500]}")
         return ProviderCapabilities(True, None, tuple(a.get("languages", ())), tuple(a.get("varieties", ())),
                                     a.get("word_timestamps", False), a.get("speaker_labels", False))
 
@@ -173,6 +182,7 @@ class ExternalProvider:
         if answer.get("version") != self._capabilities()["version"]:
             raise EngineError("ENGINE_VERSION_CHANGED", f"engine {self.name!r} answered as version {answer.get('version')!r}, "
                               f"but announced {self._capabilities()['version']!r}")
+        _only(answer, _RESULT_KEYS, "the answer")
         rows = answer.get("segments")
         if not isinstance(rows, list):
             raise EngineError("ENGINE_ANSWER_INVALID", "\"segments\" must be a list")
@@ -183,26 +193,30 @@ class ExternalProvider:
             raise EngineError("EMPTY_OUTPUT", "the engine returned no text for the whole recording")
         runtime = time.monotonic() - started
         audio = request.media.duration_s
-        warnings = answer.get("warnings", [])
+        warnings = [_warning(w) for w in answer.get("warnings", []) if isinstance(w, dict)] if isinstance(answer.get("warnings", []), list) else []
+        warnings += [{"start_s": b.start_s, "code": "REPEATED_SEGMENT", "message": "covers the time of the text before it", "text": b.text}
+                     for a, b in zip(segments, segments[1:]) if min(a.end_s, b.end_s) - b.start_s > 0.8 * (b.end_s - b.start_s)]
         self.last_run = {"engine": self.name, "version": self.version, "language": request.language, "audio_s": audio,
                          "runtime_s": round(runtime, 3), "real_time_factor": round(runtime / audio, 4) if audio else None,
                          "peak_memory_bytes": answer["_peak"],
-                         "warnings": [w for w in warnings if isinstance(w, dict)] if isinstance(warnings, list) else []}
+                         "warnings": warnings}
         return segments
 
     def _segment(self, i: int, row, request: TranscriptionRequest) -> TranscriptSegment:
         where, end = f"segment {i}", request.media.duration_s
-        if not isinstance(row, dict) or set(row) - _SEGMENT_KEYS:
-            raise EngineError("ENGINE_ANSWER_INVALID", f"{where}: unknown fields {sorted(set(row) - _SEGMENT_KEYS)}"
-                              if isinstance(row, dict) else f"{where} is not an object")
+        if not isinstance(row, dict):
+            raise EngineError("ENGINE_ANSWER_INVALID", f"{where} is not an object")
+        _only(row, _SEGMENT_KEYS, where)
         if not isinstance(row.get("text"), str) or not row["text"].strip():
             raise EngineError("ENGINE_ANSWER_INVALID", f"{where} has no text")
         try:
             a, b = _range(row, end)
             words = None
             if row.get("words") is not None:
+                for w in row["words"]:
+                    _only(w, _WORD_KEYS, f"{where}, a word")
                 words = tuple(Word(w["text"], *_range(w, end), _number(w.get("confidence"))) for w in row["words"])
-                if "".join("".join(w.text.split()) for w in words) != "".join(row["text"].split()):
+                if " ".join(w.text.strip() for w in words) != " ".join(row["text"].split()):
                     raise ValueError("the words are not the words of the text")
                 if any(y.start_s < x.start_s for x, y in zip(words, words[1:])) \
                         or any(w.start_s < a - 0.05 or w.end_s > b + 0.05 for w in words):
@@ -215,6 +229,19 @@ class ExternalProvider:
                                      _text(row.get("speaker_id")), words, spans)
         except (MediaAnalysisError, KeyError, TypeError, ValueError, AttributeError) as exc:
             raise EngineError("ENGINE_ANSWER_INVALID", f"{where}: {type(exc).__name__} {exc}") from exc
+
+
+def _only(row: Mapping, allowed: set, where: str) -> None:
+    unknown = {str(k)[:40] for k in set(row) - allowed if not str(k).startswith("_")}
+    if unknown:
+        raise EngineError("ENGINE_ANSWER_INVALID", f"{where}: unknown fields {sorted(unknown)}")
+
+
+def _warning(w: Mapping) -> dict:
+    """An engine's own warning, without anything that looks like a local path or a login."""
+    out = {k: v for k, v in w.items() if k in ("start_s", "end_s") and type(v) in (int, float)}
+    return out | {k: "(left out: holds a path or a login)" if _PRIVATE.search(w[k]) else w[k][:300]
+                  for k in ("code", "message", "text") if isinstance(w.get(k), str)}
 
 
 def _no_constant(name: str):
@@ -262,10 +289,10 @@ def choose(engines: Sequence, language: str | None = None) -> tuple[object, list
     passed: list[str] = []
     for p in engines:
         c = p.capabilities()
-        known = {x.split("-")[0].lower() for x in c.languages}
+        known = {x.split("-")[0] for x in c.languages}
         if not c.available:
             passed.append(f"{p.name}: {c.reason}")
-        elif language and "*" not in known and language.split("-")[0].lower() not in known:
+        elif language and "*" not in known and language.split("-")[0] not in known:
             passed.append(f"{p.name}: LANGUAGE_UNSUPPORTED: does not list {language!r}")
         else:
             return p, passed

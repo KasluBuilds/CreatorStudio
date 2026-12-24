@@ -41,20 +41,37 @@ def _peak_memory(process: subprocess.Popen) -> int | None:
     return int(counters.PeakWorkingSetSize) if ok else None
 
 
+def _stop_tree(process: subprocess.Popen) -> None:
+    """Stop our child and every process it started: a helper that lives on would keep the output pipe open for ever."""
+    if os.name == "nt":
+        subprocess.run([os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "taskkill.exe"),
+                        "/PID", str(process.pid), "/T", "/F"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=30, check=False)
+    else:
+        import signal
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    process.kill()
+    try:
+        process.communicate(timeout=5)
+    except subprocess.TimeoutExpired:
+        pass            # a helper that left the tree still holds the pipes: closing them would wait for it, so they are left
+
+
 def default_runner(argv: Sequence[str], timeout_s: float) -> RunResult:
     try:
         process = subprocess.Popen(list(argv), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                   stderr=subprocess.PIPE, shell=False)
+                                   stderr=subprocess.PIPE, shell=False, start_new_session=os.name != "nt")
     except OSError as exc:
         raise EngineError("FFMPEG_NOT_STARTED", f"cannot start {os.path.basename(argv[0])}: {exc.strerror}") from exc
-    with process:
-        try:
-            out, err = process.communicate(timeout=timeout_s)
-        except subprocess.TimeoutExpired as exc:
-            process.kill()
-            process.communicate()
-            raise EngineError("ENGINE_TIMEOUT", f"no result within {timeout_s:g} s; the process was stopped") from exc
-        except BaseException:
-            process.kill()
-            raise
-        return RunResult(process.returncode, out, err, _peak_memory(process))
+    try:
+        out, err = process.communicate(timeout=timeout_s)      # also closes the pipes
+    except subprocess.TimeoutExpired as exc:
+        _stop_tree(process)
+        raise EngineError("ENGINE_TIMEOUT", f"no result within {timeout_s:g} s; the process was stopped") from exc
+    except BaseException:
+        _stop_tree(process)
+        raise
+    return RunResult(process.returncode, out, err, _peak_memory(process))
