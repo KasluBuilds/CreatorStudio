@@ -2,7 +2,7 @@
 
 The runner owns no state of its own: which stage is next, what is finished and what is damaged comes from `creator_state` each
 time, so a run can stop anywhere (crash, missing input, failed check) and the next run continues from the recorded facts.
-A finished stage is never redone by itself; a changed output, a changed original or an unconfirmed destructive operation stops it.
+A finished stage is redone only when a setting it reads was changed (changes.py); a changed output, a changed original or an unconfirmed destructive operation stops it.
 """
 from __future__ import annotations
 
@@ -12,13 +12,13 @@ from dataclasses import dataclass, field
 from creator_state import recovery, schema, util
 from creator_state.project import Project, StateError, UncertainOperationError
 
-from . import stages
+from . import changes, stages
 from .config import load as load_config
 from .context import Context, Services, StageResult
 from .errors import ConfigError, NeedsInput, StageFailed
 
 RUN_LOCK = ".production.lock"
-LOCK_STALE_S = 6 * 3600.0       # longer than any stage; after a crash remove the file by hand to continue earlier
+LOCK_STALE_S = 48 * 3600.0      # longer than any run; after a crash remove the file by hand to continue earlier
 
 
 @dataclass
@@ -96,6 +96,12 @@ def _run(project: Project, services: Services, until: str | None) -> RunResult:
         cfg = load_config(project.dir)
     except ConfigError as exc:
         return stop("needs_input", None, "CONFIG_INVALID", str(exc), "correct production.json")
+    changes.reopen_changed(project, cfg)
+    try:
+        changes.set_aside(project)
+    except OSError as exc:
+        return stop("needs_input", None, "DELIVERABLE_IN_USE", f"an outdated deliverable could not be moved aside: {exc}",
+                    "close the program that has the file open and run again")
     while (stage := schema.first_unfinished(project.load_state())) is not None:
         try:
             project.start_stage(stage)
@@ -107,6 +113,7 @@ def _run(project: Project, services: Services, until: str | None) -> RunResult:
         try:
             res = stages.HANDLERS[stage](Context(project, cfg, services, stage))
             _record_success(project, stage, res)
+            changes.remember(project, cfg, stage)
         except NeedsInput as exc:
             project.fail_stage(stage, f"needs input: {exc}. Next: {exc.how}")
             return stop("needs_input", stage, exc.code, exc.message, exc.how)

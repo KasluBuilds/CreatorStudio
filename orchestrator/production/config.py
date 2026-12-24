@@ -44,7 +44,7 @@ class ProductionConfig:
     private_terms: tuple[str, ...] = ()         # names that must never appear in an outside asset search
     max_qc_rounds: int = 3                      # review renders at most, the first one included
     resolve_project: str | None = None          # backend "resolve": the Resolve project to build in
-    resolve_create_project: bool = False        # allow creating that project when it does not exist
+    resolve_create_project: bool = False        # create that project when it does not exist
     resolve_output_dir: str | None = None       # backend "resolve": folder Resolve may export to (not under Projects/)
 
     def __post_init__(self) -> None:

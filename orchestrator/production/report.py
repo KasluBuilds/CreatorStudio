@@ -48,8 +48,10 @@ def _check_lines(ctx: Context, state: dict) -> list[str]:
 
 def render_report(ctx: Context) -> str:
     state = ctx.project.load_state()
-    lines = [f"# {state['title']}", "", f"Backend: {ctx.cfg.backend}" + (
-        " (rendered with ffmpeg; no DaVinci Resolve timeline exists)" if ctx.cfg.backend == "local" else ""), "", "## Stages", ""]
+    built = state["stages"]["resolve_assembly"]["status"] == "completed"       # from the record, not from the settings
+    lines = [f"# {state['title']}", "", "Backend: " + ("resolve (timeline built and rendered in DaVinci Resolve)" if built else
+                                                       "local (rendered with ffmpeg; no DaVinci Resolve timeline exists)"),
+             "", "## Stages", ""]
     for sid in state["stage_order"]:
         st = state["stages"][sid]
         if sid != "completion":     # still running while this is written

@@ -50,7 +50,12 @@ def dialogue_items(project: Project, cfg: ProductionConfig) -> tuple[list[dict],
         chosen = [i for i in usable if i["name"] in cfg.dialogue_sources]
     else:
         chosen = [i for i in usable if i["media_type"] == "video"] or usable
-    notes += [f"{i['name']}: has sound but is not a dialogue source" for i in usable if i not in chosen]
+    for i in items(project):
+        if i in chosen or i in dup or i["media_type"] not in ("video", "audio", "image"):
+            continue
+        why = ("could not be read" if i["status"] != "ok" or i["audio"] is None and i["media_type"] != "image" else "has sound but is not a dialogue source" if i["audio"] else
+               "has no sound" if i["media_type"] == "video" else "is a picture")
+        notes.append(f"{i['name']}: not used in this edit, because it {why}")
     if not chosen:
         raise NeedsInput("NO_DIALOGUE_SOURCE", "no recording with sound was found", "add footage and ingest again")
     vfr = [i["name"] for i in chosen if i["video"] and i["video"][0]["frame_rate"]["kind"] != "constant"]
@@ -108,22 +113,42 @@ def speaker_of(store, media_id: str, start_s: float, end_s: float) -> str | None
     return {Identity.CREATOR: "creator", Identity.OTHER_IDENTIFIED: "other"}.get(r.identity)
 
 
-def speech_span(start: float, end: float, quiet: list[tuple[float, float]]) -> tuple[float, float]:
+def speech_span(start: float, end: float, quiet: list[tuple[float, float]], others: list[tuple[float, float]] = (),
+                words: list[tuple[float, float]] = ()) -> tuple[float, float]:
     """The line with its edges moved to where the measured sound begins and ends. Recognition counts a pause to the sentence
     before or after it, and its times drift; a cut may never fall inside a line, so such a pause could not be shortened.
-    A sliver of sound beyond the pause (up to SLIVER_S) belongs to the neighbouring line, whose edge moves out to meet it.
-    EDGE_MARGIN_S of quiet stays, because word endings are soft. A line that would nearly vanish is left alone: then the
-    measurement or the recognition is wrong."""
+
+    Quiet at an edge is taken off. A sliver of sound (up to SLIVER_S) between the edge and a pause is given up only when the
+    sound it belongs to lies mostly inside another line; otherwise it is this line's own first or last word. A word that has
+    its own time is never given up. EDGE_MARGIN_S of quiet stays, because word endings are soft. A line that would nearly
+    vanish is left alone: then the measurement or the recognition is wrong."""
+    quiet = sorted(q for q in quiet if q[1] - q[0] >= 2 * EDGE_MARGIN_S)
+
+    def belongs_to_another(x0: float, x1: float) -> bool:
+        return x1 > x0 and any(min(x1, e) - max(x0, s) >= 0.5 * (x1 - x0) for s, e in others)
+
     a, b = start, end
-    for g0, g1 in quiet:
-        if g1 - g0 < 2 * EDGE_MARGIN_S:
-            continue
-        if g0 - SLIVER_S <= start <= g1 + DRIFT_S and g1 < end:
+    for n, (g0, g1) in enumerate(quiet):
+        before = quiet[n - 1][1] if n else 0.0
+        after = quiet[n + 1][0] if n + 1 < len(quiet) else g1 + 1.0
+        if g0 - SLIVER_S <= start <= g1 + DRIFT_S and g1 < end and (
+                start >= g0 or belongs_to_another(max(before, g0 - 1.0), g0)):
             a = g1 - EDGE_MARGIN_S
-        if g0 - DRIFT_S <= end <= g1 + SLIVER_S and start < g0:
+        if g0 - DRIFT_S <= end <= g1 + SLIVER_S and start < g0 and (
+                end <= g1 or belongs_to_another(g1, min(after, g1 + 1.0))):
             b = g0 + EDGE_MARGIN_S
             break               # a later pause is not at this line's end
+    if words:
+        a, b = min(a, words[0][0]), max(b, words[-1][1])
     return (a, b) if b - a >= MIN_LINE_S else (start, end)
+
+
+def _spans(t, quiet: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    """speech_span for every line of one transcript."""
+    lines = [(s.original.start_s, s.original.end_s) for s in t.segments]
+    return [speech_span(*line, quiet, lines[max(0, n - 3):n] + lines[n + 1:n + 4],
+                        [(w.start_s, w.end_s) for w in s.original.words or ()])
+            for n, (line, s) in enumerate(zip(lines, t.segments))]
 
 
 def segments(project: Project, cfg: ProductionConfig) -> list[dict]:
@@ -133,9 +158,8 @@ def segments(project: Project, cfg: ProductionConfig) -> list[dict]:
     out = []
     for mid, t in transcripts(project, cfg).items():
         quiet = [(g["start_s"], g["end_s"]) for g in gaps.get(mid, ())]
-        for s in t.segments:
+        for s, (start, end) in zip(t.segments, _spans(t, quiet)):
             o = s.original
-            start, end = speech_span(o.start_s, o.end_s, quiet)
             out.append({"source_id": mid, "start_s": start, "end_s": end, "text": s.text,
                         "verification": "reviewed" if s.reviewed else "unverified",
                         "speaker": speaker_of(store, mid, o.start_s, o.end_s)})
@@ -160,8 +184,8 @@ def frame_transcript(project: Project, cfg: ProductionConfig, inv: dict) -> dict
             lo = min(int(_seconds(a) * rate), last - 1)
             return lo, max(lo + 1, min(math.ceil(_seconds(b) * rate), last))
         rows = []
-        for s in t.segments:
-            a, b = span(*speech_span(s.original.start_s, s.original.end_s, quiet))
+        for s, edges in zip(t.segments, _spans(t, quiet)):
+            a, b = span(*edges)
             row = {"start_frame": a, "end_frame": b, "text": s.text,
                    "speaker": speaker_of(store, src["source_id"], s.original.start_s, s.original.end_s)}
             if s.original.words and s.text == s.original.text:      # a corrected wording has no word times

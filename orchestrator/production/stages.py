@@ -48,6 +48,11 @@ def _material(ctx: Context):
         try:
             rows = json.loads(Path(cfg.annotations).read_text(encoding="utf-8-sig"))
             names = {i["name"]: i["id"] for i in M.items(ctx.project)}
+            known = {i["id"] for i in M.dialogue_items(ctx.project, cfg)[0]}
+            strange = {r["source_id"] for r in rows if r["kind"]} - known - {n for n, i in names.items() if i in known}
+            if strange:
+                raise NeedsInput("ANNOTATIONS_INVALID", f"marks for unknown recordings: {', '.join(sorted(map(str, strange)))}",
+                                 "use the source_id values of " + MOMENTS)
             kw["annotations"] = [I.Annotation(**{k: v for k, v in r.items() if k != "text"} |
                                               {"source_id": names.get(r["source_id"], r["source_id"])})
                                  for r in rows if r["kind"]]
@@ -65,8 +70,10 @@ def _build_edit(ctx: Context, assets, plan_id: str):
     from editor import EditorConfig, build_edit
     inv = M.inventory(ctx.project, ctx.cfg)
     # Word heuristics alone may not decide what the creator said is worth keeping: without marked moments everything stays.
-    config = EditorConfig(captions=ctx.cfg.captions, coverage="brief" if ctx.cfg.annotations else "full")
-    res = build_edit(_brief(ctx), inv, M.frame_transcript(ctx.project, ctx.cfg, inv), audio=M.quiet_gaps(ctx.project, ctx.cfg),
+    brief = _brief(ctx)
+    marked = any(m.detected_by.startswith("annotation:") for m in brief.moments)
+    config = EditorConfig(captions=ctx.cfg.captions, coverage="brief" if marked else "full")
+    res = build_edit(brief, inv, M.frame_transcript(ctx.project, ctx.cfg, inv), audio=M.quiet_gaps(ctx.project, ctx.cfg),
                      assets=assets, config=config, backend=ctx.cfg.backend, plan_id=plan_id, project_slug=ctx.dir.name)
     if res.plan is None or not res.report.ok:
         raise StageFailed("EDIT_PLAN_INVALID", "the editor could not make a valid plan",
@@ -131,6 +138,10 @@ def understand(ctx: Context) -> StageResult:
     """Original check, analysis copy, quiet gaps, shot boundaries, transcript, speaker attribution, evidence index."""
     from media_analysis.scene_detection import FfmpegSceneDetector
     chosen, notes = M.dialogue_items(ctx.project, ctx.cfg)
+    strange = set(ctx.cfg.transcripts) - {i["name"] for i in M.items(ctx.project)}
+    if strange:
+        raise NeedsInput("TRANSCRIPT_FOR_UNKNOWN_FILE", f"transcripts names files that are not in the inventory: {', '.join(sorted(strange))}",
+                         "use the exact file names of the recordings in transcripts")
     for n in notes:
         ctx.warn(n)
     used = {}
@@ -202,6 +213,10 @@ def creative_plan(ctx: Context) -> StageResult:
         ctx.warn(f"the story was planned without a cold open, because the first attempt was inconsistent: {exc}")
         brief = CreativeDirector(DirectorConfig(cold_open_min_position=2.0)).plan(_material(ctx), **kw)
     ctx.write_json(BRIEF, brief.to_dict())
+    refused = [i.text for i in brief.issues if i.kind == "input_rejected"]
+    if refused:
+        raise NeedsInput("MARKS_REFUSED", "; ".join(refused),
+                         "correct the annotations file or the central idea; times must be those of a line in " + MOMENTS)
     blocking = [i.text for i in brief.issues if i.severity == "blocking"]
     if brief.status != "ok" or blocking:
         kinds = ", ".join(k.value for k in MomentKind)
@@ -246,6 +261,9 @@ def plan_validation(ctx: Context) -> StageResult:
     analysis.originals(ctx.project, [i["id"] for i in M.dialogue_items(ctx.project, ctx.cfg)[0]], deep=True)
     res = _build_edit(ctx, _asset_sources(ctx), "plan-v1")
     ctx.write_json(PLAN, res.plan.to_dict())
+    for i in res.report.issues:
+        if i.severity == "warning":
+            ctx.warn(f"edit plan: {i.code}: {i.message}")
     ctx.write_json("edit_plans/edit_decisions.json", {k: v for k, v in res.to_dict().items() if k != "plan"})
     from edit_plan import plan_hash
     return StageResult((PLAN, "edit_plans/edit_decisions.json"),
@@ -270,8 +288,13 @@ def _resolve_args(ctx: Context, plan, round_no: int) -> tuple:
     if ctx.services.resolve_adapter is not None:
         adapter = ctx.services.resolve_adapter()
     else:
+        from resolve_executor.errors import ExecutorError
         from resolve_executor.live import LiveResolveAdapter
-        adapter = LiveResolveAdapter()
+        try:
+            adapter = LiveResolveAdapter.connect()
+        except ExecutorError as exc:
+            raise NeedsInput("RESOLVE_NOT_REACHABLE", str(exc), "start DaVinci Resolve, open a project, choose Workspace > Scripts > "
+                                                                "resolve_bridge, then run again") from exc
     return (_resolve_version(ctx, plan, round_no), adapter), {
         "project_name": ctx.cfg.resolve_project, "state_dir": str(ctx.path(f"resolve/{_version(plan, round_no)}/x").parent),
         "media_roots": sorted({str(Path(s.path).parent) for s in plan.sources}), "output_roots": [ctx.cfg.resolve_output_dir],
@@ -291,7 +314,11 @@ def _resolve_outcome(ctx: Context, res, rel: str, what: str) -> None:
 def _assemble(ctx: Context, plan, round_no: int):
     from timeline_assembly import assemble
     args, kw = _resolve_args(ctx, plan, round_no)
-    res = assemble(*args, **kw, create_project=ctx.cfg.resolve_create_project)
+    # Decided once per version and kept, because a resumed assembly must get the same request again.
+    choice = f"resolve/{_version(plan, round_no)}-create-project.json"
+    if not (ctx.dir / choice).exists():
+        ctx.write_json(choice, ctx.cfg.resolve_create_project and ctx.cfg.resolve_project not in args[1].project_names())
+    res = assemble(*args, **kw, create_project=ctx.read_json(choice))
     _resolve_outcome(ctx, res, f"resolve/assembly-r{round_no}.json", f"timeline version {round_no}")
     for n in res.notices:
         ctx.warn(f"Resolve timeline: {n.get('code')}: {n.get('message')}")
@@ -333,11 +360,12 @@ def _qc(ctx: Context, plan, path, profile: str, backend: str | None = None):
     return run_qc(plan, path, profile=profile, transcript=_transcript(ctx), backend=backend or ctx.cfg.backend)
 
 
-def _require_pass(report, what: str) -> None:
+def _require_pass(report, what: str, notes: tuple = ()) -> None:
     """"incomplete" is not a pass: a check that could not run is a reason to stop, not to deliver."""
     if report.verdict != "pass":
         raise StageFailed("QC_" + report.verdict.upper(), f"{what} did not pass quality control",
-                          [f"{i.severity} {i.type}: {i.description}" for i in report.issues])
+                          [*notes, *(f"{i.severity} {i.code} at {i.timecode or 'the whole file'}: {i.evidence}" for i in report.issues),
+                           *(f"check {c.check_id} was not run: {c.reason}" for c in report.checks if c.status == "not_run")])
 
 
 def _write_qc(ctx: Context, rel: str, report) -> tuple[str, str]:
@@ -373,7 +401,7 @@ def review_iteration(ctx: Context) -> StageResult:
         raise stopped[0]
     ctx.write_json("qc/review_rounds.json", loop.to_dict())
     outputs = _write_qc(ctx, QC_REVIEW, loop.report)
-    _require_pass(loop.report, "the review copy")
+    _require_pass(loop.report, "the review copy", tuple(f"round {r.number}: {r.render_error}" for r in loop.rounds if r.render_error))
     ctx.write_json(FINAL_PLAN, loop.plan.to_dict())
     return StageResult((FINAL_PLAN, "qc/review_rounds.json", *outputs),
                        f"review copy passed after {len(loop.rounds)} round(s): {loop.stopped_because}")

@@ -120,6 +120,7 @@ class EndToEndTests(unittest.TestCase):
         self.check_state(project)
         self.check_long_form(project)
         self.check_shorts(project)
+        self.check_failed_quality_control(project)
         self.assertEqual(digest(self.video), self.before, "the original must never change")
         self.assertEqual(sorted(p.name for p in self.video.parent.iterdir()), [self.video.name])
         # 5. running again repeats nothing
@@ -147,6 +148,46 @@ class EndToEndTests(unittest.TestCase):
             self.assertEqual(sum(lo <= a + 0.05 and hi >= b - 0.05 for lo, hi in kept), 1, (line, kept))
         self.assertLess(sum(hi - lo for lo, hi in kept), LENGTH - 2)
 
+    def test_marks_that_mark_nothing_never_drop_speech(self):
+        self.assertEqual(self.cli("start", str(self.video.parent), "--project", "marks", "--title", "Marks", "--set",
+                                  "transcripts=" + json.dumps({self.video.name: str(self.question_srt())}))[0], 2)
+        self.assertEqual(self.cli("attribute", "marks", "--all", "--by", "human:tester")[0], 0)
+        row = {"source_id": "nobody.mp4", "start_s": 1, "end_s": 2, "kind": "reveal", "rationale": "x", "annotator": "human:tester",
+               "confidence": 0.9}
+        marks = self.root / "empty.json"
+        for content, code in (([row], 2), ([{**row, "kind": None}], 0), ([], 0)):
+            marks.write_text(json.dumps(content), encoding="utf-8")
+            self.assertEqual(self.cli("set", "marks", f"annotations={marks}")[0], 0)
+            got, text = self.cli("run", "marks", "--until", "plan_validation")
+            self.assertEqual(got, code, text)
+            if code:
+                self.assertIn("nobody.mp4", text)
+                continue
+            plan = json.loads((self.root / "Projects/marks/edit_plans/plan-v1.json").read_text(encoding="utf-8"))
+            kept = [(x["source_in"] / 25, x["source_out"] / 25) for x in plan["segments"] if x["purpose"] == "dialogue"]
+            for a, b, line in LINES:
+                self.assertTrue(any(lo <= a + 0.05 and hi >= b - 0.05 for lo, hi in kept), (content, line, kept))
+
+    def test_unused_recordings_are_named_in_the_report(self):
+        folder = self.root / "mixed"
+        folder.mkdir()
+        shutil.copy(self.video, folder / "talk.mp4")
+        (folder / "broken.mp4").write_bytes(b"not a video")
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=25:d=2", "-pix_fmt", "yuv420p",
+                        str(folder / "mute.mp4")], check=True, timeout=60)
+        self.assertEqual(self.cli("start", str(folder), "--project", "mixed", "--title", "Mixed", "--set", "shorts=false",
+                                  "transcripts=" + json.dumps({"talk.mp4": str(self.question_srt())}))[0], 2)
+        self.assertEqual(self.cli("attribute", "mixed", "--all", "--by", "human:tester")[0], 0)
+        code, text = self.cli("run", "mixed")
+        self.assertEqual(code, 0, text)
+        report = (self.root / "Projects/mixed/REPORT.md").read_text(encoding="utf-8")
+        self.assertRegex(report, r"broken\.mp4: not used in this edit, because it could not be read")
+        self.assertRegex(report, r"mute\.mp4: not used in this edit, because it has no sound")
+        # names that do not exist are refused instead of ignored
+        self.assertEqual(self.cli("set", "mixed", "transcripts=" + json.dumps({"tlak.mp4": str(self.srt)}))[0], 0)
+        code, text = self.cli("run", "mixed")
+        self.assertEqual((code, "TRANSCRIPT_FOR_UNKNOWN_FILE" in text), (2, True), text)
+
     def test_resolve_backend_hands_over_to_the_assembler_and_back(self):
         exports = self.root / "exports"
         exports.mkdir()
@@ -170,6 +211,27 @@ class EndToEndTests(unittest.TestCase):
         self.assertEqual(json.loads((project.dir / "qc/final_qc.json").read_text(encoding="utf-8"))["verdict"], "pass")
         self.assertEqual(project.load_state()["stages"]["resolve_assembly"]["status"], "completed")
         self.assertEqual(digest(self.video), self.before)
+        # a changed plan in a project that exists by now: "create" means create when missing
+        from production import config as C
+        C.save(project.dir, C.ProductionConfig.from_dict({**C.load(project.dir).to_dict(), "captions": True,
+                                                          "resolve_create_project": True}))
+        res = run(project, services=Services(resolve_adapter=lambda: fake))
+        self.assertEqual(res.status, "completed", (res, "\n".join(project.log.tail(15))))
+        self.assertEqual(sum(n.startswith("res long form r1-") for n in fake.projects["Synthetic"]["timelines"]), 2)
+
+    def test_an_unreachable_resolve_is_a_question_not_a_crash(self):
+        from unittest import mock
+        from resolve_executor.live import LiveResolveAdapter
+        from resolve_executor.errors import AdapterError, FailureClass
+        from production import stages
+        from production.context import Context
+        from production.config import ProductionConfig
+        from production.errors import NeedsInput
+        ctx = Context(Project.create(self.root / "Projects", "No Resolve"), ProductionConfig(), Services(), "resolve_assembly")
+        with mock.patch.object(LiveResolveAdapter, "connect", side_effect=AdapterError(FailureClass.BRIDGE_UNAVAILABLE, "closed")):
+            with self.assertRaises(NeedsInput) as e:
+                stages._resolve_args(ctx, None, 1)
+        self.assertEqual(e.exception.code, "RESOLVE_NOT_REACHABLE")
 
     def test_a_finished_recognition_is_not_run_again(self):
         from media_analysis.transcription import FixtureProvider, TranscriptSegment
@@ -223,6 +285,38 @@ class EndToEndTests(unittest.TestCase):
         self.assertTrue(plan["captions"])
         for c in plan["captions"]:
             self.assertIn(c["text"], said)
+
+    def check_failed_quality_control(self, project):
+        """A defective render is refused with its reasons, nothing old stays in the delivery folders, and the next run recovers."""
+        from unittest import mock
+        from production import stages
+        real = stages._render_local
+
+        def broken(only):
+            def render(ctx, plan, rel, profile):
+                out = real(ctx, plan, rel, profile)
+                if only in rel:
+                    tmp = out.with_name("black.mp4")
+                    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(out), "-vf", "drawbox=c=black:t=fill", "-af", "volume=0",
+                                    "-c:v", "libx264", "-preset", "ultrafast", str(tmp)], check=True, timeout=120)
+                    tmp.replace(out)
+                return out
+            return mock.patch.object(stages, "_render_local", render)
+        final = project.dir / "final_exports/long_form.mp4"
+        project.reopen_stage("long_form_delivery", "test")
+        with broken("final-candidate"):
+            code, text = self.cli("run", "demo")
+        self.assertEqual((code, "QC_FAIL" in text, "blocker" in text), (1, True, True), text)
+        self.assertFalse(final.exists())
+        self.assertFalse((project.dir / "short_form/shorts.json").exists())
+        with broken("short_form"):
+            code, text = self.cli("run", "demo")
+        self.assertEqual((code, "NO_SHORT_PASSED" in text), (1, True), text)
+        self.assertTrue(final.exists())
+        code, text = self.cli("run", "demo")
+        self.assertEqual(code, 0, text)
+        self.check_shorts(project)
+        self.check_long_form(project)
 
     def check_shorts(self, project):
         idx = json.loads((project.dir / "short_form/shorts.json").read_text(encoding="utf-8"))

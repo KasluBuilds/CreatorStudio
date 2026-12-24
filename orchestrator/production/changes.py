@@ -1,0 +1,90 @@
+"""Keeps results and settings together: a finished stage whose settings changed is done again, and a deliverable that no longer
+belongs to a finished stage is moved out of the delivery folders. Nothing is deleted."""
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+
+from creator_state import schema, util
+from creator_state.project import Project
+
+from .config import ProductionConfig
+
+USED = "production_used.json"
+SUPERSEDED = "superseded"
+# The settings each stage reads. Together they name every setting (test_production checks that).
+READS = {"understand": ("language", "whisper_model", "transcripts", "dialogue_sources"),
+         "research": ("research_topic", "research_questions", "audience"),
+         "creative_plan": ("central_idea", "audience_promise", "judged_by", "annotations", "dna_store"),
+         "asset_acquisition": ("asset_library", "asset_attestations", "external_assets", "private_terms"),
+         "plan_validation": ("width", "height", "captions", "backend"),
+         "resolve_assembly": ("resolve_project", "resolve_create_project", "resolve_output_dir"),
+         "review_iteration": ("max_qc_rounds",),
+         "short_form": ("shorts",)}
+FILES = ("transcripts", "annotations", "asset_attestations")
+DELIVERIES = (("long_form_delivery", ("final_exports/long_form.mp4", "final_exports/delivery.json")),
+              ("short_form", ("short_form",)), ("completion", ("REPORT.md",)))
+
+
+def _print_of(cfg: ProductionConfig, stage: str) -> dict:
+    """The values a stage reads; for settings that name a file, also the file's content."""
+    data = cfg.to_dict()
+    out = {}
+    for name in READS[stage]:
+        value = data[name]
+        if name in FILES and value:
+            paths = value.values() if isinstance(value, dict) else [value]
+            value = [value, [hashlib.sha256(Path(p).read_bytes()).hexdigest() if Path(p).is_file() else None for p in paths]]
+        out[name] = value
+    return json.loads(json.dumps(out))
+
+
+def _load(project: Project) -> dict:
+    p = project.dir / USED
+    return json.loads(p.read_text(encoding="utf-8")) if p.is_file() else {}
+
+
+def remember(project: Project, cfg: ProductionConfig, stage: str) -> None:
+    if stage in READS:
+        util.atomic_write_text(project.dir / USED, util.pretty_json({**_load(project), stage: _print_of(cfg, stage)}))
+
+
+def reopen_changed(project: Project, cfg: ProductionConfig) -> str | None:
+    """Reopen the earliest finished stage whose settings are not the ones it was done with. Returns what was reopened and why."""
+    used, state = _load(project), project.load_state()["stages"]
+    for stage in schema.STAGE_IDS:
+        if stage not in used or state[stage]["status"] not in schema.DONE_STATUSES:
+            continue
+        now = _print_of(cfg, stage)
+        names = [n for n in now if used[stage].get(n) != now[n]]
+        if names:
+            why = f"settings changed since this stage was finished: {', '.join(names)}"
+            project.reopen_stage(stage, why)
+            return f"{stage}: {why}"
+    return None
+
+
+def set_aside(project: Project) -> list[str]:
+    """Move deliverables of stages that are no longer finished to superseded/<time>/, so that the delivery folders never show an
+    old video as the current one."""
+    state, moved = project.load_state()["stages"], []
+    target = None
+    for stage, names in DELIVERIES:
+        if state[stage]["status"] in schema.DONE_STATUSES:
+            continue
+        for name in names:
+            src = project.dir / name
+            if not src.exists() or (src.is_dir() and not any(src.iterdir())):
+                continue
+            if target is None:
+                stamp = util.utcnow().replace(":", "").replace("-", "")
+                n = 0
+                while (target := project.dir / SUPERSEDED / (stamp + (f"-{n}" if n else ""))).exists():
+                    n += 1
+            (target / name).parent.mkdir(parents=True, exist_ok=True)
+            src.replace(target / name)
+            moved.append(name)
+    if moved:
+        project.log.event("production.superseded", f"moved to {target.relative_to(project.dir).as_posix()}: {', '.join(moved)}")
+    return moved

@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from creator_state.project import Project
 from creator_state.schema import STAGE_IDS
-from production import ConfigError, NeedsInput, ProductionConfig, StageFailed, cli, config, run, runner, stages
+from production import ConfigError, NeedsInput, ProductionConfig, StageFailed, changes, cli, config, run, runner, stages
 from production.context import StageResult
 from production.material import speech_span
 
@@ -152,18 +152,67 @@ class RunTests(RunnerCase):
 
 class SpeechSpanTests(unittest.TestCase):
     def test_quiet_at_the_edges_is_taken_off_and_words_are_not(self):
-        for line, quiet, want in (((0.0, 7.0), [(5.3, 7.4)], (0.0, 5.45)),            # pause counted to the line's end
+        for line, quiet, want, *others in (((0.0, 7.0), [(5.3, 7.4)], (0.0, 5.45)),            # pause counted to the line's end
                                   ((2.0, 6.0), [(1.0, 3.0)], (2.85, 6.0)),            # and to its start
                                   ((2.0, 6.0), [(3.0, 4.0)], (2.0, 6.0)),             # a pause inside stays
-                                  ((0.0, 7.08), [(5.3, 7.0)], (0.0, 5.45)),           # the sliver after it is the next line's
+                                  ((0.0, 7.08), [(5.3, 7.0)], (0.0, 5.45), (7.08, 9.0)),     # the sliver after it is the next line's
                                   ((7.08, 9.0), [(5.3, 7.0)], (6.85, 9.0)),           # which starts early enough to have it
                                   ((2.0, 6.0), [(6.2, 8.0)], (2.0, 6.35)),            # the last word was cut short
                                   ((2.0, 6.0), [(1.0, 3.95), (4.1, 9.0)], (3.8, 4.25)),
                                   ((2.0, 6.0), [(1.9, 5.95)], (2.0, 6.0)),            # nearly nothing left: not believed
                                   ((2.0, 6.0), [(0.0, 1.0), (7.0, 9.0)], (2.0, 6.0)),
                                   ((2.0, 6.0), [(0.0, 9.0)], (2.0, 6.0))):
-            got = speech_span(*line, quiet)
+            got = speech_span(*line, quiet, others)
             self.assertEqual(tuple(round(x, 6) for x in got), want, (line, quiet))
+
+
+    def test_a_line_keeps_its_own_words_next_to_a_pause(self):
+        far = [(12.0, 15.0)]
+        # "Ne," at 1.0-1.4, a pause, the rest: no other line covers the first word, so it stays, from its real start
+        self.assertEqual(speech_span(1.25, 6.0, [(0.0, 1.0), (1.4, 2.4)], far)[0], 0.85)
+        self.assertEqual(speech_span(7.0, 11.1, [(9.9, 10.85), (11.25, 13.0)], far)[1], 11.4)
+        # the same sliver inside the neighbouring line is that line's word
+        self.assertAlmostEqual(speech_span(1.25, 6.0, [(1.4, 2.4)], [(0.2, 1.4)])[0], 2.25)
+        # a word with its own time is never given up
+        self.assertEqual(speech_span(1.25, 6.0, [(1.4, 2.4)], [(0.2, 1.4)], [(1.25, 1.4), (2.4, 6.0)])[0], 1.25)
+
+
+class ChangeTests(RunnerCase):
+    def test_every_setting_belongs_to_one_stage(self):
+        named = [n for names in changes.READS.values() for n in names]
+        self.assertEqual(sorted(named), sorted(ProductionConfig().to_dict()))
+
+    def test_a_changed_setting_reopens_the_stage_that_reads_it(self):
+        run(self.project)
+        config.save(self.project.dir, ProductionConfig(captions=True))
+        self.calls.clear()
+        self.assertEqual(run(self.project).status, "completed")
+        self.assertEqual(self.calls, list(STAGE_IDS[STAGE_IDS.index("plan_validation"):]))
+        marks = self.root / "marks.json"
+        marks.write_text("[]")
+        config.save(self.project.dir, ProductionConfig(captions=True, annotations=str(marks)))
+        run(self.project)
+        self.calls.clear()
+        marks.write_text("[1]")             # same setting, other content
+        run(self.project)
+        self.assertEqual(self.calls[0], "creative_plan")
+
+    def test_an_old_deliverable_does_not_stay_in_place_after_a_failed_run(self):
+        def deliver(ctx):
+            ctx.write_json("final_exports/delivery.json", {})
+            ctx.path("final_exports/long_form.mp4").write_bytes(b"old")
+            return StageResult(("final_exports/long_form.mp4", "final_exports/delivery.json"), "delivered")
+        self.behaviour["long_form_delivery"] = deliver
+        self.assertEqual(run(self.project).status, "completed")
+        self.project.reopen_stage("plan_validation", "another cut")
+
+        def bad(ctx):
+            raise StageFailed("QC_FAIL", "did not pass")
+        self.behaviour["long_form_delivery"] = bad
+        self.assertEqual(run(self.project).code, "QC_FAIL")
+        self.assertEqual(list((self.project.dir / "final_exports").iterdir()), [])
+        (old,) = (self.project.dir / "superseded").glob("*/final_exports/long_form.mp4")
+        self.assertEqual(old.read_bytes(), b"old")
 
 
 class ConfigTests(unittest.TestCase):

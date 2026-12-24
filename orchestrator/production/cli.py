@@ -58,6 +58,8 @@ def attribute(project: Project, by: str, *, names=None, start_s=None, end_s=None
         if missing:
             raise ConfigError(f"not a dialogue source: {', '.join(sorted(missing))}")
         chosen = [i for i in chosen if i["name"] in names]
+    if start_s is not None and start_s < 0 or None not in (start_s, end_s) and start_s >= end_s:
+        raise ConfigError("--from must be 0 or more and smaller than --to")
     if project.load_state()["stages"]["understand"]["status"] in schema.DONE_STATUSES:
         project.reopen_stage("understand", f"speaker statement by {by}")
     store = analysis.attribution_store(project)
