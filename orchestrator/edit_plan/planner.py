@@ -127,7 +127,7 @@ def _plan(brief, inventory, transcript, project_slug, plan_id, arc_id, with_capt
     segs: list[Segment] = []
     marks: list[Marker] = []
     caps: list[Caption] = []
-    cursor = 0
+    cursor = caption_end = 0
     n = 0
     for section in _g(arc, "sections", ()) or ():
         sid = _g(section, "section_id")
@@ -164,10 +164,15 @@ def _plan(brief, inventory, transcript, project_slug, plan_id, arc_id, with_capt
                     lo, hi = max(entry["start_frame"], a), min(entry["end_frame"], b)
                     if lo >= hi or not str(entry.get("text", "")).strip():
                         continue
-                    rec = cursor + frames.timeline_duration(lo - a, srate, tl)
+                    if entry["start_frame"] < a - 1 or entry["end_frame"] > b + 1:      # 1 frame: rounding of the range
+                        if hi - lo > 1:
+                            notes.append(f"{sid}: transcript entry {k} is only partly in the cut and gets no caption")
+                        continue
+                    rec = max(cursor + frames.timeline_duration(lo - a, srate, tl), caption_end)
                     d = frames.timeline_duration(hi - a, srate, tl) - (rec - cursor)
                     if d < 1:
                         continue
+                    caption_end = rec + d
                     caps.append(Caption(caption_id=f"cap{len(caps) + 1}", text=entry["text"], track_id="v2",
                                         record_in=rec, duration_frames=d,
                                         rationale=Rationale(f"verbatim caption of transcript entry {k} of {src.source_id}",
