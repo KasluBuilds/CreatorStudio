@@ -307,6 +307,18 @@ def _repo_root(cfg: Config) -> Path:
 HEARTBEAT_FILE = "supervisor_heartbeat.json"
 
 
+def _occupancy(svc: Services, registry: WorkerRegistry, task_id: Any, provider: Any, model: Any,
+               exclude: Optional[str] = None) -> Dict[str, Any]:
+    """The concurrency facts of the dispatch gate (T-DEV-079): workers that are assigned, live or LOST, the limits, and
+    a path conflict with their tasks, from the ACTIVE_TASKS.json of the configured checkout."""
+    try:
+        tasks = json.loads((_repo_root(svc.config) / "ACTIVE_TASKS.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        tasks = None                         # refused by the gate when another worker is active
+    return dispatch_routing.occupancy(registry.workers.values(), task_id, provider, model, tasks,
+                                      svc.config.worker_limits(svc.env), exclude)
+
+
 def _ms(seconds: float) -> float:
     return round(max(0.0, float(seconds)) * 1000.0, 1)
 
@@ -486,11 +498,9 @@ class SupervisorLoop:
 
     # -------------------------------------------------- requests
 
-    def _active_worker_count(self, exclude: Optional[str] = None) -> int:
-        """Workers that are assigned or live: the concurrency cap counts these (T-DEV-032). ``exclude`` leaves out the
-        worker being restarted, which is itself counted while it is LOST."""
-        return len([w for w in WorkerRegistry(self.store).list(WorkerStatus.ACTIVE + (WorkerStatus.LOST,))
-                    if w.worker_id != exclude])
+    def _occupancy(self, task_id: Any, provider: Any, model: Any, exclude: Optional[str] = None) -> Dict[str, Any]:
+        """``exclude`` leaves out the worker being restarted, which is itself counted while it is LOST."""
+        return _occupancy(self.svc, WorkerRegistry(self.store), task_id, provider, model, exclude)
 
     def _request_allocation(self, p: Dict[str, Any]):
         """(Allocation or None, error or None). A request that names an allocation role is re-allocated from the
@@ -519,8 +529,8 @@ class SupervisorLoop:
                     alloc, alloc_error = self._request_allocation(p)
                     gate = dispatch_routing.decide_worker_dispatch(
                         provider=p.get("provider"), model=p.get("model"),
-                        active_workers=self._active_worker_count(), state_dir=self.cfg.state_directory(),
-                        base_env=self.svc.env)
+                        state_dir=self.cfg.state_directory(), base_env=self.svc.env,
+                        **self._occupancy(p.get("task_id"), p.get("provider"), p.get("model")))
                     if alloc_error is not None:
                         outcome = {"ok": False, "error": "dispatch refused: " + alloc_error}
                     elif not gate.allowed:
@@ -540,11 +550,11 @@ class SupervisorLoop:
                                             f"provider {gate.provider}", f"route {gate.route}"))
                 elif op == "restart":
                     # The same single gate as an assignment, applied again to the worker's recorded route; then the
-                    # lifecycle restart, which enforces the restart budget, the backoff and the one-worker rule.
+                    # lifecycle restart, which enforces the restart budget, the backoff and one worker per task.
                     old = self.sup.registry.get(p["worker_id"])
                     gate = dispatch_routing.decide_worker_dispatch(
-                        provider=old.provider, model=old.model, active_workers=self._active_worker_count(exclude=old.worker_id),
-                        state_dir=self.cfg.state_directory(), base_env=self.svc.env)
+                        provider=old.provider, model=old.model, state_dir=self.cfg.state_directory(), base_env=self.svc.env,
+                        **self._occupancy(old.task_id, old.provider, old.model, exclude=old.worker_id))
                     if not gate.allowed:
                         outcome = {"ok": False, "error": "restart refused: " + gate.reason}
                     else:
@@ -1239,12 +1249,12 @@ def cmd_assign(svc: Services, a: argparse.Namespace) -> int:
                 problems.append("the given model or provider differs from the allocation for role " + arole)
             model, provider = alloc.model, alloc.provider
     try:
-        active = len(WorkerRegistry(svc.store(create=False)).list(WorkerStatus.ACTIVE + (WorkerStatus.LOST,)))
+        active = _occupancy(svc, WorkerRegistry(svc.store(create=False)), a.task, provider, model)
     except StoreError as e:
         active = None
         problems.append(f"worker registry unreadable ({e.__class__.__name__}): refusing to dispatch")
-    dispatch = (dispatch_routing.decide_worker_dispatch(provider=provider, model=model, active_workers=active,
-                                                        state_dir=cfg.state_directory(), base_env=svc.env)
+    dispatch = (dispatch_routing.decide_worker_dispatch(provider=provider, model=model, state_dir=cfg.state_directory(),
+                                                        base_env=svc.env, **active)
                 if active is not None else None)
     if dispatch is not None and not dispatch.allowed:
         problems.append(dispatch.reason)
@@ -1294,7 +1304,6 @@ def cmd_restart(svc: Services, a: argparse.Namespace) -> int:
     try:
         registry = WorkerRegistry(svc.store(create=False))
         w = registry.get(a.worker_id)
-        others = [x for x in registry.list(WorkerStatus.ACTIVE + (WorkerStatus.LOST,)) if x.worker_id != w.worker_id]
     except StoreError as e:
         _print(svc, {"ok": False, "problems": [f"cannot read worker {a.worker_id} ({e.__class__.__name__})"]}, a.json,
                f"refused: cannot read worker {a.worker_id} ({e.__class__.__name__})")
@@ -1310,8 +1319,8 @@ def cmd_restart(svc: Services, a: argparse.Namespace) -> int:
     not_before = parse_iso(w.next_restart_not_before)
     if not_before is not None and svc.clock() < not_before:
         problems.append(f"the backoff has not elapsed: restart not before {w.next_restart_not_before}")
-    gate = dispatch_routing.decide_worker_dispatch(provider=w.provider, model=w.model, active_workers=len(others),
-                                                   state_dir=cfg.state_directory(), base_env=svc.env)
+    gate = dispatch_routing.decide_worker_dispatch(provider=w.provider, model=w.model, state_dir=cfg.state_directory(), base_env=svc.env,
+                                                   **_occupancy(svc, registry, w.task_id, w.provider, w.model, w.worker_id))
     if not gate.allowed:
         problems.append(gate.reason)
     # A restart that cannot launch would still use up one step of the restart budget: check what launching needs.
