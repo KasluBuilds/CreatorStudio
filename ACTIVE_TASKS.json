@@ -104,87 +104,6 @@
       ],
       "owner": "claude:repository-coordinator",
       "owner_status": "ASSIGNED - Lukas authorized issue #44 (autonomous development supervisor) on 2026-11-18; built by wave w03-dev-supervisor; development-time infrastructure, not a video-production agent"
-    },
-    "edit_plan": {
-      "paths": [
-        "orchestrator/edit_plan/",
-        "orchestrator/tests/test_edit_plan.py"
-      ],
-      "owner": "claude:repository-coordinator",
-      "owner_status": "ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's mission of 2026-12-24, which authorizes implementing the missing roadmap subsystems; Lukas may reassign it"
-    },
-    "editor": {
-      "paths": [
-        "orchestrator/editor/",
-        "orchestrator/tests/test_editor.py"
-      ],
-      "owner": "claude:repository-coordinator",
-      "owner_status": "ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's mission of 2026-12-24, which authorizes implementing the missing roadmap subsystems; Lukas may reassign it"
-    },
-    "timeline_assembly": {
-      "paths": [
-        "orchestrator/timeline_assembly/",
-        "orchestrator/tests/test_timeline_assembly.py"
-      ],
-      "owner": "claude:repository-coordinator",
-      "owner_status": "ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's mission of 2026-12-24, which authorizes implementing the missing roadmap subsystems; Lukas may reassign it"
-    },
-    "local_render": {
-      "paths": [
-        "orchestrator/local_render/",
-        "orchestrator/tests/test_local_render.py"
-      ],
-      "owner": "claude:repository-coordinator",
-      "owner_status": "ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's mission of 2026-12-24, which authorizes implementing the missing roadmap subsystems; Lukas may reassign it"
-    },
-    "quality_control": {
-      "paths": [
-        "orchestrator/quality_control/",
-        "orchestrator/tests/test_quality_control.py"
-      ],
-      "owner": "claude:repository-coordinator",
-      "owner_status": "ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's mission of 2026-12-24, which authorizes implementing the missing roadmap subsystems; Lukas may reassign it"
-    },
-    "short_form": {
-      "paths": [
-        "orchestrator/short_form/",
-        "orchestrator/tests/test_short_form.py"
-      ],
-      "owner": "claude:repository-coordinator",
-      "owner_status": "ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's mission of 2026-12-24, which authorizes implementing the missing roadmap subsystems; Lukas may reassign it"
-    },
-    "transcription_engines": {
-      "paths": [
-        "orchestrator/transcription_engines/",
-        "orchestrator/tests/test_transcription_engines.py"
-      ],
-      "owner": "claude:repository-coordinator",
-      "owner_status": "ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's mission of 2026-12-24, which authorizes implementing the missing roadmap subsystems; Lukas may reassign it"
-    },
-    "research_providers": {
-      "paths": [
-        "orchestrator/research_providers/",
-        "orchestrator/tests/test_research_providers.py"
-      ],
-      "owner": "claude:repository-coordinator",
-      "owner_status": "ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's mission of 2026-12-24, which authorizes implementing the missing roadmap subsystems; Lukas may reassign it"
-    },
-    "asset_sources": {
-      "paths": [
-        "orchestrator/asset_sources/",
-        "orchestrator/tests/test_asset_sources.py"
-      ],
-      "owner": "claude:repository-coordinator",
-      "owner_status": "ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's mission of 2026-12-24, which authorizes implementing the missing roadmap subsystems; Lukas may reassign it"
-    },
-    "production": {
-      "paths": [
-        "orchestrator/production/",
-        "orchestrator/tests/test_production.py",
-        "orchestrator/tests/test_production_e2e.py"
-      ],
-      "owner": "claude:repository-coordinator",
-      "owner_status": "ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's mission of 2026-12-24, which authorizes implementing the missing roadmap subsystems; Lukas may reassign it"
     }
   },
   "shared_files": {
@@ -924,6 +843,21 @@
       "paths": [
         "orchestrator/asset_sources/",
         "orchestrator/tests/test_asset_sources.py"
+      ]
+    },
+    "AGR-PRD-02": {
+      "description": "Owner agreement for T-PRD-002: this task may edit only its owned paths; new package owner entries are added under independent review.",
+      "task_ids": [
+        "T-PRD-002"
+      ],
+      "paths": [
+        "ACTIVE_TASKS.json",
+        "PROJECT_STATUS.json",
+        "SESSION_HANDOFF.md",
+        "CHANGELOG.md",
+        "coordination/mission-2026-12-24/",
+        "AI_Creator_Studio_Documentation/ROADMAP.md",
+        "AI_Creator_Studio_Documentation/DECISIONS_AND_OPEN_QUESTIONS.md"
       ]
     }
   },
@@ -4288,8 +4222,8 @@
     },
     {
       "id": "T-PRD-001",
-      "title": "Production pipeline: orchestrator that runs a project from ingest to delivery, ownership entries, status and roadmap reconciliation",
-      "description": "New package orchestrator/production/: a resumable stage runner over creator_state that connects ingest, media analysis, transcription, Creative Director, editor, assets, plan validation, assembly (Resolve or local backend), review/QC loop, delivery, shorts and completion, with a CLI. Also the umbrella for tonight's packages: package_owners entries for the new packages (independent review required), PROJECT_STATUS.json and ROADMAP reconciliation, the mission record and the documentation of the pipeline.",
+      "title": "Production pipeline: orchestrator that runs a project from ingest to delivery",
+      "description": "New package orchestrator/production/: a resumable stage runner over creator_state that connects ingest, media analysis, transcription, Creative Director, editor, assets, plan validation, assembly (Resolve or local backend), review/QC loop, delivery, shorts and completion, with a CLI. Registry, status and mission records are a separate task.",
       "owner": "claude:repository-coordinator",
       "branch": "task/t-prd-001-production-pipeline",
       "worktree": "../CreatorStudio-worktrees/t-prd-001-production-pipeline",
@@ -4303,25 +4237,18 @@
         "orchestrator/production/",
         "orchestrator/tests/test_production.py",
         "orchestrator/tests/test_production_e2e.py",
-        "ACTIVE_TASKS.json",
-        "PROJECT_STATUS.json",
-        "SESSION_HANDOFF.md",
-        "CHANGELOG.md",
-        "coordination/mission-2026-12-24/",
-        "AI_Creator_Studio_Documentation/ROADMAP.md",
         "AI_Creator_Studio_Documentation/WORKFLOW.md",
         "AI_Creator_Studio_Documentation/TECHNICAL_ARCHITECTURE.md",
         "AI_Creator_Studio_Documentation/AGENTS.md",
         "AI_Creator_Studio_Documentation/PRODUCTION_PIPELINE.md",
-        "AI_Creator_Studio_Documentation/README.md",
-        "AI_Creator_Studio_Documentation/DECISIONS_AND_OPEN_QUESTIONS.md"
+        "AI_Creator_Studio_Documentation/README.md"
       ],
       "acceptance_criteria": [
         "One command runs a synthetic project through every stage of creator_state in order, each stage completing only with verified outputs, and a second run resumes instead of repeating completed work",
         "A failing or blocked stage stops the run with a recorded, specific reason; nothing is reported as done that was not done; an interrupted run resumes from the last completed stage",
         "The assembly backend is explicit (resolve or local); a local render is never reported as a Resolve timeline",
         "An end-to-end acceptance test drives real ffmpeg on generated media from ingest to a verified long-form file and vertical shorts, and checks that the originals are unchanged",
-        "PROJECT_STATUS.json, ROADMAP.md and the documentation match the code; M-LFE-03 is not marked implemented without its readiness evidence",
+        "The pipeline documentation matches the code",
         "Standard library plus the local ffmpeg/ffprobe only; every external process is run without a shell, with a timeout, and through an injectable runner",
         "Originals are only read; synthetic media only; no absolute user paths, secrets or media in tracked files",
         "README states what is implemented, what was observed with which command, and what is NOT TESTED; nothing is labelled VERIFIED",
@@ -4644,6 +4571,44 @@
       "lease": {
         "acquired": "2026-12-24T01:50:25+00:00",
         "expires": "2026-12-25T01:50:25+00:00"
+      }
+    },
+    {
+      "id": "T-PRD-002",
+      "title": "Mission records: package ownership entries, status and roadmap reconciliation, mission record",
+      "description": "Records only, no code: package_owners entries for the packages built in the 2026-12-24 mission (independent review required, protocol section 18 gate 3), PROJECT_STATUS.json, ROADMAP.md, decisions and changelog brought in line with what was merged, and the durable mission record.",
+      "owner": "claude:repository-coordinator",
+      "branch": "task/t-prd-002-mission-records",
+      "worktree": "../CreatorStudio-worktrees/t-prd-002-mission-records",
+      "status": "ACTIVE",
+      "depends_on": [],
+      "exclusive_resources": [],
+      "integration_agreements": [
+        "AGR-PRD-02"
+      ],
+      "owned_paths": [
+        "ACTIVE_TASKS.json",
+        "PROJECT_STATUS.json",
+        "SESSION_HANDOFF.md",
+        "CHANGELOG.md",
+        "coordination/mission-2026-12-24/",
+        "AI_Creator_Studio_Documentation/ROADMAP.md",
+        "AI_Creator_Studio_Documentation/DECISIONS_AND_OPEN_QUESTIONS.md"
+      ],
+      "acceptance_criteria": [
+        "Every new package directory has an owner entry that matches the owned paths of the task that builds it; no existing entry changes",
+        "PROJECT_STATUS.json and ROADMAP.md describe only merged and tested work; no milestone is set to VERIFIED and M-LFE-03 is not marked implemented without a Resolve timeline",
+        "The mission record lets a new session continue without the conversation",
+        "Independent review APPROVE bound to the diff hash; CI passes"
+      ],
+      "test_requirements": [
+        "cd orchestrator && python -B -I -m unittest discover -s tests -p test_governance.py",
+        "independent review of the exact diff"
+      ],
+      "integration_notes": "Split from the pipeline umbrella on 2026-12-24: the ownership entries must be on main before any new package can pass CI, so they cannot wait for the pipeline's own tests.",
+      "lease": {
+        "acquired": "2026-12-24T03:15:24+00:00",
+        "expires": "2026-12-25T03:15:24+00:00"
       }
     }
   ]
