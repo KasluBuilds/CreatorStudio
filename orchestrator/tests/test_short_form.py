@@ -20,6 +20,7 @@ from edit_plan import EditPlan, validate_plan
 from short_form import DEFAULT_PLATFORMS, REELS, SHORTS, TIKTOK, Limit, ShortsConfig, derive_shorts
 from short_form import captions as C
 from short_form import framing as FR
+from short_form import motion
 from short_form.selection import Entry, promotional_allowance, sentence_state
 from resolve_executor.timebase import parse_rate
 
@@ -633,6 +634,64 @@ class BadInput(unittest.TestCase):
     def test_brief_without_material(self):
         b = CreativeDirector().plan(Material.build([], creator_speakers=["creator"]))
         self.assertEqual(run(brief=b).problems[0].code, "BRIEF_UNUSABLE")
+
+
+class Motion(unittest.TestCase):
+    """The estimate of where the subject is, on drawn frames of 64 x 36."""
+    @staticmethod
+    def film(*places, still=(), camera=()):
+        """One second per entry: the columns around `place` (0..1) move, None = nothing moves."""
+        def decode(path, start_s, length_s, rows, timeout_s):
+            out, n = [], 0
+            for sec, where in enumerate(places):
+                for _ in range(motion.FPS):
+                    n += 1
+                    row = bytearray(60 if sec in camera and n % 2 else 120 for _ in range(motion.COLUMNS))
+                    for x in (where if isinstance(where, tuple) else (where,)):
+                        if x is not None:
+                            for c in range(max(0, int(x * 64) - 3), min(64, int(x * 64) + 3)):
+                                row[c] = 200 if n % 2 else 40
+                    out.append(bytes(row) * rows)
+            return b"".join(out)
+        return motion.subject_hints("x.mp4", 10.0, 10.0 + len(places), width=1920, height=1080, decode=decode)
+
+    def test_one_moving_person_is_found(self):
+        got = self.film(*[0.25] * 8)
+        self.assertEqual([(h["start_s"], h["end_s"], h["estimated"]) for h in got], [(10.0, 18.0, True)])
+        self.assertAlmostEqual(got[0]["x"], 0.25, delta=0.02)
+
+    def test_holding_still_and_one_odd_second_change_nothing(self):
+        self.assertEqual(len(self.film(0.7, 0.7, None, 0.7, 0.7, 0.1, 0.7, 0.7)), 1)
+
+    def test_a_change_of_place_gives_two_positions_without_a_gap(self):
+        a, b = self.film(*[0.2] * 5, *[0.8] * 5)
+        self.assertEqual((a["start_s"], a["end_s"], b["end_s"]), (10.0, b["start_s"], 20.0))
+        self.assertTrue(abs(a["x"] - 0.2) < 0.03 and abs(b["x"] - 0.8) < 0.03 and 14 <= a["end_s"] <= 16)
+
+    def test_no_answer_rather_than_a_guess(self):
+        self.assertEqual(self.film(*[None] * 6), [])
+        self.assertEqual(self.film(*[(0.1, 0.9)] * 6), [])
+        self.assertEqual(self.film(*[0.3] * 6, camera=range(6)), [])
+        self.assertEqual(self.film(0.3, None, None, None, None, None, None), [])
+        self.assertEqual(motion.subject_hints("missing.mp4", 0, 5, width=1920, height=1080), [])
+        self.assertEqual(motion.subject_hints("x.mp4", 5, 5, width=1920, height=1080), [])
+
+    def test_an_estimate_is_flagged(self):
+        for estimated in (True, False):
+            piece = FR.Piece(0, 100, (FR.Hint(0, 100, F(1, 4), F(1, 5), F(3, 10), estimated),))
+            f = FR.frame_piece(piece, (1920, 1080), (1080, 1920), max_travel=F(1, 10))
+            self.assertEqual("SUBJECT_ESTIMATED" in [c for c, _ in f.flags], estimated)
+            self.assertLess(f.visible[0], 0.2)
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg is not installed")
+    def test_a_real_file_with_noise(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "a.mp4"
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=gray:s=640x360:r=25:d=6,noise=alls=8:allf=t", "-f", "lavfi", "-i", "testsrc2=s=90x200:r=25:d=6", "-filter_complex",
+                            "[0][1]overlay=x='430+20*sin(4*t)':y=120", "-pix_fmt", "yuv420p", "-c:v", "libx264", "-preset", "ultrafast", str(path)], check=True, timeout=60)
+            got = motion.subject_hints(str(path), 1, 5, width=640, height=360)
+        self.assertEqual(len(got), 1)
+        self.assertAlmostEqual(got[0]["x"], 475 / 640, delta=0.05)
 
 
 @unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg is not installed")

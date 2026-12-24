@@ -211,7 +211,7 @@ def _hints(hints: Any, sources: Mapping[str, Source], cfg: ShortsConfig, problem
                 if not (0 <= x <= 1 and 0 < width <= 1 and 0 <= a < b):
                     raise ValueError("needs 0 <= x <= 1, 0 < width <= 1 and 0 <= start_s < end_s")
                 out.setdefault(sid, []).append(Hint(a, b, x, max(Fraction(0), x - width / 2),
-                                                    min(Fraction(1), x + width / 2)))
+                                                    min(Fraction(1), x + width / 2), h.get("estimated") is True))
             except BAD_INPUT as exc:
                 problems.append(Reason("HINT_INVALID", f"source {sid!r}, hint {n} ignored: {type(exc).__name__}: {exc}"))
     return out
