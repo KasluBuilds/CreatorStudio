@@ -512,6 +512,18 @@ class FullSnapshotTests(SnapshotCase):
         self.assertEqual(len(snap["workers"]), 2)
         self.assertIn("context_pressure", snap["workers"][0])
 
+    def test_the_worker_cycle_section_comes_from_the_state_directory(self):
+        self.registry()
+        self.assertEqual(self.full()["orchestration"]["data_state"], "unavailable")
+        from dev_supervisor.state_store import StateStore
+        StateStore(self.root / "state").write("orchestrate", {
+            "schema": 1, "mode": "simulated", "updated": NOW.isoformat(), "limits": {"workers": 2, "per_route": 2}, "last_success": None,
+            "queue": [{"task_id": "T-B", "priority": 0, "reasons": ["path conflict"]}], "recoveries": [], "reviews": [],
+            "tasks": {"T-A": {"task_id": "T-A", "stage": "REVIEW", "waiting": "review: asked"}}})
+        o = self.full()["orchestration"]
+        self.assertEqual((o["data_state"], o["queue"][0]["task_id"]), ("simulated", "T-B"))
+        self.assertEqual(o["waiting"], [{"task_id": "T-A", "stage": "REVIEW", "reason": "review: asked"}])
+
     def test_missing_state_dir_still_builds(self):
         snap = self.full(state_dir=self.root / "absent")
         self.assertFalse(snap["registry"]["present"])

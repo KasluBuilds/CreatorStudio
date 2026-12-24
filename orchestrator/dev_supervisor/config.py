@@ -59,6 +59,11 @@ Rules (IMPLEMENTED, tested offline):
   never launches Main itself). See ``MAIN_TERMINAL.md``. Do NOT add the attached-mode keys to a config that an older
   checkout still reads: older code refuses unknown keys.
 
+- ``max_workers`` (default 2, 1 to 4) and ``max_workers_per_route`` (default 2): how many workers may be assigned or live
+  at once, in total and on one provider route (T-DEV-079). The environment variables ``CREATORSTUDIO_MAX_WORKERS`` and
+  ``CREATORSTUDIO_MAX_WORKERS_PER_ROUTE`` win over the file; a value outside 1 to 4 is refused, never clamped. Older code
+  refuses these two keys like any unknown key, so use the variables while an older checkout still reads the file.
+
 The documented single launch command (run from ``orchestrator/`` in a terminal opened by the launcher of choice)::
 
     python -B -m dev_supervisor start --yes
@@ -69,7 +74,7 @@ import json
 import os
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Dict, Mapping, Optional
+from typing import Any, Dict, Mapping, Optional, Tuple
 
 from .state_store import (UnsafeStoreLocation, check_location, contains_secret, default_directory,
                           this_repository_root)
@@ -84,6 +89,10 @@ DEFAULT_THRESHOLDS = {"warn": 0.60, "prepare_handoff": 0.70, "compact": 0.80, "r
 DEFAULT_COMPACT_TOKENS = 400_000       # T-DEV-030 absolute cost guard (None disables); see CONTEXT_MANAGEMENT.md
 DEFAULT_COMPACT_FAILED_OBSERVATIONS = 6
 DEFAULT_OMNIROUTE = "http://localhost:20128"
+DEFAULT_MAX_WORKERS = 2
+HARD_MAX_WORKERS = 4                   # never raised by configuration
+ENV_MAX_WORKERS = "CREATORSTUDIO_MAX_WORKERS"
+ENV_MAX_WORKERS_PER_ROUTE = "CREATORSTUDIO_MAX_WORKERS_PER_ROUTE"
 
 
 class ConfigError(ValueError):
@@ -113,6 +122,8 @@ class Config:
     resolve_identity_config: Optional[str] = None
     poll_interval_s: float = 15.0
     worker_max_runtime_s: float = 4 * 3600.0
+    max_workers: int = DEFAULT_MAX_WORKERS
+    max_workers_per_route: int = DEFAULT_MAX_WORKERS
     auto_replace_main: bool = False
     exit_with_main: bool = True
     main_launch_mode: str = "console"        # "console" (new console window) or "attached" (Main terminal host)
@@ -145,6 +156,17 @@ class Config:
             raise ConfigError(f"no model configured for role {role!r}")
         return m
 
+    def worker_limits(self, env: Optional[Mapping[str, str]] = None) -> Tuple[int, int]:
+        """(workers in total, workers per provider route). Raises ``ConfigError`` on a value outside 1 to the hard maximum."""
+        env = os.environ if env is None else env
+        out = []
+        for name, var in (("max_workers", ENV_MAX_WORKERS), ("max_workers_per_route", ENV_MAX_WORKERS_PER_ROUTE)):
+            raw = str(env.get(var) or "").strip()
+            v = (int(raw) if raw.isascii() and raw.isdigit() else -1) if raw else getattr(self, name)
+            _check_worker_limit(var if raw else name, v)
+            out.append(v)
+        return out[0], out[1]
+
     def to_dict(self) -> Dict[str, Any]:
         d = asdict(self)
         d.pop("source", None)
@@ -152,6 +174,11 @@ class Config:
 
 
 _KEYS = {f for f in Config.__dataclass_fields__ if f != "source"}
+
+
+def _check_worker_limit(name: str, v: Any) -> None:
+    if isinstance(v, bool) or not isinstance(v, int) or not 1 <= v <= HARD_MAX_WORKERS:
+        raise ConfigError(f"{name} must be a whole number from 1 to {HARD_MAX_WORKERS}")
 
 
 def config_path(explicit: Optional[str] = None, env: Optional[Mapping[str, str]] = None) -> Path:
@@ -195,6 +222,8 @@ def validate(cfg: Config) -> None:
     k = cfg.compact_failed_observations
     if isinstance(k, bool) or not isinstance(k, int) or k < 1:
         raise ConfigError("compact_failed_observations must be a positive integer")
+    for name in ("max_workers", "max_workers_per_route"):
+        _check_worker_limit(name, getattr(cfg, name))
     if not isinstance(cfg.github_issue, int) or isinstance(cfg.github_issue, bool) or cfg.github_issue < 0:
         raise ConfigError("github_issue must be a non-negative integer")
     if cfg.github_repo and (cfg.github_repo.count("/") != 1 or any(c.isspace() for c in cfg.github_repo)):
@@ -280,6 +309,8 @@ def example() -> Dict[str, Any]:
         "resolve_identity_config": "<machine-local Resolve identity JSON, or omit>",
         "poll_interval_s": 15,
         "worker_max_runtime_s": 14400,
+        "max_workers": DEFAULT_MAX_WORKERS,
+        "max_workers_per_route": DEFAULT_MAX_WORKERS,
         "auto_replace_main": False,
         "exit_with_main": True,
         "main_launch_mode": "console",
