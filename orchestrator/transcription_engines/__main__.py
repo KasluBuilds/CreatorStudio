@@ -12,7 +12,7 @@ from media_analysis.transcription import Transcript, load_transcript, save_trans
 from .errors import EngineError
 from .evaluate import evaluate, format_table
 from .ffmpeg_whisper import FfmpegWhisperProvider, transcribe_wav
-from .subtitles import export_transcript, import_transcript
+from .subtitles import export_transcript, import_transcript, to_srt, to_vtt
 
 TRANSCRIPT_SUFFIX, RUN_SUFFIX = ".transcript.json", ".run.json"
 
@@ -25,6 +25,8 @@ def _media_id(args, path: Path) -> str:
 
 
 def _store(transcript: Transcript, out: Path, run: dict | None = None) -> None:
+    for render in (to_srt, to_vtt):                # a text these cannot hold must fail before anything is written
+        render(transcript)
     out.mkdir(parents=True, exist_ok=True)
     stem = out / transcript.transcript_id
     names = [Path(f"{stem}{s}") for s in (TRANSCRIPT_SUFFIX, RUN_SUFFIX, ".srt", ".vtt")]

@@ -27,6 +27,7 @@ from media_analysis.transcription import (ProviderCapabilities, Transcript, Tran
 from .chunking import Chunk, plan_chunks
 from .errors import EngineError
 from .process import Runner, default_runner
+from .subtitles import is_text
 
 ADAPTER_VERSION = "1"
 _GGML_MAGIC = 0x67676D6C
@@ -101,6 +102,8 @@ def parse_output(text: str) -> list[tuple[int, int, str]]:
             row = (int(m[1]), int(m[2]), m[3])
         if type(row[0]) is not int or type(row[1]) is not int or not isinstance(row[2], str):
             raise EngineError("ENGINE_BAD_OUTPUT", f"unexpected value types in output line {line[:80]!r}")
+        if not is_text(row[2]):
+            raise EngineError("ENGINE_BAD_OUTPUT", f"broken character in output line {line[:80]!r}")
         if row[0] < 0 or row[1] < row[0] or (rows and row[0] < rows[-1][0]):
             raise EngineError("ENGINE_BAD_OUTPUT", f"impossible times in output line {line[:80]!r}")
         rows.append(row)
@@ -208,6 +211,7 @@ class FfmpegWhisperProvider:
         if analysis.duration_s < 0.2:
             raise EngineError("AUDIO_TOO_SHORT", f"{analysis.duration_s:.3f} s of audio is too short to recognise")
         quiet = [(g.start_s, g.end_s) for g in analysis.gaps]
+        sound = [(r.start_s, r.end_s) for r in analysis.regions if r.state == "above_threshold"]
         segments: list[TranscriptSegment] = []
         warnings: list[dict] = []
         peak, chunk_rows = None, []
@@ -215,7 +219,7 @@ class FfmpegWhisperProvider:
         for chunk in chunks:
             found, notes, memory = self._run_chunk(request, chunk, language)
             segments += found
-            warnings += notes
+            warnings += notes + _without_text(chunk, found, sound)
             peak = max(filter(None, (peak, memory)), default=None)
             chunk_rows.append({"start_s": chunk.start_s, "end_s": chunk.end_s, "kind": chunk.kind,
                                "end_cut": chunk.end_cut, "segments": len(found)})
@@ -296,6 +300,21 @@ def _last_error(log: str) -> str:
     return re.sub(r"[A-Za-z]:[\\/][^'\"|]*[\\/]", "", text)[:300]
 
 
+def _without_text(chunk: Chunk, segments: list[TranscriptSegment], sound: list[tuple[float, float]]) -> list[dict]:
+    """Places where the recording is not quiet but nothing was written: speech may be missing from the transcript.
+    A chunk without any text always counts; between texts only 3 s of sound or more, as Whisper's times are not exact."""
+    edges = [chunk.start_s] + [t for s in segments for t in (s.start_s, s.end_s)] + [chunk.end_s]
+    minimum = 3.0 if segments else 0.2
+    out, reached = [], chunk.start_s
+    for a, b in zip(edges[::2], edges[1::2]):
+        a = reached = max(reached, a)
+        heard = [(max(a, x), min(b, y)) for x, y in sound if min(b, y) > max(a, x)]
+        if sum(y - x for x, y in heard) >= minimum:
+            out.append(_warning("SOUND_WITHOUT_TEXT", heard[0][0], heard[-1][1],
+                                "there is sound here but the engine wrote nothing: speech may be missing"))
+    return out
+
+
 def _suspicious(segments: list[TranscriptSegment], quiet: list[tuple[float, float]]) -> list[dict]:
     """Known Whisper faults that can be seen without knowing the truth."""
     out = []
@@ -325,6 +344,8 @@ def transcribe_wav(provider: FfmpegWhisperProvider, wav_path: str | Path, media_
     if not path.is_file():
         raise EngineError("AUDIO_MISSING", f"audio file {path.name!r} was not found")
     duration = _wav_duration(path)
+    if language is None and provider.language != "auto":
+        language = provider.language              # so that the provenance names it under "language" too
     return run_transcription(provider, TranscriptionRequest(MediaRef(media_id, str(path), duration_s=duration),
                                                             str(path), language, provider.settings()))
 

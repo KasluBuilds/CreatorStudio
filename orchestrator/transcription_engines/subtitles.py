@@ -12,6 +12,7 @@ import math
 import re
 import unicodedata
 from dataclasses import dataclass, field
+from html.entities import html5
 from pathlib import Path
 
 from media_analysis.models import MediaAnalysisError, Provenance
@@ -23,9 +24,17 @@ MAX_BYTES = 50 * 2**20
 END_SLACK_S = 0.5            # the same container rounding that media_analysis accepts
 FORMATS = {".srt": "srt", ".vtt": "vtt", ".json": "json"}
 _TIME = r"(?:(\d{1,4}):)?([0-5]\d):([0-5]\d)[%s](\d{3})"
-_SRT_TIMING = re.compile(rf"^\s*{_TIME % ',.'}\s*-->\s*{_TIME % ',.'}(?:\s.*)?$")
-_VTT_TIMING = re.compile(rf"^\s*{_TIME % '.'}\s*-->\s*{_TIME % '.'}(?:\s.*)?$")
+_SRT_TIMING = re.compile(rf"^\s*{_TIME % ',.'}\s*-->\s*{_TIME % ',.'}(\s.*)?$")
+_VTT_TIMING = re.compile(rf"^\s*{_TIME % '.'}\s*-->\s*{_TIME % '.'}(\s.*)?$")
+# All that may follow the times on their line. Anything else there would be spoken words, lost without a trace.
+_SRT_PLACE = re.compile(r"(?:\s+[XY][12]:\d+)*\s*")
+_VTT_PLACE = re.compile(r"(?:\s+(?:vertical|line|position|size|align|region):\S+)*\s*")
+# A timing line, also a damaged one, inside a text: the empty line in front of a new cue is missing.
+_TIMING_IN_TEXT = re.compile(r"\d\s*-->|-->\s*\d|:\d\d(?:[.,]\d+)?\s*[-–—]+>\s*\d+:\d\d"
+                             r"|:\d\d[.,]\d{3}\D{1,8}\d+:\d\d")
 _VTT_TAG = re.compile(r"</?(?:[cibuv]|ruby|rt|lang)(?:[.\s][^>]*)?>|<\d[\d:.]*>")
+_VTT_VOICE = re.compile(r"<v(?:\.[^\s>]*)?\s+([^>]+)>")
+_VTT_REFERENCE = re.compile(r"&(?:#\d{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});")
 _LANGUAGE = re.compile(r"^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$")
 
 
@@ -70,24 +79,50 @@ def _blocks(text: str) -> list[tuple[int, list[str]]]:
     return out
 
 
+def _decode_references(body: str, line: int, reading: _Reading) -> str:
+    """HTML character references (`&amp;`, `&#39;`), which WebVTT uses. Only complete ones that name a character."""
+    def one(m: re.Match) -> str:
+        ref = m[0]
+        char = html5.get(ref[1:]) if ref[1] != "#" else html.unescape(ref)
+        if not char or char == "\ufffd":
+            reading.warnings.append(f"line {line}: {ref} is not a known character and was kept as it is")
+            return ref
+        return char
+    return _VTT_REFERENCE.sub(one, body)
+
+
 def _read_captions(text: str, timing: re.Pattern, reading: _Reading) -> None:
     """The shared block shape of SRT and WebVTT: an optional id line, a timing line, then the text."""
     vtt = timing is _VTT_TIMING
+    number = None
     for line, block in _blocks(text):
         at = 0 if "-->" in block[0] else 1
         m = timing.match(block[at]) if len(block) > at else None
-        if not m or (at == 1 and not vtt and not block[0].strip().isdigit()):
+        if not m or (at == 1 and not vtt and not re.fullmatch(r"\s*[0-9]{1,9}\s*", block[0])):
             reading.errors.append(f"line {line}: no valid cue number and timing in {block[0][:60]!r}")
             continue
+        if not (_VTT_PLACE if vtt else _SRT_PLACE).fullmatch(m[9] or ""):
+            reading.errors.append(f"line {line + at}: unexpected text after the times: {m[9].strip()[:60]!r}")
+            continue
+        merged = next((n for n, l in enumerate(block[at + 1:], line + at + 1)
+                       if _TIMING_IN_TEXT.search(l) or (vtt and "-->" in l)), None)
+        if merged:
+            reading.errors.append(f"line {merged}: a timing line inside a text; the empty line before the cue is missing")
+            continue
+        if at == 1 and not vtt:
+            if number is not None and int(block[0]) != number + 1:
+                reading.warnings.append(f"line {line}: cue number {int(block[0])} follows {number}; a cue may be missing")
+            number = int(block[0])
         body = "\n".join(block[at + 1:])
         if vtt:
             plain = _VTT_TAG.sub("", body)
             if plain != body:
-                reading.warnings.append(f"line {line}: WebVTT markup removed")
-            body = re.sub(r"&(?:amp|lt|gt|nbsp|lrm|rlm);", lambda e: html.unescape(e[0]), plain)
+                names = ", ".join(v.strip() for v in _VTT_VOICE.findall(body))
+                reading.warnings.append(f"line {line}: WebVTT markup removed" + (f" (speaker: {names})" if names else ""))
+            body = _decode_references(plain, line, reading)
         elif re.search(r"</?[ibu]>|<font|\{\\", body):
             reading.warnings.append(f"line {line}: formatting marks are kept as part of the text")
-        reading.cues.append((f"line {line}", _seconds(m.groups()[:4]), _seconds(m.groups()[4:]), body, None))
+        reading.cues.append((f"line {line}", _seconds(m.groups()[:4]), _seconds(m.groups()[4:8]), body, None))
 
 
 def _read_vtt(text: str, reading: _Reading) -> None:
@@ -101,7 +136,7 @@ def _read_vtt(text: str, reading: _Reading) -> None:
         raise EngineError("IMPORT_MALFORMED", "a cue follows 'WEBVTT' without an empty line")
     lines[:header] = [""] * header
     for start, block in _blocks("\n".join(lines)):       # comments and styles are not speech; keep the line numbers
-        if re.match(r"^(?:NOTE|STYLE|REGION)(?:\s|$)", block[0]) and "-->" not in "".join(block[:2]):
+        if re.match(r"^(?:NOTE|STYLE|REGION)(?:\s|$)", block[0]) and "-->" not in "\n".join(block):
             lines[start - 1:start - 1 + len(block)] = [""] * len(block)
     _read_captions("\n".join(lines), _VTT_TIMING, reading)
 
@@ -116,9 +151,45 @@ def _number(value, scale: float = 1.0) -> float | None:
     return result if math.isfinite(result) else None
 
 
-def _read_json(text: str, reading: _Reading) -> None:
-    """Three shapes: whisper.cpp (`transcription`, offsets in ms), OpenAI whisper (`segments`, seconds) and the lines
-    of ffmpeg's whisper filter (`start`/`end` in ms)."""
+def _unit_scale(rows: list, duration_s: float | None, reading: _Reading) -> float:
+    """1000 for milliseconds, 1 for seconds. A bare list does not say which: ffmpeg's filter writes whole milliseconds,
+    other tools write seconds. Decided by evidence that a factor of 1000 cannot blur: fractions exclude milliseconds,
+    the length of the recording excludes times beyond it, and nobody says over 60 or under 0.1 characters a second."""
+    spans = [(_number(r.get("start")), _number(r.get("end")), len(r["text"].strip())) for r in rows
+             if isinstance(r, dict) and isinstance(r.get("text"), str)]
+    spans = [s for s in spans if s[0] is not None and s[1] is not None]
+    if not spans:
+        return 1.0                                     # nothing usable: every row is reported by the caller
+    covered, last = sum(b - a for a, b, _ in spans), max(b for _, b, _ in spans)
+    characters = sum(n for _, _, n in spans)
+    fits = []
+    for unit, scale in (("seconds", 1.0), ("milliseconds", 1000.0)):
+        if scale != 1.0 and any(v != int(v) for a, b, _ in spans for v in (a, b)):
+            continue
+        if duration_s is not None and last / scale > duration_s + END_SLACK_S:
+            continue
+        if covered > 0 and 0.1 <= characters * scale / covered <= 60:
+            fits.append((unit, scale))
+    if len(fits) != 1:
+        raise EngineError("IMPORT_AMBIGUOUS_UNIT", "this list does not say whether its times are seconds or milliseconds, "
+                          "and they fit neither the amount of text nor the recording clearly; put it into "
+                          '{"segments": [...]} with times in seconds')
+    reading.warnings.append(f"the times were read as {fits[0][0]} (concluded from the text and the times, not stated)")
+    return fits[0][1]
+
+
+def _joined(parts) -> str:
+    return "".join("".join(parts).split())
+
+
+def is_text(value: str) -> bool:
+    """False for half of a surrogate pair, which JSON can carry but no UTF-8 file can hold."""
+    return not any("\ud800" <= c <= "\udfff" for c in value)
+
+
+def _read_json(text: str, reading: _Reading, duration_s: float | None) -> None:
+    """Three shapes: whisper.cpp (`transcription`, offsets in ms), OpenAI whisper (`segments`, seconds) and a bare list
+    or lines of segments (ffmpeg's whisper filter and others), whose unit has to be concluded."""
     lines = [l for l in text.split("\n") if l.strip()]
     try:
         try:
@@ -130,7 +201,7 @@ def _read_json(text: str, reading: _Reading) -> None:
     if isinstance(data, dict) and "start" in data and "text" in data:
         data = [data]
     if isinstance(data, list) and data:
-        rows, scale, times = data, 1000.0, lambda r: (r.get("start"), r.get("end"))
+        rows, scale, times = data, _unit_scale(data, duration_s, reading), lambda r: (r.get("start"), r.get("end"))
     elif isinstance(data, dict) and isinstance(data.get("transcription"), list):
         rows, scale = data["transcription"], 1000.0
 
@@ -152,6 +223,9 @@ def _read_json(text: str, reading: _Reading) -> None:
         if not isinstance(row, dict) or not isinstance(row.get("text"), str):
             reading.errors.append(f"{label}: no text")
             continue
+        if not is_text(row["text"]):
+            reading.errors.append(f"{label}: the text contains a broken character (half of a surrogate pair)")
+            continue
         start, end = (_number(v, scale) for v in times(row))
         if start is None or end is None:
             reading.errors.append(f"{label}: no usable start and end time")
@@ -161,6 +235,8 @@ def _read_json(text: str, reading: _Reading) -> None:
             try:
                 words = tuple(Word(w["word"], w["start"], w["end"], w.get("probability")) for w in row["words"])
                 TranscriptSegment("check", start, end, row["text"], words=words)
+                if _joined(w.text for w in words) != _joined(row["text"]):
+                    raise MediaAnalysisError("the words are not the words of the segment")
             except (MediaAnalysisError, KeyError, TypeError, AttributeError, OverflowError):
                 words = None
                 reading.warnings.append(f"{label}: unusable word times were dropped")
@@ -194,7 +270,7 @@ def import_transcript(path: str | Path, media_id: str, duration_s: float | None 
     elif fmt == "vtt":
         _read_vtt(text, reading)
     else:
-        _read_json(text, reading)
+        _read_json(text, reading, duration_s)
 
     kept, previous = [], None
     for label, start, end, body, words in reading.cues:
@@ -248,6 +324,9 @@ def _exportable(s: TranscriptSegment) -> str:
 
 
 def to_srt(transcript: Transcript) -> str:
+    for s in transcript.segments:
+        if _TIMING_IN_TEXT.search(s.text):
+            raise EngineError("EXPORT_TEXT", f"the text at {s.start_s:g} s looks like a timing line, which SRT cannot hold")
     return "\n".join(f"{n}\n{_stamp(s.start_s, ',')} --> {_stamp(s.end_s, ',')}\n{_exportable(s)}\n"
                      for n, s in enumerate(transcript.segments, 1))
 
