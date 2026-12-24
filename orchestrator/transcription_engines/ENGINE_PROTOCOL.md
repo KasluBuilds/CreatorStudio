@@ -23,8 +23,9 @@ A JSON file on the user's computer. It is not committed (it holds local paths).
  "capabilities_timeout_s": 60}
 ```
 
-`options` go to the engine unchanged and into the provenance of every transcript, so they must not hold credentials (names
-such as `token` or `key` are refused). An engine that needs a credential reads it from its own configuration.
+`options` go to the engine unchanged and into the provenance of every transcript, so they must not hold credentials, logins or
+local paths. Names such as `token`, `auth` or `user`, absolute paths and addresses with a login are refused. Name a model
+(`"model": "large"`), do not give its path; paths belong in `command` or in the engine's own configuration.
 
 ## Call 1: `<command> capabilities`
 
@@ -34,10 +35,11 @@ such as `token` or `key` are refused). An engine that needs a credential reads i
 ```
 
 - `version` must change whenever the same audio could give other words: engine, model and decoding settings. It decides
-  whether an existing transcript is used again.
-- When it cannot run: `"available": false` and a `reason` a person can act on. Answer quickly and do not load the model.
+  whether an existing transcript is used again. It is stored, so no local path in it.
+- When it cannot run: `"available": false` and a `reason` a person can act on; nothing else is needed then. Answer quickly and do not load the model.
 - `languages`: tags as `hr`, `en`, `hr-HR`; `"*"` for any. List a variety only if it is really supported.
-- `"synthetic": true` is required from a stand-in; its transcripts are marked as not real.
+- `"synthetic": true` is required from a stand-in; its transcripts are marked as not real. Unknown fields are refused, so a
+  misspelled one cannot pass for a real engine.
 
 ## Call 2: `<command> transcribe --request <file>`
 
@@ -62,13 +64,13 @@ should detect it. The answer:
 | Field of a segment | Rule |
 |---|---|
 | `start_s`, `end_s`, `text` | required; seconds from the start of the audio, 0 <= start < end; segments in time order |
-| `words` | only if `word_timestamps` was announced; joined they must be exactly the text, in order, inside the segment |
+| `words` | only if `word_timestamps` was announced; joined with single spaces they must be the text, in order, inside the segment |
 | `language`, `variety`, `language_confidence`, `language_spans` | what the engine itself found. `language_spans`: `{"start_char", "end_char", "language"}` for mixed speech |
 | `confidence` | the engine's own value from 0 to 1. Leave it out rather than invent one |
 | `speaker_id` | only if `speaker_labels` was announced; a stable label such as `S1`, never a guessed name |
 
-Times past the end of the audio by up to 0.25 s are cut to the end; anything later is refused. Unknown fields are refused,
-so a misspelled one is noticed. **Write what was said**: no corrected grammar, no removed fillers or repeats, no translation.
+Times past the end of the audio by up to 0.25 s are cut to the end; anything later is refused. Unknown fields are refused
+everywhere, so a misspelled one is noticed. A segment that covers the time of the one before it is reported as `REPEATED_SEGMENT`. **Write what was said**: no corrected grammar, no removed fillers or repeats, no translation.
 The editor cuts by these words and captions quote them.
 
 Best for editing: word times, segments of one sentence or phrase, and pauses left between segments, not swallowed by them.
@@ -82,7 +84,7 @@ Print this and end with any exit code. Everything else for people (progress, log
 ```
 
 `code` is capital letters, digits and `_`. CreatorStudio adds: `ENGINE_FILE_MISSING`, `ENGINE_FILE_INVALID`,
-`ENGINE_NOT_STARTED`, `ENGINE_TIMEOUT` (the program is stopped), `ENGINE_FAILED`, `ENGINE_ANSWER_INVALID`,
+`ENGINE_NOT_STARTED`, `ENGINE_TIMEOUT` (the program and everything it started are stopped), `ENGINE_FAILED`, `ENGINE_ANSWER_INVALID`,
 `ENGINE_PROTOCOL_MISMATCH`, `ENGINE_VERSION_CHANGED`, `ENGINE_UNAVAILABLE`, `EMPTY_OUTPUT`.
 
 ## Trying an engine

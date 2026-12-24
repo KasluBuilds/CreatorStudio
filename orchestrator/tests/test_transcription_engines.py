@@ -10,6 +10,7 @@ import shutil
 import struct
 import sys
 import tempfile
+import time
 import unittest
 import wave
 from array import array
@@ -632,7 +633,7 @@ class TestExternalEngine(TempCase):
         word = {"text": "Kaj je to, šećer?", "start_s": 0.5, "end_s": 1.5}
         cases = [row(end_s=9.0), row(start_s=1.5), row(start_s=-1), row(text=" "), row(text=None), row(confidence=1.4), row(confidence="high"),
                  row(speaker="S1"), row(words=[{**word, "text": "Što je to?"}]), row(words=[{**word, "end_s": 1.9}]), row(words=[{"text": "Kaj"}]),
-                 row(words=5), row(speaker_id=""), row(language_spans=[{"start_char": 3, "end_char": 1, "language": "hr"}]), ["text"],
+                 row(words=5), row(words=[{**ROW["words"][0], "confidance": 1}, *ROW["words"][1:]]), row(words=[{**word, "text": "Kaj je to,šećer?"}]), row(speaker_id=""), row(language_spans=[{"start_char": 3, "end_char": 1, "language": "hr"}]), ["text"],
                  [{**ROW, "start_s": 1.0, "words": None}, {**ROW, "words": None}]]
         wav = self.wav()
 
@@ -645,6 +646,32 @@ class TestExternalEngine(TempCase):
             with self.subTest(segments=str(segments)[:90]):
                 refused(segments)
         self.assertCode("EMPTY_OUTPUT", transcribe_wav, self.engine(segments=[]), wav, "m1")
+
+    def test_a_stand_in_cannot_pass_as_a_real_engine(self):
+        for caps in ({"synthetic": "true"}, {"synthetic": 1}, {"syntetic": True}):
+            with self.subTest(caps=caps):
+                self.assertIn("ENGINE_ANSWER_INVALID", self.engine(caps).capabilities().reason)
+
+    def test_no_path_or_login_reaches_a_transcript(self):
+        for value in ("C:/Users/somebody/hr.bin", "C:\\models\\hr.bin", "\\\\server\\x", "/home/somebody/hr.bin", "~/hr.bin", "https://u:pw" + "@host",
+                      "Bearer " + "abc123"):
+            with self.subTest(value=value):
+                self.assertCode("ENGINE_FILE_INVALID", self.engine, options={"model": value})
+                self.assertIn("ENGINE_ANSWER_INVALID", self.engine({"version": "1+" + value}).capabilities().reason)
+        for name in ("auth", "passwd", "user_name", "api_key"):
+            self.assertCode("ENGINE_FILE_INVALID", self.engine, options={name: "x"})
+        self.engine({"version": "2.1/hr"}, options={"model": "large/v3", "ratio": "1:2", "url": "https://localhost:8000/x"})
+        p = self.engine(answer={"version": "1.0+m1", "segments": [ROW, {**ROW, "words": None}], "warnings": [
+            {"code": "X", "message": "see C:/Users/somebody/log.txt", "start_s": 1, "more": "y"}]})
+        transcribe_wav(p, self.wav(), "m1")
+        self.assertEqual([w["code"] for w in p.last_run["warnings"]], ["X", "REPEATED_SEGMENT"])
+        self.assertNotIn("somebody", json.dumps(p.last_run))
+
+    def test_a_helper_of_the_engine_does_not_outlive_the_timeout(self):
+        script = self.file("parent.py", "import subprocess, sys, time\nsubprocess.Popen([sys.executable, '-c', 'import time; time.sleep(25)'])\ntime.sleep(25)")
+        started = time.monotonic()
+        self.assertCode("ENGINE_TIMEOUT", default_runner, [sys.executable, "-I", str(script)], 1.5)
+        self.assertLess(time.monotonic() - started, 12)
 
     def test_a_little_past_the_end_is_cut(self):
         t = transcribe_wav(self.engine(segments=[{**ROW, "end_s": 2.2, "words": None}]), self.wav(), "m1")
@@ -661,7 +688,7 @@ class TestExternalEngine(TempCase):
                 self.assertCode(code, transcribe_wav, self.engine(**kw), wav, "m1")
 
     def test_an_engine_that_cannot_run_says_why(self):
-        self.assertIn("model not installed", self.engine({"available": False, "reason": "model not installed"}).capabilities().reason)
+        self.assertIn("model not installed", self.engine({"available": False, "reason": "model not installed", "version": None}).capabilities().reason)
         self.assertIn("ENGINE_ANSWER_INVALID", self.engine({"version": ""}).capabilities().reason)
         gone = self.file("gone.json", json.dumps({"protocol": "creatorstudio-transcription/1", "name": "gone", "command": [str(self.dir / "no.exe")]}))
         p = ExternalProvider(load_engine_file(gone))
