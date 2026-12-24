@@ -104,6 +104,87 @@
       ],
       "owner": "claude:repository-coordinator",
       "owner_status": "ASSIGNED - Lukas authorized issue #44 (autonomous development supervisor) on 2026-11-18; built by wave w03-dev-supervisor; development-time infrastructure, not a video-production agent"
+    },
+    "edit_plan": {
+      "paths": [
+        "orchestrator/edit_plan/",
+        "orchestrator/tests/test_edit_plan.py"
+      ],
+      "owner": "claude:repository-coordinator",
+      "owner_status": "ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's mission of 2026-12-24, which authorizes implementing the missing roadmap subsystems; Lukas may reassign it"
+    },
+    "editor": {
+      "paths": [
+        "orchestrator/editor/",
+        "orchestrator/tests/test_editor.py"
+      ],
+      "owner": "claude:repository-coordinator",
+      "owner_status": "ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's mission of 2026-12-24, which authorizes implementing the missing roadmap subsystems; Lukas may reassign it"
+    },
+    "timeline_assembly": {
+      "paths": [
+        "orchestrator/timeline_assembly/",
+        "orchestrator/tests/test_timeline_assembly.py"
+      ],
+      "owner": "claude:repository-coordinator",
+      "owner_status": "ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's mission of 2026-12-24, which authorizes implementing the missing roadmap subsystems; Lukas may reassign it"
+    },
+    "local_render": {
+      "paths": [
+        "orchestrator/local_render/",
+        "orchestrator/tests/test_local_render.py"
+      ],
+      "owner": "claude:repository-coordinator",
+      "owner_status": "ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's mission of 2026-12-24, which authorizes implementing the missing roadmap subsystems; Lukas may reassign it"
+    },
+    "quality_control": {
+      "paths": [
+        "orchestrator/quality_control/",
+        "orchestrator/tests/test_quality_control.py"
+      ],
+      "owner": "claude:repository-coordinator",
+      "owner_status": "ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's mission of 2026-12-24, which authorizes implementing the missing roadmap subsystems; Lukas may reassign it"
+    },
+    "short_form": {
+      "paths": [
+        "orchestrator/short_form/",
+        "orchestrator/tests/test_short_form.py"
+      ],
+      "owner": "claude:repository-coordinator",
+      "owner_status": "ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's mission of 2026-12-24, which authorizes implementing the missing roadmap subsystems; Lukas may reassign it"
+    },
+    "transcription_engines": {
+      "paths": [
+        "orchestrator/transcription_engines/",
+        "orchestrator/tests/test_transcription_engines.py"
+      ],
+      "owner": "claude:repository-coordinator",
+      "owner_status": "ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's mission of 2026-12-24, which authorizes implementing the missing roadmap subsystems; Lukas may reassign it"
+    },
+    "research_providers": {
+      "paths": [
+        "orchestrator/research_providers/",
+        "orchestrator/tests/test_research_providers.py"
+      ],
+      "owner": "claude:repository-coordinator",
+      "owner_status": "ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's mission of 2026-12-24, which authorizes implementing the missing roadmap subsystems; Lukas may reassign it"
+    },
+    "asset_sources": {
+      "paths": [
+        "orchestrator/asset_sources/",
+        "orchestrator/tests/test_asset_sources.py"
+      ],
+      "owner": "claude:repository-coordinator",
+      "owner_status": "ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's mission of 2026-12-24, which authorizes implementing the missing roadmap subsystems; Lukas may reassign it"
+    },
+    "production": {
+      "paths": [
+        "orchestrator/production/",
+        "orchestrator/tests/test_production.py",
+        "orchestrator/tests/test_production_e2e.py"
+      ],
+      "owner": "claude:repository-coordinator",
+      "owner_status": "ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's mission of 2026-12-24, which authorizes implementing the missing roadmap subsystems; Lukas may reassign it"
     }
   },
   "shared_files": {
@@ -740,6 +821,125 @@
       "paths": [
         "orchestrator/dev_supervisor/WORKER_GATEWAY.md"
       ]
+    },
+    "AGR-PRD-01": {
+      "description": "Owner agreement for T-PRD-001: this task may create and edit only its owned paths; package owner entries for new packages are added by the production pipeline umbrella task under independent review.",
+      "task_ids": [
+        "T-PRD-001"
+      ],
+      "paths": [
+        "orchestrator/production/",
+        "orchestrator/tests/test_production.py",
+        "orchestrator/tests/test_production_e2e.py",
+        "ACTIVE_TASKS.json",
+        "PROJECT_STATUS.json",
+        "SESSION_HANDOFF.md",
+        "CHANGELOG.md",
+        "coordination/mission-2026-12-24/",
+        "AI_Creator_Studio_Documentation/ROADMAP.md",
+        "AI_Creator_Studio_Documentation/WORKFLOW.md",
+        "AI_Creator_Studio_Documentation/TECHNICAL_ARCHITECTURE.md",
+        "AI_Creator_Studio_Documentation/AGENTS.md",
+        "AI_Creator_Studio_Documentation/PRODUCTION_PIPELINE.md",
+        "AI_Creator_Studio_Documentation/README.md",
+        "AI_Creator_Studio_Documentation/DECISIONS_AND_OPEN_QUESTIONS.md"
+      ]
+    },
+    "AGR-EDT-03": {
+      "description": "Owner agreement for T-EDT-003: this task may create and edit only its owned paths; package owner entries for new packages are added by the production pipeline umbrella task under independent review.",
+      "task_ids": [
+        "T-EDT-003"
+      ],
+      "paths": [
+        "orchestrator/editor/",
+        "orchestrator/tests/test_editor.py"
+      ]
+    },
+    "AGR-ASM-01": {
+      "description": "Owner agreement for T-ASM-001: this task may create and edit only its owned paths; package owner entries for new packages are added by the production pipeline umbrella task under independent review.",
+      "task_ids": [
+        "T-ASM-001"
+      ],
+      "paths": [
+        "orchestrator/timeline_assembly/",
+        "orchestrator/tests/test_timeline_assembly.py"
+      ]
+    },
+    "AGR-REN-01": {
+      "description": "Owner agreement for T-REN-001: this task may create and edit only its owned paths; package owner entries for new packages are added by the production pipeline umbrella task under independent review.",
+      "task_ids": [
+        "T-REN-001"
+      ],
+      "paths": [
+        "orchestrator/local_render/",
+        "orchestrator/tests/test_local_render.py"
+      ]
+    },
+    "AGR-QC-01": {
+      "description": "Owner agreement for T-QC-001: this task may create and edit only its owned paths; package owner entries for new packages are added by the production pipeline umbrella task under independent review.",
+      "task_ids": [
+        "T-QC-001"
+      ],
+      "paths": [
+        "orchestrator/quality_control/",
+        "orchestrator/tests/test_quality_control.py",
+        "AI_Creator_Studio_Documentation/QUALITY_CONTROL.md"
+      ]
+    },
+    "AGR-SFE-01": {
+      "description": "Owner agreement for T-SFE-001: this task may create and edit only its owned paths; package owner entries for new packages are added by the production pipeline umbrella task under independent review.",
+      "task_ids": [
+        "T-SFE-001"
+      ],
+      "paths": [
+        "orchestrator/short_form/",
+        "orchestrator/tests/test_short_form.py"
+      ]
+    },
+    "AGR-TRN-01": {
+      "description": "Owner agreement for T-TRN-001: this task may create and edit only its owned paths; package owner entries for new packages are added by the production pipeline umbrella task under independent review.",
+      "task_ids": [
+        "T-TRN-001"
+      ],
+      "paths": [
+        "orchestrator/transcription_engines/",
+        "orchestrator/tests/test_transcription_engines.py"
+      ]
+    },
+    "AGR-RSR-02": {
+      "description": "Owner agreement for T-RSR-002: this task may create and edit only its owned paths; package owner entries for new packages are added by the production pipeline umbrella task under independent review.",
+      "task_ids": [
+        "T-RSR-002"
+      ],
+      "paths": [
+        "orchestrator/research_providers/",
+        "orchestrator/tests/test_research_providers.py"
+      ]
+    },
+    "AGR-AST-05": {
+      "description": "Owner agreement for T-AST-005: this task may create and edit only its owned paths; package owner entries for new packages are added by the production pipeline umbrella task under independent review.",
+      "task_ids": [
+        "T-AST-005"
+      ],
+      "paths": [
+        "orchestrator/asset_sources/",
+        "orchestrator/tests/test_asset_sources.py"
+      ]
+    },
+    "AGR-PRD-02": {
+      "description": "Owner agreement for T-PRD-002: this task may edit only its owned paths; new package owner entries are added under independent review.",
+      "task_ids": [
+        "T-PRD-002"
+      ],
+      "paths": [
+        "ACTIVE_TASKS.json",
+        "PROJECT_STATUS.json",
+        "SESSION_HANDOFF.md",
+        "CHANGELOG.md",
+        "coordination/mission-2026-12-24/",
+        "AI_Creator_Studio_Documentation/ROADMAP.md",
+        "AI_Creator_Studio_Documentation/DECISIONS_AND_OPEN_QUESTIONS.md"
+      ]
     }
   },
   "tasks": [
@@ -1284,11 +1484,12 @@
       "owner": "claude:repository-coordinator",
       "branch": "task/t-rsv-002",
       "worktree": "../CreatorStudio-worktrees/t-rsv-002",
-      "status": "ACTIVE",
+      "status": "RELEASED",
       "depends_on": [],
       "lease": {
         "acquired": "2026-11-20T16:00:00+00:00",
-        "expires": "2026-11-22T16:00:00+00:00"
+        "expires": "2026-11-22T16:00:00+00:00",
+        "released": "2026-12-24T01:50:05+00:00"
       },
       "exclusive_resources": [
         "resolve"
@@ -1325,7 +1526,7 @@
         "cd orchestrator && python -B -m governance scope --base origin/main",
         "python -B dashboard/tracker_check.py --against origin/main"
       ],
-      "integration_notes": "Assigned directly by Lukas in session 2026-11-17, who also authorized this session to open and merge its own pull requests after technical self-review once every required check passes (no ChatGPT or human code review is claimed). Holds the exclusive resource 'resolve' for live tests on a disposable project only. Synthetic media only; never MVI_0879.MOV or any real footage. Overlap on the four shared registry files is covered by AGR-GOV-REGISTRY-01, extended to this task; only this task's own records are edited. Does not touch tools/, launchers, .mcp.json or the bridge configuration. TAKEOVER 2026-11-20: Lukas decided in session on 2026-11-20 that Main (claude:repository-coordinator, the dev_supervisor Repository Coordinator) takes over this expired task from claude:resolve-stream (lease expired 2026-11-18T22:17Z; the old local worktree had no uncommitted work). Main continues on the same branch by adding commits only (no force-push, the previous history is kept), merged main into it, and from now on integrates through dev_supervisor.integrate with an independent reviewer worker and all 8 gates; the earlier self-merge authorization of the previous session is not used. Live Resolve tests need the bridge started by Lukas and a disposable fixture project; until then live evidence stays NOT TESTED."
+      "integration_notes": "Assigned directly by Lukas in session 2026-11-17, who also authorized this session to open and merge its own pull requests after technical self-review once every required check passes (no ChatGPT or human code review is claimed). Holds the exclusive resource 'resolve' for live tests on a disposable project only. Synthetic media only; never MVI_0879.MOV or any real footage. Overlap on the four shared registry files is covered by AGR-GOV-REGISTRY-01, extended to this task; only this task's own records are edited. Does not touch tools/, launchers, .mcp.json or the bridge configuration. TAKEOVER 2026-11-20: Lukas decided in session on 2026-11-20 that Main (claude:repository-coordinator, the dev_supervisor Repository Coordinator) takes over this expired task from claude:resolve-stream (lease expired 2026-11-18T22:17Z; the old local worktree had no uncommitted work). Main continues on the same branch by adding commits only (no force-push, the previous history is kept), merged main into it, and from now on integrates through dev_supervisor.integrate with an independent reviewer worker and all 8 gates; the earlier self-merge authorization of the previous session is not used. Live Resolve tests need the bridge started by Lukas and a disposable fixture project; until then live evidence stays NOT TESTED. RELEASED 2026-12-24 by its owner (Main): the implementation and the offline takeover review are merged on main; the lease expired on 2026-11-22. Left open and NOT TESTED live: Resolve-reported render failures, a bridge restart in the middle of a mutation and 30/50/59.94/60 fps timelines, all of which need the bridge started inside Resolve. M-RSV-02 stays implemented, not VERIFIED."
     },
     {
       "id": "T-DEV-001",
@@ -4098,6 +4299,397 @@
         "acquired": "2026-11-25T17:32:29+00:00",
         "expires": "2026-11-26T17:32:29+00:00",
         "released": "2026-11-25T17:44:13+00:00"
+      }
+    },
+    {
+      "id": "T-PRD-001",
+      "title": "Production pipeline: orchestrator that runs a project from ingest to delivery",
+      "description": "New package orchestrator/production/: a resumable stage runner over creator_state that connects ingest, media analysis, transcription, Creative Director, editor, assets, plan validation, assembly (Resolve or local backend), review/QC loop, delivery, shorts and completion, with a CLI. Registry, status and mission records are a separate task.",
+      "owner": "claude:repository-coordinator",
+      "branch": "task/t-prd-001-production-pipeline",
+      "worktree": "../CreatorStudio-worktrees/t-prd-001-production-pipeline",
+      "status": "ACTIVE",
+      "depends_on": [],
+      "exclusive_resources": [],
+      "integration_agreements": [
+        "AGR-PRD-01"
+      ],
+      "owned_paths": [
+        "orchestrator/production/",
+        "orchestrator/tests/test_production.py",
+        "orchestrator/tests/test_production_e2e.py",
+        "AI_Creator_Studio_Documentation/WORKFLOW.md",
+        "AI_Creator_Studio_Documentation/TECHNICAL_ARCHITECTURE.md",
+        "AI_Creator_Studio_Documentation/AGENTS.md",
+        "AI_Creator_Studio_Documentation/PRODUCTION_PIPELINE.md",
+        "AI_Creator_Studio_Documentation/README.md"
+      ],
+      "acceptance_criteria": [
+        "One command runs a synthetic project through every stage of creator_state in order, each stage completing only with verified outputs, and a second run resumes instead of repeating completed work",
+        "A failing or blocked stage stops the run with a recorded, specific reason; nothing is reported as done that was not done; an interrupted run resumes from the last completed stage",
+        "The assembly backend is explicit (resolve or local); a local render is never reported as a Resolve timeline",
+        "An end-to-end acceptance test drives real ffmpeg on generated media from ingest to a verified long-form file and vertical shorts, and checks that the originals are unchanged",
+        "The pipeline documentation matches the code",
+        "Standard library plus the local ffmpeg/ffprobe only; every external process is run without a shell, with a timeout, and through an injectable runner",
+        "Originals are only read; synthetic media only; no absolute user paths, secrets or media in tracked files",
+        "README states what is implemented, what was observed with which command, and what is NOT TESTED; nothing is labelled VERIFIED",
+        "Independent review APPROVE bound to the diff hash; CI passes"
+      ],
+      "test_requirements": [
+        "cd orchestrator && python -B -I -m unittest discover -s tests -p test_production.py",
+        "cd orchestrator && python -B -I -m unittest discover -s tests -p test_production_e2e.py",
+        "cd orchestrator && python -B -I -m unittest discover -s tests -p test_governance.py",
+        "independent review of the exact diff"
+      ],
+      "integration_notes": "Claimed 2026-12-24 under Lukas's overnight autonomous development mission (implement missing roadmap subsystems, delegate to subagents, merge through the gates).",
+      "lease": {
+        "acquired": "2026-12-24T01:50:07+00:00",
+        "expires": "2026-12-25T01:50:07+00:00"
+      }
+    },
+    {
+      "id": "T-EDT-003",
+      "title": "Editor Agent: pacing, repeats, protected pauses, captions and B-roll placement over the edit plan",
+      "description": "New package orchestrator/editor/: turns a story brief, transcript, audio measurements and rights-cleared assets into a reasoned edit plan. Tightens dead air with protection for meaningful pauses, proposes removal of exact repeated takes and false starts, places B-roll, music and title cards, and records a reason for every decision.",
+      "owner": "claude:repository-coordinator",
+      "branch": "task/t-edt-003-editor",
+      "worktree": "../CreatorStudio-worktrees/t-edt-003-editor",
+      "status": "ACTIVE",
+      "depends_on": [
+        "T-EDT-001"
+      ],
+      "exclusive_resources": [],
+      "integration_agreements": [
+        "AGR-EDT-03"
+      ],
+      "owned_paths": [
+        "orchestrator/editor/",
+        "orchestrator/tests/test_editor.py"
+      ],
+      "acceptance_criteria": [
+        "Dead air inside a chosen range is tightened to a configurable handle; pauses next to jokes, reveals, reactions, or marked preserve in the brief are never cut, and every kept or cut pause has a recorded reason",
+        "Repeated takes and false starts are only cut when the text match and the timing rule both hold; otherwise they are listed as suggestions; the spoken words are never altered or reordered inside a sentence",
+        "Only rights-cleared assets can be placed; an uncleared asset is refused with a reason; B-roll never covers a moment the brief marks as on-camera",
+        "Output is a valid edit_plan document plus a machine-readable decision log, deterministic for the same input",
+        "Standard library plus the local ffmpeg/ffprobe only; every external process is run without a shell, with a timeout, and through an injectable runner",
+        "Originals are only read; synthetic media only; no absolute user paths, secrets or media in tracked files",
+        "README states what is implemented, what was observed with which command, and what is NOT TESTED; nothing is labelled VERIFIED",
+        "Independent review APPROVE bound to the diff hash; CI passes"
+      ],
+      "test_requirements": [
+        "cd orchestrator && python -B -I -m unittest discover -s tests -p test_editor.py",
+        "independent review of the exact diff"
+      ],
+      "integration_notes": "Claimed 2026-12-24 under Lukas's overnight autonomous development mission (implement missing roadmap subsystems, delegate to subagents, merge through the gates).",
+      "lease": {
+        "acquired": "2026-12-24T01:50:09+00:00",
+        "expires": "2026-12-25T01:50:09+00:00"
+      }
+    },
+    {
+      "id": "T-ASM-001",
+      "title": "Timeline assembly: build and verify a Resolve timeline from a validated edit plan (M-EDT-02)",
+      "description": "New package orchestrator/timeline_assembly/: create_timeline_from_plan over resolve_executor, with a plan-bound journal, resume after interruption, recovery classification, full readback comparison of the finished timeline with the plan, checkpoints and an assembly report. Exercised offline with the FakeResolve adapter; no live Resolve call.",
+      "owner": "claude:repository-coordinator",
+      "branch": "task/t-asm-001-timeline-assembly",
+      "worktree": "../CreatorStudio-worktrees/t-asm-001-timeline-assembly",
+      "status": "ACTIVE",
+      "depends_on": [
+        "T-EDT-001"
+      ],
+      "exclusive_resources": [],
+      "integration_agreements": [
+        "AGR-ASM-01"
+      ],
+      "owned_paths": [
+        "orchestrator/timeline_assembly/",
+        "orchestrator/tests/test_timeline_assembly.py"
+      ],
+      "acceptance_criteria": [
+        "A valid plan becomes a timeline through Executor requests only; an invalid plan or a changed plan hash on resume is refused before any mutation",
+        "An interrupted assembly resumes without repeating a completed mutation; an uncertain operation blocks and is reported, never repeated",
+        "The finished timeline is read back and every segment, title, marker, track and transform is compared with the plan; any difference is reported and the assembly is not successful",
+        "Fault injection tests cover a transport failure, a refused operation, an uncertain mutation and a wrong readback",
+        "Standard library plus the local ffmpeg/ffprobe only; every external process is run without a shell, with a timeout, and through an injectable runner",
+        "Originals are only read; synthetic media only; no absolute user paths, secrets or media in tracked files",
+        "README states what is implemented, what was observed with which command, and what is NOT TESTED; nothing is labelled VERIFIED",
+        "Independent review APPROVE bound to the diff hash; CI passes"
+      ],
+      "test_requirements": [
+        "cd orchestrator && python -B -I -m unittest discover -s tests -p test_timeline_assembly.py",
+        "independent review of the exact diff"
+      ],
+      "integration_notes": "Claimed 2026-12-24 under Lukas's overnight autonomous development mission (implement missing roadmap subsystems, delegate to subagents, merge through the gates).",
+      "lease": {
+        "acquired": "2026-12-24T01:50:11+00:00",
+        "expires": "2026-12-25T01:50:11+00:00"
+      }
+    },
+    {
+      "id": "T-REN-001",
+      "title": "Local FFmpeg renderer for validated edit plans: review copies and offline output",
+      "description": "New package orchestrator/local_render/: renders a validated edit plan with ffmpeg to a low-resolution review copy or a full-size file. It is the review/QC and offline backend and is not a replacement for Resolve, which stays the decided editor.",
+      "owner": "claude:repository-coordinator",
+      "branch": "task/t-ren-001-local-render",
+      "worktree": "../CreatorStudio-worktrees/t-ren-001-local-render",
+      "status": "ACTIVE",
+      "depends_on": [
+        "T-EDT-001"
+      ],
+      "exclusive_resources": [],
+      "integration_agreements": [
+        "AGR-REN-01"
+      ],
+      "owned_paths": [
+        "orchestrator/local_render/",
+        "orchestrator/tests/test_local_render.py"
+      ],
+      "acceptance_criteria": [
+        "Frame-exact output: the number of video frames equals the plan's total duration, checked by decoding real renders, including mixed frame rates and inclusive/exclusive ranges",
+        "Multiple video and audio tracks, stills, gaps, titles, burned-in captions with Croatian diacritics, transforms, audio gain and dissolves are rendered or refused explicitly, never dropped",
+        "Writes only inside an allowlisted output directory, never overwrites, publishes atomically, and leaves no partial file on failure",
+        "Real ffmpeg tests decode the result and check picture and sound content, and skip visibly when ffmpeg is missing",
+        "Standard library plus the local ffmpeg/ffprobe only; every external process is run without a shell, with a timeout, and through an injectable runner",
+        "Originals are only read; synthetic media only; no absolute user paths, secrets or media in tracked files",
+        "README states what is implemented, what was observed with which command, and what is NOT TESTED; nothing is labelled VERIFIED",
+        "Independent review APPROVE bound to the diff hash; CI passes"
+      ],
+      "test_requirements": [
+        "cd orchestrator && python -B -I -m unittest discover -s tests -p test_local_render.py",
+        "independent review of the exact diff"
+      ],
+      "integration_notes": "Claimed 2026-12-24 under Lukas's overnight autonomous development mission (implement missing roadmap subsystems, delegate to subagents, merge through the gates).",
+      "lease": {
+        "acquired": "2026-12-24T01:50:14+00:00",
+        "expires": "2026-12-25T01:50:14+00:00"
+      }
+    },
+    {
+      "id": "T-QC-001",
+      "title": "Quality control: technical and editorial checks of a render against its edit plan, issue reports and a bounded revision loop (M-LFE-02)",
+      "description": "New package orchestrator/quality_control/: QUALITY_CONTROL.md implemented as deterministic checks over the plan, the rendered file, the transcript and the asset manifest, with the documented issue format, targeted corrections and a bounded retry policy.",
+      "owner": "claude:repository-coordinator",
+      "branch": "task/t-qc-001-quality-control",
+      "worktree": "../CreatorStudio-worktrees/t-qc-001-quality-control",
+      "status": "ACTIVE",
+      "depends_on": [
+        "T-EDT-001"
+      ],
+      "exclusive_resources": [],
+      "integration_agreements": [
+        "AGR-QC-01"
+      ],
+      "owned_paths": [
+        "orchestrator/quality_control/",
+        "orchestrator/tests/test_quality_control.py",
+        "AI_Creator_Studio_Documentation/QUALITY_CONTROL.md"
+      ],
+      "acceptance_criteria": [
+        "Checks file, container, codec, resolution, frame rate, duration, streams, full decode, black and frozen intervals, silence, clipping, loudness, audio/video length difference, gaps, caption readability and safe areas, asset rights and unchanged originals",
+        "Each issue has the documented fields (severity, range, category, evidence, expected, correction, confidence, whether automatic correction is safe); a check that could not run is reported as not run, never as passed",
+        "The revision loop applies only corrections marked safe, re-checks after each, never repeats an identical failed correction and stops at a limit with the unresolved issues listed",
+        "Tests inject real defects with ffmpeg (black section, silence, wrong size, truncated file, clipping) and each is detected; a clean render yields no blocker or major issue",
+        "Standard library plus the local ffmpeg/ffprobe only; every external process is run without a shell, with a timeout, and through an injectable runner",
+        "Originals are only read; synthetic media only; no absolute user paths, secrets or media in tracked files",
+        "README states what is implemented, what was observed with which command, and what is NOT TESTED; nothing is labelled VERIFIED",
+        "Independent review APPROVE bound to the diff hash; CI passes"
+      ],
+      "test_requirements": [
+        "cd orchestrator && python -B -I -m unittest discover -s tests -p test_quality_control.py",
+        "independent review of the exact diff"
+      ],
+      "integration_notes": "Claimed 2026-12-24 under Lukas's overnight autonomous development mission (implement missing roadmap subsystems, delegate to subagents, merge through the gates).",
+      "lease": {
+        "acquired": "2026-12-24T01:50:16+00:00",
+        "expires": "2026-12-25T01:50:16+00:00"
+      }
+    },
+    {
+      "id": "T-SFE-001",
+      "title": "Short-form derivation: standalone vertical cutdowns with hook, context and payoff checks (M-SFE-01)",
+      "description": "New package orchestrator/short_form/: selects independent short-form candidates from a story brief and transcript, checks that each stands alone, and builds vertical edit plans with reframing, caption safe areas and platform export variants.",
+      "owner": "claude:repository-coordinator",
+      "branch": "task/t-sfe-001-short-form",
+      "worktree": "../CreatorStudio-worktrees/t-sfe-001-short-form",
+      "status": "ACTIVE",
+      "depends_on": [
+        "T-EDT-001"
+      ],
+      "exclusive_resources": [],
+      "integration_agreements": [
+        "AGR-SFE-01"
+      ],
+      "owned_paths": [
+        "orchestrator/short_form/",
+        "orchestrator/tests/test_short_form.py"
+      ],
+      "acceptance_criteria": [
+        "Candidates come only from the creator's recorded ranges and carry hook, context and payoff references; a candidate that depends on missing context is rejected with the reason",
+        "Each accepted short yields a valid vertical edit plan within the platform's length and safe-area limits, with sentence-complete in and out points",
+        "Overlapping or near-duplicate shorts are not both selected; promotional shorts are a configurable minority",
+        "Platform limits are data with a source note and a date, not constants scattered in code",
+        "Standard library plus the local ffmpeg/ffprobe only; every external process is run without a shell, with a timeout, and through an injectable runner",
+        "Originals are only read; synthetic media only; no absolute user paths, secrets or media in tracked files",
+        "README states what is implemented, what was observed with which command, and what is NOT TESTED; nothing is labelled VERIFIED",
+        "Independent review APPROVE bound to the diff hash; CI passes"
+      ],
+      "test_requirements": [
+        "cd orchestrator && python -B -I -m unittest discover -s tests -p test_short_form.py",
+        "independent review of the exact diff"
+      ],
+      "integration_notes": "Claimed 2026-12-24 under Lukas's overnight autonomous development mission (implement missing roadmap subsystems, delegate to subagents, merge through the gates).",
+      "lease": {
+        "acquired": "2026-12-24T01:50:18+00:00",
+        "expires": "2026-12-25T01:50:18+00:00"
+      }
+    },
+    {
+      "id": "T-TRN-001",
+      "title": "Transcription engines behind the provider interface: local whisper.cpp through ffmpeg, transcript import and an engine evaluation tool",
+      "description": "New package orchestrator/transcription_engines/: implementations of the media_analysis TranscriptionProvider protocol without editing media_analysis. A local ffmpeg whisper-filter provider (model file supplied by configuration, nothing bundled), an importer for SRT, VTT and whisper JSON, and the comparison tool of TRANSCRIPTION_ENGINE_BRIEF.md section 6. Q11 (which engine) stays an open decision for Lukas.",
+      "owner": "claude:repository-coordinator",
+      "branch": "task/t-trn-001-transcription-engines",
+      "worktree": "../CreatorStudio-worktrees/t-trn-001-transcription-engines",
+      "status": "ACTIVE",
+      "depends_on": [],
+      "exclusive_resources": [],
+      "integration_agreements": [
+        "AGR-TRN-01"
+      ],
+      "owned_paths": [
+        "orchestrator/transcription_engines/",
+        "orchestrator/tests/test_transcription_engines.py"
+      ],
+      "acceptance_criteria": [
+        "The ffmpeg provider returns validated time-aligned segments through run_transcription, stays unverified until reviewed, and fails with a specific reason when the filter or the model file is missing",
+        "Imported transcripts keep the text exactly, including diacritics, and reject malformed or out-of-range timestamps",
+        "The evaluation tool reports word error rate, dropped and added words, fillers and repetitions, text invented in silence, timestamp drift, runtime and real-time factor for each engine",
+        "At least one OBSERVED run on synthetic speech; no engine is recorded as chosen",
+        "Standard library plus the local ffmpeg/ffprobe only; every external process is run without a shell, with a timeout, and through an injectable runner",
+        "Originals are only read; synthetic media only; no absolute user paths, secrets or media in tracked files",
+        "README states what is implemented, what was observed with which command, and what is NOT TESTED; nothing is labelled VERIFIED",
+        "Independent review APPROVE bound to the diff hash; CI passes"
+      ],
+      "test_requirements": [
+        "cd orchestrator && python -B -I -m unittest discover -s tests -p test_transcription_engines.py",
+        "independent review of the exact diff"
+      ],
+      "integration_notes": "Claimed 2026-12-24 under Lukas's overnight autonomous development mission (implement missing roadmap subsystems, delegate to subagents, merge through the gates).",
+      "lease": {
+        "acquired": "2026-12-24T01:50:20+00:00",
+        "expires": "2026-12-25T01:50:20+00:00"
+      }
+    },
+    {
+      "id": "T-RSR-002",
+      "title": "Live research providers: Wikipedia, Crossref, arXiv and a brief builder for the pipeline (M-RSR-02)",
+      "description": "New package orchestrator/research_providers/: concrete providers for the research package's provider protocols over keyless public APIs, with an injected transport, bounded requests, caching and a builder that turns a project topic into a research packet the Creative Director accepts.",
+      "owner": "claude:repository-coordinator",
+      "branch": "task/t-rsr-002-research-providers",
+      "worktree": "../CreatorStudio-worktrees/t-rsr-002-research-providers",
+      "status": "ACTIVE",
+      "depends_on": [],
+      "exclusive_resources": [],
+      "integration_agreements": [
+        "AGR-RSR-02"
+      ],
+      "owned_paths": [
+        "orchestrator/research_providers/",
+        "orchestrator/tests/test_research_providers.py"
+      ],
+      "acceptance_criteria": [
+        "Providers implement the existing research protocols without editing the research package; host allowlist, https only, size, time and request limits, no redirect to another host",
+        "Requests carry no personal data: a generic client name, no e-mail address and no project or creator name",
+        "A failed or empty source is reported as such; no claim is marked verified by a provider alone",
+        "Unit tests use recorded synthetic responses and no network; one OBSERVED live run with neutral topics is summarised in the README",
+        "Standard library plus the local ffmpeg/ffprobe only; every external process is run without a shell, with a timeout, and through an injectable runner",
+        "Originals are only read; synthetic media only; no absolute user paths, secrets or media in tracked files",
+        "README states what is implemented, what was observed with which command, and what is NOT TESTED; nothing is labelled VERIFIED",
+        "Independent review APPROVE bound to the diff hash; CI passes"
+      ],
+      "test_requirements": [
+        "cd orchestrator && python -B -I -m unittest discover -s tests -p test_research_providers.py",
+        "independent review of the exact diff"
+      ],
+      "integration_notes": "Claimed 2026-12-24 under Lukas's overnight autonomous development mission (implement missing roadmap subsystems, delegate to subagents, merge through the gates).",
+      "lease": {
+        "acquired": "2026-12-24T01:50:22+00:00",
+        "expires": "2026-12-25T01:50:22+00:00"
+      }
+    },
+    {
+      "id": "T-AST-005",
+      "title": "Asset sources: Wikimedia Commons adapter, locally generated graphics and a needs-to-manifest resolver (M-AST-02)",
+      "description": "New package orchestrator/asset_sources/: a Wikimedia Commons provider for the assets package, a generator for simple title cards, labels and diagrams made locally, and a resolver that turns the editor's asset needs into a project asset manifest with rights status.",
+      "owner": "claude:repository-coordinator",
+      "branch": "task/t-ast-005-asset-sources",
+      "worktree": "../CreatorStudio-worktrees/t-ast-005-asset-sources",
+      "status": "ACTIVE",
+      "depends_on": [],
+      "exclusive_resources": [],
+      "integration_agreements": [
+        "AGR-AST-05"
+      ],
+      "owned_paths": [
+        "orchestrator/asset_sources/",
+        "orchestrator/tests/test_asset_sources.py"
+      ],
+      "acceptance_criteria": [
+        "The Commons adapter implements the existing provider protocol without editing the assets package, keeps author, licence, licence URL and source page, and treats missing or non-free licence data as not usable",
+        "External assets stay quarantined until a named human attestation exists; locally generated graphics record how they were made and need no outside licence",
+        "Each need ends as satisfied, quarantined or unmet with a reason; an unmet need never blocks the edit silently",
+        "Unit tests use synthetic responses and no network; one OBSERVED live search is summarised in the README",
+        "Standard library plus the local ffmpeg/ffprobe only; every external process is run without a shell, with a timeout, and through an injectable runner",
+        "Originals are only read; synthetic media only; no absolute user paths, secrets or media in tracked files",
+        "README states what is implemented, what was observed with which command, and what is NOT TESTED; nothing is labelled VERIFIED",
+        "Independent review APPROVE bound to the diff hash; CI passes"
+      ],
+      "test_requirements": [
+        "cd orchestrator && python -B -I -m unittest discover -s tests -p test_asset_sources.py",
+        "independent review of the exact diff"
+      ],
+      "integration_notes": "Claimed 2026-12-24 under Lukas's overnight autonomous development mission (implement missing roadmap subsystems, delegate to subagents, merge through the gates).",
+      "lease": {
+        "acquired": "2026-12-24T01:50:25+00:00",
+        "expires": "2026-12-25T01:50:25+00:00"
+      }
+    },
+    {
+      "id": "T-PRD-002",
+      "title": "Mission records: package ownership entries, status and roadmap reconciliation, mission record",
+      "description": "Records only, no code: package_owners entries for the packages built in the 2026-12-24 mission (independent review required, protocol section 18 gate 3), PROJECT_STATUS.json, ROADMAP.md, decisions and changelog brought in line with what was merged, and the durable mission record.",
+      "owner": "claude:repository-coordinator",
+      "branch": "task/t-prd-002-mission-records",
+      "worktree": "../CreatorStudio-worktrees/t-prd-002-mission-records",
+      "status": "ACTIVE",
+      "depends_on": [],
+      "exclusive_resources": [],
+      "integration_agreements": [
+        "AGR-PRD-02"
+      ],
+      "owned_paths": [
+        "ACTIVE_TASKS.json",
+        "PROJECT_STATUS.json",
+        "SESSION_HANDOFF.md",
+        "CHANGELOG.md",
+        "coordination/mission-2026-12-24/",
+        "AI_Creator_Studio_Documentation/ROADMAP.md",
+        "AI_Creator_Studio_Documentation/DECISIONS_AND_OPEN_QUESTIONS.md"
+      ],
+      "acceptance_criteria": [
+        "Every new package directory has an owner entry that matches the owned paths of the task that builds it; no existing entry changes",
+        "PROJECT_STATUS.json and ROADMAP.md describe only merged and tested work; no milestone is set to VERIFIED and M-LFE-03 is not marked implemented without its readiness evidence",
+        "The mission record lets a new session continue without the conversation",
+        "Independent review APPROVE bound to the diff hash; CI passes"
+      ],
+      "test_requirements": [
+        "cd orchestrator && python -B -I -m unittest discover -s tests -p test_governance.py",
+        "independent review of the exact diff"
+      ],
+      "integration_notes": "Split from the pipeline umbrella on 2026-12-24: the ownership entries must be on main before any new package can pass CI, so they cannot wait for the pipeline's own tests.",
+      "lease": {
+        "acquired": "2026-12-24T03:15:24+00:00",
+        "expires": "2026-12-25T03:15:24+00:00"
       }
     }
   ]
