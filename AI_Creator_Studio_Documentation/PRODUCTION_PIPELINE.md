@@ -11,6 +11,7 @@ From `orchestrator/`:
 ```
 python -B -m production start "<folder with footage>" --project <slug> --title "<title>" --set language=hr captions=true
 python -B -m production attribute <slug> --all --by human:<name>     # you confirm that the creator is speaking
+python -B -m production attribute <slug> --all --other --from <s> --to <s> --by human:<name>   # after it: somebody else speaks here
 python -B -m production run <slug>                                   # continues where it stopped
 python -B -m production status <slug>
 ```

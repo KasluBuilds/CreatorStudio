@@ -25,6 +25,7 @@ from .errors import ConfigError, NeedsInput
 from .runner import RunResult, run
 
 STUDIO = Path(__file__).resolve().parents[2]
+WHO = {"creator": "the creator", "other": "somebody else"}
 EXIT = {"completed": 0, "stopped": 0, "needs_input": 2, "failed": 1}
 
 
@@ -46,9 +47,10 @@ def _settings(pairs: list[str], base: ProductionConfig) -> ProductionConfig:
     return ProductionConfig.from_dict(data)
 
 
-def attribute(project: Project, by: str, *, names=None, start_s=None, end_s=None, identity: str = "creator") -> list[str]:
+def attribute(project: Project, by: str, *, names=None, start_s=None, end_s=None, identity: str = "creator") -> tuple[list[str], list[str]]:
     """Record a named person's statement about who speaks. Reopens `understand` when it was finished, because everything
-    after it depends on who is speaking. Returns the names of the recordings the statement covers."""
+    after it depends on who is speaking. Returns the names of the recordings the statement covers, and the earlier statements
+    that said something else and are replaced by it."""
     from speaker_attribution import Identity
     if not by.startswith("human:") or not by.split(":", 1)[1].strip():
         raise ConfigError("--by must be human:<name>: only a person can say who is speaking")
@@ -72,15 +74,21 @@ def attribute(project: Project, by: str, *, names=None, start_s=None, end_s=None
         project.reopen_stage("understand", f"speaker statement by {by}")
     store = analysis.attribution_store(project)
     kind = Identity.CREATOR if identity == "creator" else Identity.OTHER_IDENTIFIED
+    replaced = []
     for i in chosen:
         end = end_s if end_s is not None else (i["container"] or {}).get("duration_seconds")
         a, b = float(start_s or 0.0), float(end)
-        earlier = any(e.media_id == i["id"] and e.scope == "span" and min(e.end_s, b) > max(e.start_s, a)
-                      for _, e in store.all_evidence())
+        earlier = [e for _, e in store.all_evidence()
+                   if e.media_id == i["id"] and e.scope == "span" and min(e.end_s, b) > max(e.start_s, a)]
+        edges = sorted({a, b} | {t for e in earlier for t in (e.start_s, e.end_s) if a < t < b})
+        for x, y in zip(edges, edges[1:]):
+            before = material.speaker_of(store, i["id"], x, y)[0]
+            if before and before != identity:
+                replaced.append(f"{material.label(i)} {x:.1f}-{y:.1f} s: was {WHO[before]}, is now {WHO[identity]}")
         call = store.human_correct_span if earlier else store.human_confirm_span
         call(i["id"], a, b, kind, by, "statement given to the production command",
              person_id=None if identity == "creator" else "other-1")
-    return [material.label(i) for i in chosen]
+    return [material.label(i) for i in chosen], replaced
 
 
 def _print(res: RunResult, project: Project, out) -> int:
@@ -148,8 +156,10 @@ def main(argv=None, out=None, services=None) -> int:
             print("saved. The next run does the finished stages that read a changed setting again.", file=out)
             return 0
         if a.cmd == "attribute":
-            names = attribute(project, a.by, names=a.file, start_s=a.start, end_s=a.end, identity="other" if a.other else "creator")
+            names, replaced = attribute(project, a.by, names=a.file, start_s=a.start, end_s=a.end, identity="other" if a.other else "creator")
             print(f"recorded for {', '.join(names)}", file=out)
+            for line in replaced:
+                print(f"  replaces an earlier statement: {line}", file=out)
             return 0
         state = project.load_state()
         for sid in state["stage_order"]:
