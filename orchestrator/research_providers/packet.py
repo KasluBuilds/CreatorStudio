@@ -65,20 +65,21 @@ class ResearchReport:
         return dataclasses.asdict(self)
 
 
-def search_topic(topic: str, *, questions: Iterable[str] = (), transport: Optional[Transport] = None, budget: Budget = Budget(),
-                 languages: tuple[str, ...] = WIKI_LANGUAGES,
+def search_topic(topic: str, *, questions: Iterable[str] = (), transport: Optional[Transport] = None,
+                 budget: Budget = Budget(), languages: tuple[str, ...] = WIKI_LANGUAGES,
                  cache_dir: Optional[str | os.PathLike] = None) -> ResearchReport:
     """Search every provider and return the report only. Without a `transport` the real network is used."""
     return _run(topic, questions, transport, budget, languages, cache_dir)[0]
 
 
-def build_packet(topic: str, *, questions: Iterable[str] = (), transport: Optional[Transport] = None, budget: Budget = Budget(),
-                 languages: tuple[str, ...] = WIKI_LANGUAGES, audience: str = "",
+def build_packet(topic: str, *, questions: Iterable[str] = (), transport: Optional[Transport] = None,
+                 budget: Budget = Budget(), languages: tuple[str, ...] = WIKI_LANGUAGES, audience: str = "",
                  topic_kind: TopicKind = TopicKind.SCIENCE,
                  cache_dir: Optional[str | os.PathLike] = None) -> tuple[dict, ResearchReport]:
     """(packet for `creative_director.ResearchContext.from_packet`, report). A source that is down is listed in the
     report and in the packet; if all are down the packet is valid and says so. `topic_kind` is the caller's call:
-    nothing here can classify a topic. Without a `transport` the real network is used. Raises InputRejected only for an unusable topic or language."""
+    nothing here can classify a topic. Without a `transport` the real network is used.
+    Raises InputRejected only for an unusable topic or language."""
     report, sources, agent = _run(topic, questions, transport, budget, languages, cache_dir)
     brief_id = "research-" + hashlib.sha256(report.topic.encode("utf-8")).hexdigest()[:12]
     audience = sanitize_text(audience, NOTE_MAX)
