@@ -73,3 +73,7 @@ uncommitted work. The latest log entry below says what comes next.
   corrected, and the settings for the backend `resolve` give a valid plan. Resolve itself was not contacted. #286 and #287 (follow-ups) approved, merging.
 - 20:23 **Full suite on `main` (1b98ef1): 4370 tests in 70 files, 0 failures, 5 skipped.** #286 merged, #287 merging. One run with everything connected passed in
   4 min 18 s. Status records are in review (#288): 67.1 % / 26.4 % by the present rule. The handoff is in `HANDOFF.md` beside this file.
+- 20:45 #287, #290, #291 and #289 (this record) merged; #288 (status records) approved, waiting for CI. The review of this record found four untrue sentences,
+  among them that nothing had ever seen real footage: ingestion and shot detection ran once on a real file in November. It also found that
+  `attribute --all` after `--other` made somebody else's words the creator's without saying so. #292 (approved) makes the command name what it replaces.
+- Closing: no new development after this entry. What follows are merges of approved work and the closing of finished tasks, until 21:30.
