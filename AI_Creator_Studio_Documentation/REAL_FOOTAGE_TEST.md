@@ -60,5 +60,6 @@ Stop and report at any `VARIABLE_FRAME_RATE`, changed original or blocked stage.
 
 ## Known weak spots to look at
 
-Croatian recognition; `attribute --all` makes every line yours, so somebody else's words must be marked first; shorts are framed around the middle or a given position, not a detected face, or around the moving place when the camera stands still;
+Croatian recognition; `attribute --all` makes every line yours and replaces earlier statements, so mark somebody else's words **after** it, before the last `run`:
+`python -B -m production attribute real-test-1 --all --other --from <s> --to <s> --by human:Lukas`; shorts are framed around the middle or a given position, not a detected face, or around the moving place when the camera stands still;
 a restart in the middle of a line is only suggested; quality control of a 10-minute 1080p video takes minutes.
