@@ -653,14 +653,14 @@ class TestExternalEngine(TempCase):
                 self.assertIn("ENGINE_ANSWER_INVALID", self.engine(caps).capabilities().reason)
 
     def test_no_path_or_login_reaches_a_transcript(self):
-        for value in ("C:/Users/somebody/hr.bin", "C:\\models\\hr.bin", "\\\\server\\x", "/home/somebody/hr.bin", "~/hr.bin", "https://u:pw" + "@host",
+        for value in ("C:/Users/somebody/hr.bin", "C:\\models\\hr.bin", "\\\\server\\x", "/home/somebody/hr.bin", "~/hr.bin", "model:C:/x/hr.bin", "https://u:pw" + "@host",
                       "Bearer " + "abc123"):
             with self.subTest(value=value):
                 self.assertCode("ENGINE_FILE_INVALID", self.engine, options={"model": value})
                 self.assertIn("ENGINE_ANSWER_INVALID", self.engine({"version": "1+" + value}).capabilities().reason)
         for name in ("auth", "passwd", "user_name", "api_key"):
             self.assertCode("ENGINE_FILE_INVALID", self.engine, options={name: "x"})
-        self.engine({"version": "2.1/hr"}, options={"model": "large/v3", "ratio": "1:2", "url": "https://localhost:8000/x"})
+        self.engine({"version": "2.1/hr"}, options={"model": "large/v3", "ratio": "1:2", "url": "https://localhost:8000/x", "name": "hf-whisper-large-v3"})
         p = self.engine(answer={"version": "1.0+m1", "segments": [ROW, {**ROW, "words": None}], "warnings": [
             {"code": "X", "message": "see C:/Users/somebody/log.txt", "start_s": 1, "more": "y"}]})
         transcribe_wav(p, self.wav(), "m1")
@@ -668,10 +668,15 @@ class TestExternalEngine(TempCase):
         self.assertNotIn("somebody", json.dumps(p.last_run))
 
     def test_a_helper_of_the_engine_does_not_outlive_the_timeout(self):
-        script = self.file("parent.py", "import subprocess, sys, time\nsubprocess.Popen([sys.executable, '-c', 'import time; time.sleep(25)'])\ntime.sleep(25)")
-        started = time.monotonic()
-        self.assertCode("ENGINE_TIMEOUT", default_runner, [sys.executable, "-I", str(script)], 1.5)
-        self.assertLess(time.monotonic() - started, 12)
+        sleeper = "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(18)'])"
+        # the second one leaves the tree: its own parent has ended before the timeout, and it keeps the output pipe open
+        for text in (sleeper + "\ntime.sleep(18)",
+                     f"subprocess.run([sys.executable, '-c', {'import subprocess, sys; ' + sleeper!r}])\ntime.sleep(18)"):
+            with self.subTest(text=text[:20]):
+                script = self.file("parent.py", "import subprocess, sys, time\n" + text)
+                started = time.monotonic()
+                self.assertCode("ENGINE_TIMEOUT", default_runner, [sys.executable, "-I", str(script)], 2)
+                self.assertLess(time.monotonic() - started, 12)
 
     def test_a_little_past_the_end_is_cut(self):
         t = transcribe_wav(self.engine(segments=[{**ROW, "end_s": 2.2, "words": None}]), self.wav(), "m1")

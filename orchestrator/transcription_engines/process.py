@@ -56,9 +56,8 @@ def _stop_tree(process: subprocess.Popen) -> None:
     process.kill()
     try:
         process.communicate(timeout=5)
-    except subprocess.TimeoutExpired:            # a helper that left the tree still holds the pipe: do not wait for it
-        for pipe in (process.stdout, process.stderr):
-            pipe.close()
+    except subprocess.TimeoutExpired:
+        pass            # a helper that left the tree still holds the pipes: closing them would wait for it, so they are left
 
 
 def default_runner(argv: Sequence[str], timeout_s: float) -> RunResult:
@@ -67,13 +66,12 @@ def default_runner(argv: Sequence[str], timeout_s: float) -> RunResult:
                                    stderr=subprocess.PIPE, shell=False, start_new_session=os.name != "nt")
     except OSError as exc:
         raise EngineError("FFMPEG_NOT_STARTED", f"cannot start {os.path.basename(argv[0])}: {exc.strerror}") from exc
-    with process:
-        try:
-            out, err = process.communicate(timeout=timeout_s)
-        except subprocess.TimeoutExpired as exc:
-            _stop_tree(process)
-            raise EngineError("ENGINE_TIMEOUT", f"no result within {timeout_s:g} s; the process was stopped") from exc
-        except BaseException:
-            _stop_tree(process)
-            raise
-        return RunResult(process.returncode, out, err, _peak_memory(process))
+    try:
+        out, err = process.communicate(timeout=timeout_s)      # also closes the pipes
+    except subprocess.TimeoutExpired as exc:
+        _stop_tree(process)
+        raise EngineError("ENGINE_TIMEOUT", f"no result within {timeout_s:g} s; the process was stopped") from exc
+    except BaseException:
+        _stop_tree(process)
+        raise
+    return RunResult(process.returncode, out, err, _peak_memory(process))

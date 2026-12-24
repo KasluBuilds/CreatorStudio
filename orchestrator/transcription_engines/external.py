@@ -26,7 +26,7 @@ _CODE = re.compile(r"[A-Z][A-Z0-9_]{2,40}")
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,60}")
 _SECRET_NAME = re.compile(r"key|token|secret|pass|pwd|credential|auth|bearer|cookie|login|user", re.I)
 # a value that must not reach a transcript: a path on this computer, an address with a login, a credential by its shape
-_PRIVATE = re.compile(r"(?:^|[\s\"'=+(])(?:[A-Za-z]:[\\/]|\\\\|~?/\S|~\\)|file:|://[^/\s]*@|\b(?:bearer|basic)\s+\S|\b(?:sk|pk|ghp|gho|hf|xox[a-z])[-_]\w{4}", re.I)
+_PRIVATE = re.compile(r"(?:^|[\s\"'=+(:,;|])[A-Za-z]:[\\/]|(?:^|[\s\"'=+(,;|])(?:\\\\|~?/\S|~\\)|file:|://[^/\s]*@|\b(?:bearer|basic)\s+\S|\b(?:(?:sk|pk)[-_]\w{4}|(?:ghp|gho|hf)_[A-Za-z0-9]{16}|xox[a-z]-\w{4})", re.I)
 _SEGMENT_KEYS = {"start_s", "end_s", "text", "language", "variety", "language_confidence", "confidence", "speaker_id", "words",
                  "language_spans"}
 _WORD_KEYS = {"text", "start_s", "end_s", "confidence"}

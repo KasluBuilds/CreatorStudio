@@ -84,7 +84,7 @@ Print this and end with any exit code. Everything else for people (progress, log
 ```
 
 `code` is capital letters, digits and `_`. CreatorStudio adds: `ENGINE_FILE_MISSING`, `ENGINE_FILE_INVALID`,
-`ENGINE_NOT_STARTED`, `ENGINE_TIMEOUT` (the program and everything it started are stopped), `ENGINE_FAILED`, `ENGINE_ANSWER_INVALID`,
+`ENGINE_NOT_STARTED`, `ENGINE_TIMEOUT` (the program and what it started are stopped; a helper that detached itself is the engine's own to stop), `ENGINE_FAILED`, `ENGINE_ANSWER_INVALID`,
 `ENGINE_PROTOCOL_MISMATCH`, `ENGINE_VERSION_CHANGED`, `ENGINE_UNAVAILABLE`, `EMPTY_OUTPUT`.
 
 ## Trying an engine
