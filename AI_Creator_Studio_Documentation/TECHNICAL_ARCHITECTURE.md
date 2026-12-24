@@ -15,7 +15,7 @@
 ## 2. Recommended components
 
 ### Orchestrator
-Python service coordinating state, agents, tools, retries and job lifecycle.
+Python service coordinating state, agents, tools, retries and job lifecycle. Implemented as a sequential stage runner, `orchestrator/production/` (`PRODUCTION_PIPELINE.md`; synthetic-tested only). It has no task graph, no parallel stages and no language model calls.
 
 ### LLM layer
 Use Claude for high-context creative reasoning, planning, critique and complex decisions. Use lower-cost providers or deterministic code for simpler classification, transcription post-processing and routine tasks when quality is adequate. OmniRoute is available locally for provider routing and fallback; exact model routing should be benchmarked rather than assumed.

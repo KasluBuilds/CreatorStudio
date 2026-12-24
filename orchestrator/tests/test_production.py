@@ -1,0 +1,457 @@
+"""Offline tests of the production runner (T-PRD-001): order, resuming, stopping and settings. The stage handlers are replaced
+here; tests/test_production_e2e.py runs the real ones on generated media."""
+import dataclasses
+import io
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from creator_state.project import Project
+from creator_state.schema import STAGE_IDS
+from production import ConfigError, NeedsInput, ProductionConfig, StageFailed, changes, cli, config, material, run, runner, stages
+from production.context import Context, Services, StageResult
+from production.material import speech_span
+
+
+class RunnerCase(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.project = Project.create(self.root / "Projects", "Synthetic")
+        self.calls = []
+        self.behaviour = {}
+        p = mock.patch.dict(stages.HANDLERS, {s: self.handler(s) for s in STAGE_IDS})
+        p.start()
+        self.addCleanup(p.stop)
+
+    def handler(self, stage):
+        def h(ctx):
+            self.calls.append(stage)
+            fn = self.behaviour.get(stage)
+            if fn:
+                return fn(ctx)
+            return StageResult((ctx.write_json(f"analysis/{stage}.json", {"stage": stage}),), f"did {stage}")
+        return h
+
+    def status(self, stage):
+        return self.project.load_state()["stages"][stage]["status"]
+
+
+class RunTests(RunnerCase):
+    def test_runs_every_stage_once_in_order(self):
+        res = run(self.project)
+        self.assertEqual((res.status, res.completed, self.calls), ("completed", list(STAGE_IDS), list(STAGE_IDS)))
+        again = run(self.project)
+        self.assertEqual((again.status, again.completed, len(self.calls)), ("completed", [], len(STAGE_IDS)))
+
+    def test_until_then_continue(self):
+        self.assertEqual(run(self.project, until="research").status, "stopped")
+        self.assertEqual(self.calls, list(STAGE_IDS[:3]))
+        for stage in ("research", "understand"):                 # already done: asked again, nothing more happens
+            res = run(self.project, until=stage)
+            self.assertEqual((res.status, res.stage, res.completed, len(self.calls)), ("stopped", stage, [], 3))
+        self.assertEqual(run(self.project).completed, list(STAGE_IDS[3:]))
+        with self.assertRaises(ValueError):
+            run(self.project, until="nope")
+
+    def test_missing_input_stops_with_the_next_step_and_is_settled_later(self):
+        def ask(ctx):
+            raise NeedsInput("SPEAKER_UNKNOWN", "nobody said who speaks", "say it")
+        self.behaviour["understand"] = ask
+        res = run(self.project)
+        self.assertEqual((res.status, res.stage, res.code, res.how), ("needs_input", "understand", "SPEAKER_UNKNOWN", "say it"))
+        self.assertEqual((self.status("understand"), self.status("research")), ("failed", "pending"))
+        self.assertIn("SPEAKER_UNKNOWN", self.project.load_state()["errors"][0]["message"])
+        del self.behaviour["understand"]
+        self.assertEqual(run(self.project).status, "completed")
+        self.assertTrue(all(e["resolved"] for e in self.project.load_state()["errors"]))
+        self.assertEqual(self.calls.count("ingest"), 1)
+
+    def test_a_failed_check_stops_and_nothing_after_it_runs(self):
+        def bad(ctx):
+            raise StageFailed("QC_FAIL", "the final video did not pass", ["blocker black"])
+        self.behaviour["long_form_delivery"] = bad
+        res = run(self.project)
+        self.assertEqual((res.status, res.code, res.details), ("failed", "QC_FAIL", ["blocker black"]))
+        self.assertNotIn("short_form", self.calls)
+
+    def test_an_unexpected_error_is_recorded_with_its_traceback(self):
+        self.behaviour["research"] = lambda ctx: 1 / 0
+        res = run(self.project)
+        self.assertEqual((res.status, res.code), ("failed", "UNEXPECTED_ERROR"))
+        self.assertIn("ZeroDivisionError", res.message)
+        self.assertIn("Traceback", self.project.log.jsonl.read_text(encoding="utf-8"))
+        self.assertEqual(self.status("research"), "failed")
+
+    def test_outputs_that_do_not_exist_never_complete_a_stage(self):
+        self.behaviour["research"] = lambda ctx: StageResult(("research/none.json",), "claims to be done")
+        res = run(self.project)
+        self.assertEqual((res.status, res.stage), ("failed", "research"))
+        self.assertEqual(self.status("research"), "failed")
+
+    def test_skipping_needs_a_reason_and_is_not_completed(self):
+        self.behaviour["research"] = lambda ctx: StageResult(summary="no topic", skipped=True)
+        run(self.project)
+        self.assertEqual(self.status("research"), "skipped")
+        self.assertEqual(self.project.load_state()["stages"]["research"]["skip_reason"], "no topic")
+
+    def test_crash_inside_a_stage_is_resumed(self):
+        class Crash(BaseException):
+            pass
+
+        def crash(ctx):
+            ctx.project.begin_operation(ctx.stage, "render", "long render")
+            raise Crash
+        self.behaviour["review_iteration"] = crash
+        with self.assertRaises(Crash):
+            run(self.project)
+        self.assertEqual(self.status("review_iteration"), "in_progress")
+        del self.behaviour["review_iteration"]
+        res = run(self.project)
+        self.assertEqual((res.status, res.completed[0]), ("completed", "review_iteration"))
+        op = self.project.load_state()["stages"]["review_iteration"]["operations"]["render"]
+        self.assertEqual(op["status"], "failed")
+
+    def test_an_open_destructive_operation_is_never_repeated(self):
+        def crash(ctx):
+            ctx.project.begin_operation(ctx.stage, "replace", "replace something", destructive=True)
+            raise KeyboardInterrupt
+        self.behaviour["resolve_assembly"] = crash
+        with self.assertRaises(KeyboardInterrupt):
+            run(self.project)
+        n = len(self.calls)
+        res = run(self.project)
+        self.assertEqual((res.status, res.code), ("needs_input", "UNCERTAIN_DESTRUCTIVE_OPERATION"))
+        self.assertEqual(len(self.calls), n)
+
+    def test_a_changed_output_stops_the_run(self):
+        run(self.project, until="creative_plan")
+        (self.project.dir / "analysis/understand.json").write_text('{"other": 1}', encoding="utf-8")
+        res = run(self.project)
+        self.assertEqual((res.status, res.stage, res.code), ("needs_input", "understand", "OUTPUT_CHANGED"))
+        self.assertNotIn("asset_acquisition", self.calls)
+
+    def test_two_runs_at_once_are_refused(self):
+        def second(ctx):
+            self.assertEqual(run(self.project).code, "ALREADY_RUNNING")
+            return StageResult((ctx.write_json("analysis/i.json", {}),), "ok")
+        self.behaviour["ingest"] = second
+        self.assertEqual(run(self.project).status, "completed")
+        self.assertFalse((self.project.dir / runner.RUN_LOCK).exists())
+
+    def test_broken_state_and_settings_stop_before_any_stage(self):
+        (self.project.dir / config.FILE_NAME).write_text('{"backand": "local"}', encoding="utf-8")
+        self.assertEqual(run(self.project).code, "CONFIG_INVALID")
+        self.project.state_path.write_text("{", encoding="utf-8")
+        res = run(self.project)
+        self.assertNotEqual(res.status, "completed")
+        self.assertEqual(self.calls, [])
+
+
+class SpeechSpanTests(unittest.TestCase):
+    def test_quiet_at_the_edges_is_taken_off_and_words_are_not(self):
+        for line, quiet, want, *others in (((0.0, 7.0), [(5.3, 7.4)], (0.0, 5.45)),            # pause counted to the line's end
+                                  ((2.0, 6.0), [(1.0, 3.0)], (2.85, 6.0)),            # and to its start
+                                  ((2.0, 6.0), [(3.0, 4.0)], (2.0, 6.0)),             # a pause inside stays
+                                  ((0.0, 7.08), [(5.3, 7.0)], (0.0, 5.45), (7.08, 9.0)),     # the sliver after it is the next line's
+                                  ((7.08, 9.0), [(5.3, 7.0)], (6.85, 9.0)),           # which starts early enough to have it
+                                  ((2.0, 6.0), [(6.2, 8.0)], (2.0, 6.35)),            # the last word was cut short
+                                  ((2.0, 6.0), [(1.0, 3.95), (4.1, 9.0)], (3.8, 4.25)),
+                                  ((2.0, 6.0), [(1.9, 5.95)], (2.0, 6.0)),            # nearly nothing left: not believed
+                                  ((2.0, 6.0), [(0.0, 1.0), (7.0, 9.0)], (2.0, 6.0)),
+                                  ((2.0, 6.0), [(0.0, 9.0)], (2.0, 6.0))):
+            got = speech_span(*line, quiet, others)
+            self.assertEqual(tuple(round(x, 6) for x in got), want, (line, quiet))
+
+
+    def test_a_line_keeps_its_own_words_next_to_a_pause(self):
+        far = [(12.0, 15.0)]
+        # "Ne," at 1.0-1.4, a pause, the rest: no other line covers the first word, so it stays, from its real start
+        self.assertEqual(speech_span(1.25, 6.0, [(0.0, 1.0), (1.4, 2.4)], far)[0], 0.85)
+        self.assertEqual(speech_span(7.0, 11.1, [(9.9, 10.85), (11.25, 13.0)], far)[1], 11.4)
+        # the same sliver inside the neighbouring line is that line's word
+        self.assertAlmostEqual(speech_span(1.25, 6.0, [(1.4, 2.4)], [(0.2, 1.4)])[0], 2.25)
+        # a guest's line that ends before the sliver does not own it
+        self.assertEqual(speech_span(9.9, 14.0, [(10.0, 11.0)], [(5.0, 9.55)])[0], 9.9)
+        # a word with its own time is never given up
+        self.assertEqual(speech_span(1.25, 6.0, [(1.4, 2.4)], [(0.2, 1.4)], [(1.25, 1.4), (2.4, 6.0)])[0], 1.25)
+
+
+class NameTests(unittest.TestCase):
+    def test_a_name_that_two_recordings_have_is_a_question(self):
+        pool = [{"id": f"m{n}", "name": "clip.mp4", "relative_to_source": f"{d}/clip.mp4"} for n, d in enumerate(("camera", "phone"))]
+        with self.assertRaises(NeedsInput) as cm:
+            material.pick(pool, "clip.mp4", "transcripts")
+        self.assertIn("phone/clip.mp4", cm.exception.message)
+        self.assertEqual([material.pick(pool, k, "x")["id"] for k in ("phone/clip.mp4", "m0")], ["m1", "m0"])
+        self.assertEqual(material.pick(pool[:1], "clip.mp4", "x")["id"], "m0")
+        self.assertIsNone(material.pick(pool, "other.mp4", "x"))
+
+
+class SpeakerTests(unittest.TestCase):
+    def test_a_line_that_is_partly_somebody_elses_is_nobodys(self):
+        from speaker_attribution import AttributionStore, Identity
+        for a, b, want in ((5.0, 7.0, None), (4.5, 6.6, None), (4.0, 6.6, "other"), (6.6, 9.0, "creator"), (6.5, 9.0, "creator"), (3.0, 7.0, "other")):
+            with self.subTest(other=(a, b)), tempfile.TemporaryDirectory() as d:
+                store = AttributionStore(d)
+                store.human_confirm_span("m", 0.0, 12.0, Identity.CREATOR, "human:t", "test")
+                store.human_correct_span("m", a, b, Identity.OTHER_IDENTIFIED, "human:t", "test", person_id="other-1")
+                got, why = material.speaker_of(store, "m", 4.0, 6.6)
+                self.assertEqual((got, bool(why)), (want, want is None))
+                self.assertEqual(material.speaker_of(store, "other-file", 4.0, 6.6)[0], None)
+
+
+class ChangeTests(RunnerCase):
+    def test_every_setting_belongs_to_one_stage(self):
+        named = [n for names in changes.READS.values() for n in names]
+        self.assertEqual(sorted(named), sorted(ProductionConfig().to_dict()))
+
+    def test_a_changed_setting_reopens_the_stage_that_reads_it(self):
+        run(self.project)
+        config.save(self.project.dir, ProductionConfig(captions=True))
+        self.calls.clear()
+        self.assertEqual(run(self.project).status, "completed")
+        self.assertEqual(self.calls, list(STAGE_IDS[STAGE_IDS.index("plan_validation"):]))
+        marks = self.root / "marks.json"
+        marks.write_text("[]")
+        config.save(self.project.dir, ProductionConfig(captions=True, annotations=str(marks)))
+        run(self.project)
+        self.calls.clear()
+        marks.write_text("[1]")             # same setting, other content
+        run(self.project)
+        self.assertEqual(self.calls[0], "creative_plan")
+
+    def test_a_list_of_files_may_be_set_and_cleared_after_the_stage(self):
+        """Seen in review: every run crashed until the setting was put back."""
+        run(self.project)
+        engine = self.root / "a.engine.json"
+        engine.write_text("{}")
+        for files in ((str(engine),), ()):
+            config.save(self.project.dir, ProductionConfig(speech_engines=files))
+            self.calls.clear()
+            self.assertEqual((run(self.project).status, self.calls[0]), ("completed", "understand"))
+
+    def test_a_file_that_is_gone_changes_nothing(self):
+        srt = self.root / "a.srt"
+        srt.write_text("x")
+        config.save(self.project.dir, ProductionConfig(transcripts={"a.mp4": str(srt)}))
+        run(self.project)
+        self.calls.clear()
+        srt.unlink()
+        self.assertEqual((run(self.project).status, self.calls), ("completed", []))
+
+    def test_no_change_is_lost_by_a_crash_or_a_file_saved_meanwhile(self):
+        marks = self.root / "marks.json"
+        marks.write_text("[]")
+        config.save(self.project.dir, ProductionConfig(annotations=str(marks)))
+
+        def save_meanwhile(ctx):
+            marks.write_text("[1]")
+            return StageResult((ctx.write_json("analysis/creative_plan.json", {}),), "used the old marks")
+        self.behaviour["creative_plan"] = save_meanwhile
+        run(self.project)
+        self.calls.clear()
+        run(self.project)
+        self.assertEqual(self.calls[0], "creative_plan")
+        with mock.patch.object(runner, "_record_success", side_effect=KeyboardInterrupt):
+            self.project.reopen_stage("plan_validation", "test")
+            with self.assertRaises(KeyboardInterrupt):
+                run(self.project)
+        self.assertIn("plan_validation", json.loads((self.project.dir / changes.USED).read_text()))
+
+    def test_damaged_record_of_used_settings_is_a_question(self):
+        (self.project.dir / changes.USED).write_text("{")
+        self.assertEqual(run(self.project).code, "USED_SETTINGS_DAMAGED")
+
+    def test_an_old_deliverable_does_not_stay_in_place_after_a_failed_run(self):
+        def deliver(ctx):
+            ctx.write_json("final_exports/delivery.json", {})
+            ctx.path("final_exports/long_form.mp4").write_bytes(b"old")
+            return StageResult(("final_exports/long_form.mp4", "final_exports/delivery.json"), "delivered")
+        self.behaviour["long_form_delivery"] = deliver
+        self.assertEqual(run(self.project).status, "completed")
+        self.project.reopen_stage("plan_validation", "another cut")
+
+        def bad(ctx):
+            raise StageFailed("QC_FAIL", "did not pass")
+        self.behaviour["long_form_delivery"] = bad
+        self.assertEqual(run(self.project).code, "QC_FAIL")
+        self.assertEqual(list((self.project.dir / "final_exports").iterdir()), [])
+        (old,) = (self.project.dir / "superseded").glob("*/final_exports/long_form.mp4")
+        self.assertEqual(old.read_bytes(), b"old")
+
+
+class ConfigTests(unittest.TestCase):
+    def test_round_trip(self):
+        c = ProductionConfig(captions=True, dialogue_sources=("a.mp4",), transcripts={"a.mp4": "a.srt"}, width=1080, height=1920)
+        with tempfile.TemporaryDirectory() as d:
+            config.save(Path(d), c)
+            self.assertEqual(config.load(Path(d)), c)
+            self.assertEqual(config.load(Path(d) / "missing"), ProductionConfig())
+
+    def test_bad_settings_are_refused(self):
+        for bad in ({"backend": "premiere"}, {"width": 100}, {"width": 101, "height": 100}, {"captions": "yes"}, {"typo": 1},
+                    {"max_qc_rounds": 0}, {"max_qc_rounds": True}, {"dialogue_sources": "a.mp4"}, {"transcripts": ["a"]},
+                    {"central_idea": "x"}, {"language": 5}, {"backend": "resolve"}, [], {"judged_by": 3}):
+            with self.assertRaises(ConfigError, msg=str(bad)):
+                ProductionConfig.from_dict(bad)
+        ProductionConfig.from_dict({"central_idea": "x", "judged_by": "human:test"})
+
+
+class CliTests(RunnerCase):
+    def cli(self, *argv):
+        out = io.StringIO()
+        return cli.main(["--root", str(self.root), *argv], out=out), out.getvalue()
+
+    def test_run_status_set_and_exit_codes(self):
+        self.assertEqual(self.cli("run", "synthetic", "--until", "ingest")[0], 0)
+        self.assertEqual(self.cli("set", "synthetic", "captions=true", "language=hr")[0], 0)
+        self.assertEqual((config.load(self.project.dir).captions, config.load(self.project.dir).language), (True, "hr"))
+        self.assertEqual(self.cli("set", "synthetic", "captions=maybe")[0], 1)
+
+        def ask(ctx):
+            raise NeedsInput("NO_TRANSCRIPT", "no transcript", "configure an engine")
+        self.behaviour["understand"] = ask
+        code, text = self.cli("run", "synthetic")
+        self.assertEqual(code, 2)
+        self.assertIn("next: configure an engine", text)
+        self.assertIn("open: needs input", self.cli("status", "synthetic")[1])
+        self.assertEqual(self.cli("run", "nothing")[0], 1)
+
+    def test_a_bad_setting_creates_no_project(self):
+        (self.root / "footage").mkdir()
+        self.assertEqual(self.cli("start", str(self.root / "footage"), "--set", "backend=nope")[0], 1)
+        self.assertEqual([p.name for p in (self.root / "Projects").iterdir()], ["synthetic"])
+
+    def test_only_a_person_can_say_who_speaks(self):
+        self.assertEqual(self.cli("attribute", "synthetic", "--all", "--by", "model:claude")[0], 1)
+
+
+class SpeechEngineTests(RunnerCase):
+    """Engines are real child processes that only answer what they can do."""
+
+    def engine(self, name, **caps):
+        script = self.root / "engine.py"
+        script.write_text("import sys; print(sys.argv[1])", encoding="utf-8")
+        answer = {"protocol": "creatorstudio-transcription/1", "version": "1", "available": True, "languages": ["hr"], **caps}
+        f = self.root / f"{name}.engine.json"
+        f.write_text(json.dumps({"protocol": "creatorstudio-transcription/1", "name": name,
+                                 "command": [sys.executable, "-I", str(script), json.dumps(answer)]}), encoding="utf-8")
+        return str(f)
+
+    def choose(self, *files, **settings):
+        ctx = Context(self.project, ProductionConfig(speech_engines=files, language="hr", **settings), Services(), "understand")
+        return stages._transcriber(ctx), ctx.notes
+
+    def test_the_first_engine_that_can_run_is_used_and_the_fallback_is_named(self):
+        engine, notes = self.choose(self.engine("jarvis", available=False, reason="not built yet"), self.engine("second"))
+        self.assertEqual((engine.name, len(notes)), ("second", 1))
+        self.assertIn("jarvis", notes[0])
+        self.assertIn("not built yet", notes[0])
+        self.assertEqual(self.choose(self.engine("jarvis"))[1], [])
+        self.assertEqual(self.choose(self.engine("fake", synthetic=True))[0].kind, "synthetic_fixture")   # said wherever its words are used
+
+    def test_no_usable_engine_is_a_question(self):
+        for files, settings in (([self.engine("english", languages=["en"])], {}), ([str(self.root / "missing.json")], {}),
+                                ([], {"whisper_model": str(self.root / "missing.bin")})):
+            with self.subTest(files=files), self.assertRaises(NeedsInput) as cm:
+                self.choose(*files, **settings)
+            self.assertEqual(cm.exception.code, "NO_SPEECH_ENGINE")
+        self.assertIsNone(self.choose()[0])
+
+
+
+class NewInputTests(RunnerCase):
+    """Sources that are read, an outline from before filming, and settings from earlier feedback."""
+    Q = "Which temperature do oyster mushrooms need for fruiting?"
+    SAID = [{"source_id": "s", "start_s": 3.0, "end_s": 6.0, "text": "The temperature for fruiting was 18 degrees.", "speaker": "creator"}]
+
+    def ctx(self, stage, services=None, **settings):
+        return Context(self.project, ProductionConfig(**settings), services or Services(), stage)
+
+    def research(self, pages):
+        from research_providers import ResearchReport
+        from source_reading import Answer, Web
+        source = {"url": "https://a.org/1", "title": "A"}
+        fields = {x.name: () for x in dataclasses.fields(ResearchReport)}
+        report = ResearchReport(**{**fields, "status": "ok", "topic": "oyster mushrooms", "searches_planned": 1, "requests": 1, "cache_hits": 0,
+                                   "budget_exhausted": False, "sources": (source, {"url": "https://b.org/1", "title": "B"})})
+        net = mock.Mock()
+        net.get = lambda url, headers, *, timeout_s, max_bytes: Answer(200, {"content-type": "text/plain"}, pages[url].encode()) if url in pages else Answer(404)
+        for s in STAGE_IDS[:STAGE_IDS.index("research")]:
+            self.behaviour[s] = None
+        self.behaviour["research"] = stages.research
+        config.save(self.project.dir, ProductionConfig(research_topic="oyster mushrooms", research_questions=(self.Q,)))
+        with mock.patch("research_providers.build_packet", return_value=({"facts": []}, report)):
+            res = run(self.project, until="research", services=Services(source_web=lambda: Web(net, sleep=lambda s: None)))
+        self.assertEqual(res.status, "stopped", res)
+        return self.project.load_state()["stages"]["research"]["summary"], json.loads((self.project.dir / stages.RESEARCH).read_text(encoding="utf-8"))
+
+    def test_sources_are_read_and_their_words_reach_the_story_unverified(self):
+        from creative_director.inputs import ResearchContext
+        fill = "This page is about growing mushrooms at home in a bucket and was written for a test only, nothing more than that. "
+        summary, packet = self.research({"https://a.org/1": fill + "Oyster mushrooms need a fruiting temperature of 15 to 20 °C.",
+                                         "https://b.org/1": fill + "The fruiting temperature of oyster mushrooms is 25 to 30 °C."})
+        self.assertIn("2 read, 2 quote(s) taken; nobody has checked them", summary)
+        self.assertEqual({x["status"] for x in packet["facts"]}, {"unverified"})
+        self.assertTrue(ResearchContext.from_packet(packet).usable)
+        self.assertIn("sources differ", self.project.log.jsonl.read_text(encoding="utf-8"))
+
+    def test_when_nothing_can_be_read_the_found_sources_remain(self):
+        summary, packet = self.research({})
+        self.assertIn("2 source(s) found, 0 read, 0 quote(s)", summary)
+        self.assertEqual(packet, {"facts": []})
+
+    def test_an_outline_is_compared_and_never_changes_anything(self):
+        from outline import build_outline
+        o, _ = build_outline("oyster mushrooms", [self.Q, "What does a kilogram cost?"], language="en")
+        path = self.root / "outline.json"
+        path.write_text(json.dumps(o.to_dict()), encoding="utf-8")
+        ctx = self.ctx("creative_plan", outline=str(path))
+        with mock.patch("production.stages.M.segments", return_value=self.SAID):
+            stages._compare_outline(ctx)
+            self.assertEqual([r["state"] for r in ctx.read_json(stages.COVERAGE)][1:3], ["covered", "missing"])
+            self.assertIn("planned but not found", self.project.log.jsonl.read_text(encoding="utf-8"))
+            path.write_text("{}", encoding="utf-8")
+            with self.assertRaises(NeedsInput):
+                stages._compare_outline(ctx)
+
+    def test_feedback_sets_what_the_project_leaves_open(self):
+        from creator_preferences import Store
+        folder = self.root / "prefs"
+        store = Store(folder)
+        for aspect, value in (("captions", True), ("pauses", 0.35), ("short_length", 45)):
+            store.add(kind="instruction", project="*", aspect=aspect, value=value, by="human:Ana")
+        got = stages._preferred(self.ctx("plan_validation", preferences=str(folder)), {"editor": {"captions": False}})
+        self.assertEqual(got, {"editor": {"captions": True, "kept_pause_s": 0.35}})
+        got = stages._preferred(self.ctx("plan_validation", preferences=str(folder), captions=False), {"editor": {"captions": False}})
+        self.assertEqual(got["editor"], {"captions": False, "kept_pause_s": 0.35})
+        self.assertEqual(stages._preferred(self.ctx("short_form", preferences=str(folder)), {"shorts": {}}), {"shorts": {"max_duration_s": 45.0}})
+        self.assertEqual(stages._preferred(self.ctx("short_form"), {"shorts": {}}), {"shorts": {}})
+        for bad in (str(self.root / "none"), str(folder)):
+            store.path.write_text("{broken", encoding="utf-8")
+            with self.assertRaises(NeedsInput):
+                stages._preferred(self.ctx("plan_validation", preferences=bad), {"editor": {}})
+
+    def test_new_feedback_plans_the_edit_again(self):
+        from creator_preferences import Store
+        folder = self.root / "prefs"
+        Store(folder).add(kind="instruction", project="*", aspect="music", value=False, by="human:Ana")
+        config.save(self.project.dir, ProductionConfig(preferences=str(folder)))
+        run(self.project)
+        self.calls.clear()
+        run(self.project)
+        self.assertEqual(self.calls, [])
+        Store(folder).add(kind="instruction", project="*", aspect="titles", value=False, by="human:Ana")
+        run(self.project)
+        self.assertEqual(self.calls[0], "plan_validation")
+
+
+if __name__ == "__main__":
+    unittest.main()

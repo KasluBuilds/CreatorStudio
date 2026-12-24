@@ -1,6 +1,6 @@
 # End-to-End Production Workflow
 
-**Status:** PROPOSED target workflow. The Resolve connection is verified, but the autonomous pipeline is not yet implemented.
+**Status:** target workflow. A first pipeline that runs every stage is implemented and tested on synthetic media only (2026-12-24, `PRODUCTION_PIPELINE.md`); it covers a part of what each section below describes. It has not run on real footage or against a live Resolve.
 
 **Scope.** This workflow is the video-production pipeline. How the repository itself is developed (Main, workers, supervisor, GitHub log) is a separate system: see `DEVELOPMENT_OPERATING_SYSTEM.md`. Development agents do not run these stages on real footage; stage state is recorded by `creator_state`, never by the development supervisor.
 

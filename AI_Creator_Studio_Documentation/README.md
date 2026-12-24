@@ -19,6 +19,7 @@ This folder contains the project’s central specification and focused subsystem
 |---|---|
 | `MASTER.md` | Authoritative overview, goals, constraints, architecture and links |
 | `WORKFLOW.md` | End-to-end production workflow |
+| `PRODUCTION_PIPELINE.md` | The implemented pipeline: one command from footage to a checked video, what it asks, its limits (synthetic-tested) |
 | `AGENTS.md` | Agent roles, boundaries and handoffs |
 | `EDITING_ENGINE.md` | Editing principles, storytelling, pacing and edit-plan model |
 | `CREATOR_DNA.md` | Learning and preserving the creator’s authentic identity |
@@ -55,6 +56,6 @@ These labels matter. Do not turn a proposal into a claim that a feature already 
 - Claude Code reports the `davinci-resolve` project MCP as connected with 37 tools available.
 - The 37 MCP tools have **not** all been individually tested.
 - The two launcher scripts exist in the `CreatorStudio` root. The OmniRoute fallback launcher has not yet been end-to-end tested.
-- The autonomous multi-agent editing system itself is a design goal, not a completed implementation.
+- The autonomous multi-agent editing system itself is a design goal, not a completed implementation. (Later, 2026-12-24: a first pipeline exists and is tested on synthetic media; see `PRODUCTION_PIPELINE.md`.)
 
 Last consolidated: 2026-11-08.
