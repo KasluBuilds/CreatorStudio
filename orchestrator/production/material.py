@@ -40,6 +40,7 @@ def label(item: dict) -> str:
 
 def pick(pool: list[dict], key: str, setting: str) -> dict | None:
     """The recording a person named: by its place in the footage folder, its id, or its bare name when only one has it."""
+    key = str(key).replace("\\", "/")
     hits = [i for i in pool if key in (i["id"], i.get("relative_to_source"))] or [i for i in pool if i["name"] == key]
     if len(hits) > 1:
         raise NeedsInput("FILE_NAME_AMBIGUOUS", f"{setting}: {key!r} fits {', '.join(f'{label(i)} ({i['id']})' for i in hits)}",
@@ -56,7 +57,7 @@ def transcript_files(project: Project, cfg: ProductionConfig) -> dict[str, str]:
         item = pick(pool, key, "transcripts") or pick(everything, key, "transcripts")
         if item is None:
             raise NeedsInput("TRANSCRIPT_FOR_UNKNOWN_FILE", f"transcripts names a file that is not in the inventory: {key}",
-                             "use the exact file names of the recordings in transcripts")
+                             "use the exact file name of the recording, or its place in the footage folder such as phone/clip.mp4")
         if out.get(item["id"], file) != file:
             raise NeedsInput("FILE_NAME_AMBIGUOUS", f"transcripts gives two files for {label(item)}", "keep one of them")
         out[item["id"]] = file
@@ -224,12 +225,16 @@ def segments(project: Project, cfg: ProductionConfig) -> list[dict]:
         quiet = [(g["start_s"], g["end_s"]) for g in gaps.get(mid, ())]
         for s, (start, end) in zip(t.segments, _spans(t, quiet)):
             speaker, why = _speaker(store, by_id[mid], s.original, (start, end))
+            lost = 0.0
             if speaker:                                        # the last line may run slightly over the end
                 rate, frames = _frames(by_id[mid])
-                end = min(end, max(start + 0.001, float(frames / rate)))
+                sound = float((by_id[mid]["container"] or {}).get("duration_seconds") or end)
+                picture = max(start + 0.001, float(frames / rate))
+                lost, end = max(0.0, min(end, sound) - picture), min(end, picture)
             out.append({"source_id": mid, "start_s": start, "end_s": end, "text": s.text,
                         "verification": "reviewed" if s.reviewed else "unverified",
-                        "speaker": speaker, **({"not_used_because": why} if why else {})})
+                        "speaker": speaker, **({"not_used_because": why} if why else {}),
+                        **({"cut_off_s": round(lost, 2)} if lost > 0.05 else {})})
     return out
 
 
