@@ -1,0 +1,76 @@
+# Production Pipeline — one command from footage to a checked video
+
+**Status:** implemented in `orchestrator/production/`, tested on synthetic media only. **NOT TESTED** on real footage or against a live DaVinci Resolve. Nothing here is VERIFIED.
+
+The runner takes a project through the eleven stages of `creator_state` in order. It does not make creative decisions itself. It calls the specialised packages, records every stage, and stops with a precise next step when something is missing.
+
+## Use
+
+From `orchestrator/`:
+
+```
+python -B -m production start "<folder with footage>" --project <slug> --title "<title>" --set language=hr captions=true
+python -B -m production attribute <slug> --all --by human:<name>     # you confirm that the creator is speaking
+python -B -m production run <slug>                                   # continues where it stopped
+python -B -m production status <slug>
+```
+
+`start` catalogues the footage in place. Originals are only read, and their content hash is checked again at the end.
+
+`run` ends in one of three ways:
+
+| Exit code | Meaning | What to do |
+|---|---|---|
+| 0 | every requested stage is done or deliberately skipped | watch the result: `Projects/<slug>/final_exports/`, `short_form/`, `REPORT.md` |
+| 2 | something only a person can supply is missing | the line `next:` says exactly what; then `run` again |
+| 1 | a stage failed or a check refused the result | the message and `logs/` say why; nothing was delivered from that stage |
+
+## What the pipeline asks a person
+
+| Code | Question |
+|---|---|
+| `NO_TRANSCRIPT` | Set `whisper_model=<local model file>`, or `transcripts={"clip.mp4": "clip.srt"}`. Which engine the project should use is still open (Q11). |
+| `SPEAKER_UNKNOWN` | Who speaks? Only a person may say so, and nothing counts as the creator's words before that. |
+| `STORY_NOT_PLANNABLE` | The planner found no moment to build on. Fill in a copy of `analysis/moments-to-mark.json` and set `annotations=<file>`. A Claude session may propose the marks with `annotator` set to `model:<name>`; the pipeline itself calls no language model. |
+| `RESOLVE_UNCERTAIN` | A Resolve step may or may not have happened. Look, record the answer, then continue. It is never repeated blindly. |
+| `OUTPUT_CHANGED` and other audit codes | A finished result was changed or removed afterwards. |
+
+## Stages
+
+| Stage | Package | Result |
+|---|---|---|
+| ingest | `creator_state` | inventory with hashes |
+| understand | `media_analysis`, `transcription_engines`, `speaker_attribution` | transcript, quiet gaps, shot boundaries, who speaks |
+| research | `research_providers` | sources for `research_topic`; skipped without a topic. Sources are found, not read: no claim is confirmed |
+| creative_plan | `creative_director`, `editor` | story brief, draft edit plan, list of asset needs |
+| asset_acquisition | `asset_sources` | manifest of usable assets. Files from outside need a named person's attestation; unmet needs are reported, not faked |
+| plan_validation | `editor`, `edit_plan` | the validated edit plan and the reason for every edit decision |
+| resolve_assembly | `timeline_assembly` | backend `resolve` only: the timeline, read back and compared with the plan. Skipped with a reason for backend `local` |
+| review_iteration | `local_render` or Resolve, `quality_control` | review copy, checked and corrected up to `max_qc_rounds` renders |
+| long_form_delivery | the same | `final_exports/long_form.mp4`, checked again |
+| short_form | `short_form`, `local_render`, `quality_control` | vertical shorts; an idea without its own hook, payoff or context is refused with the reason |
+| completion | `creator_state` | proof that the originals are unchanged, and `REPORT.md` |
+
+## Two backends
+
+- `local` (default): the plan is rendered with ffmpeg. This is a real video file, but **no Resolve timeline exists**, and the report says so.
+- `resolve`: the plan is built and rendered in Resolve through `resolve_executor`. It needs `resolve_project` and `resolve_output_dir`. The folder must lie outside `Projects/`, because exporting there is still an open decision (`RESOLVE_INTEGRATION.md`). Every revision gets its own timeline and file. This path has only run against the in-memory fake. Shorts are rendered locally with both backends.
+
+## Which words are kept
+
+- With `annotations`, the edit follows the story plan built on the moments a person or model marked.
+- Without them everything the creator said is kept in recording order, and only measured dead air and exact restarts are removed. Word heuristics alone may not throw speech away.
+- Words are never written or reordered inside a sentence. Captions quote the transcript, and the report says how many lines nobody has reviewed.
+
+## Settings
+
+`Projects/<slug>/production.json`, changed with `production set <slug> key=value`. Unknown keys and wrong types are refused. The full list with defaults is `ProductionConfig` in `orchestrator/production/config.py`.
+
+A setting that belongs to a finished stage takes effect only after that stage is reopened (`python -m creator_state reopen-stage`).
+
+## Limits
+
+- Quality control checks what can be measured. Whether the story, the jokes and the promise work needs a person watching.
+- Creator DNA is read when `dna_store` is set, and never updated by the pipeline. Learning needs the creator's review.
+- Speech recognition cuts segments at uncertain places and drops repetitions; captions and restart detection inherit that. Croatian recognition quality is unknown.
+- One run at a time per project. Stages run one after another.

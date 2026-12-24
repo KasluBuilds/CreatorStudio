@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -167,6 +168,23 @@ class EndToEndTests(unittest.TestCase):
         self.assertEqual(json.loads((project.dir / "qc/final_qc.json").read_text(encoding="utf-8"))["verdict"], "pass")
         self.assertEqual(project.load_state()["stages"]["resolve_assembly"]["status"], "completed")
         self.assertEqual(digest(self.video), self.before)
+
+    def test_a_finished_recognition_is_not_run_again(self):
+        from media_analysis.transcription import FixtureProvider, TranscriptSegment
+        self.assertEqual(self.cli("start", str(self.video.parent), "--project", "asr", "--title", "Asr", "--no-run")[0], 0)
+        project = Project(self.root / "Projects" / "asr")
+        calls = []
+
+        class Engine(FixtureProvider):
+            def transcribe(self, request):
+                calls.append(request.media.media_id)
+                return [TranscriptSegment(request.media.media_id, a, b, t) for a, b, t in LINES]
+        services = Services(transcriber=Engine(()))
+        for _ in range(2):      # both runs stop at the question who speaks; the second one starts a second later
+            res = run(project, services=services)
+            self.assertEqual(res.code, "SPEAKER_UNKNOWN", res)
+            time.sleep(1.1)
+        self.assertEqual(len(calls), 1)
 
     def question_srt(self):
         words = self.root / "question.srt"
