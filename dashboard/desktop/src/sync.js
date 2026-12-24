@@ -103,6 +103,15 @@ async function syncFromGitHub(fetchFn, { now = () => new Date() } = {}) {
     waves[w.id] = { sha: w.sha, manifest: manifestText, reports };
   }
 
+  // open pull requests with a status file of their own: they show what the progress figure will be once merged
+  let proposals = await github.fetchOpenPulls(fetchFn);
+  if (proposals) {
+    await mapLimit(proposals, 4, async (p) => {
+      try { p.status = await github.fetchFile(fetchFn, p.sha, 'PROJECT_STATUS.json'); } catch (err) { p.status = null; }
+    });
+    proposals = proposals.filter((p) => p.status && p.status !== files['PROJECT_STATUS.json']);
+  }
+
   const release = await github.fetchLatestRelease(fetchFn);
   return {
     schema: SNAPSHOT_SCHEMA,
@@ -112,6 +121,7 @@ async function syncFromGitHub(fetchFn, { now = () => new Date() } = {}) {
     waves,
     laneRefs: laneRefs(refsResult.refs),
     latestRelease: release,
+    proposals,
     warnings,
   };
 }

@@ -190,6 +190,7 @@ ul.evidence p { margin: .25em 0; font-size: 13px; }
 .orbit-table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .orbit-table th { text-align: left; font-weight: 600; padding: 4px 10px 4px 0; width: 28%; text-transform: capitalize; }
 .orbit-table td { padding: 4px 10px 4px 0; vertical-align: top; }
+.progress-table th { width: auto; text-transform: none; vertical-align: bottom; } .progress-table td, .progress-table th { padding: 5px 14px 5px 0; } .progress-table td:last-child { white-space: nowrap; } .progress-table td:only-child, .progress-table tr td:nth-child(4):last-child { white-space: normal; }
 /* Orbit operation sections: each list item is a card-like row; its left edge carries the activity colour (never the text alone) */
 .orbit-card ul.plain li { overflow-wrap: anywhere; line-height: 1.45; }
 .orbit-card ul.plain li.orbit-act { margin: .35em 0; padding: .5em .75em; border: 1px solid var(--line); border-left: 4px solid var(--muted); border-radius: 10px; background: var(--panel2); }

@@ -127,4 +127,20 @@ async function fetchLatestRelease(fetchFn) {
   }
 }
 
-module.exports = { REPO, REPO_URL, GitHubError, parseInfoRefs, fetchRefs, fetchRefsViaGit, fetchRefsViaApi, fetchFile, fetchLatestRelease, safePath, request };
+/** Open pull requests [{ number, title, url, sha }], or null when GitHub does not answer: it is an extra, not a need. */
+async function fetchOpenPulls(fetchFn, limit = 10) {
+  try {
+    const { res, status } = await request(fetchFn, `https://api.github.com/repos/${REPO.owner}/${REPO.name}/pulls?state=open&per_page=${limit}`,
+      { headers: { Accept: 'application/vnd.github+json' }, retries: 0 });
+    if (status === 404) return null;
+    const list = await res.json();
+    if (!Array.isArray(list)) return null;
+    return list.filter((p) => p && Number.isInteger(p.number) && p.head && /^[0-9a-f]{40}$/.test(p.head.sha || '')
+      && p.head.repo && p.head.repo.full_name === `${REPO.owner}/${REPO.name}`)
+      .map((p) => ({ number: p.number, title: String(p.title || ''), url: `${REPO_URL}/pull/${p.number}`, sha: p.head.sha }));
+  } catch (err) {
+    return null;
+  }
+}
+
+module.exports = { fetchOpenPulls, REPO, REPO_URL, GitHubError, parseInfoRefs, fetchRefs, fetchRefsViaGit, fetchRefsViaApi, fetchFile, fetchLatestRelease, safePath, request };

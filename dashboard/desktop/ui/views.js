@@ -242,6 +242,35 @@
       h('span', { class: 'link' }, 'Open checklist and details →'));
   }
 
+  // ------------------------------------------------------------ where the figure comes from
+  function recordLine(p) {
+    const age = p.record.ageDays === null ? 'has no date' : p.record.ageDays === 0 ? 'was updated today' : `was updated ${p.record.ageDays} day${p.record.ageDays === 1 ? '' : 's'} ago`;
+    const next = (p.pending || []).map((x) => `#${x.number} would make it ${fmtPct(x.implementation)}`).join('; ');
+    return h('p', { id: 'record-age' }, pill(p.record.old ? 'Old record' : 'Current record', p.record.old ? 'blocked' : 'done'), ` The status record ${age}.`, next ? ` Waiting to be merged: ${next}.` : '');
+  }
+
+  function table(head, rows) {
+    return h('table', { class: 'orbit-table progress-table' }, h('thead', null, h('tr', null, head.map((t) => h('th', { scope: 'col' }, t)))), h('tbody', null, rows.map((r) => h('tr', null, r.map((c) => h('td', null, c))))));
+  }
+
+  function renderProgress(model) {
+    const p = model.progress;
+    const points = (x) => String(Math.round(x * 100) / 100);
+    return h('div', { class: 'overview' },
+      h('section', { class: 'card' }, h('h1', null, `Where ${fmtPct(p.figure)} comes from`),
+        h('p', { class: 'big' }, `${points(p.points)} of ${p.total} weight points = ${fmtPct(p.figure)} implemented; ${fmtPct(p.verification)} verified.`),
+        p.adds_up ? null : h('p', { class: 'banner banner-bad' }, 'The parts below do not add up to the recorded figure: the record is incomplete or was edited by hand.'),
+        recordLine(p), h('p', { class: 'muted' }, 'Read from ', link(model.sync.commitUrl, `commit ${model.sync.shortCommit}`), '.',
+          p.lastRun ? ` Last recorded test run: ${p.lastRun.date}, ${p.lastRun.result || p.lastRun.id}.` : ' No test run is recorded.')),
+      card('How well the work is shown to work', table(['State', 'Milestones', 'Adds to the figure', 'Meaning'], p.groups.map((g) => [g.title, g.count ? `${g.count}: ${g.ids.join(', ')}` : '0', fmtPct(g.share), g.note]))),
+      card('Open pull requests that change the record', p.pending === null ? empty('GitHub did not answer, so this is not known.') : p.pending.length ? h('ul', { class: 'plain' }, p.pending.map((x) => h('li', null, link(x.url, `#${x.number}`), ` ${x.title}: ${fmtPct(x.implementation)} implemented, ${fmtPct(x.verification)} verified`,
+        h('div', { class: 'muted' }, x.changed.map((c) => `${c.id}: ${c.from} → ${c.to}`).join('; '))))) : empty('None.')),
+      card('Every milestone', table(['Milestone', 'State', 'Weight', 'Credit', 'Adds', 'Still open', 'Shown by', 'Last evidence'], p.rows.map((r) => [
+        h('a', { class: 'link', href: `#/roadmap?m=${r.id}` }, `${r.id} ${r.title}`), r.implState, String(r.weight), String(r.credit), fmtPct(r.share), fmtPct(r.missing), r.verLevel, r.lastEvidence || 'none']))),
+      card('Gaps in the record', p.incomplete.length ? h('ul', { class: 'plain' }, p.incomplete.map((r) => h('li', null, h('strong', null, r.id), ` ${r.gaps.join('; ')}`))) : empty('None found.')),
+      card('How it is calculated', h('ul', null, p.method.map((t) => h('li', null, t))), h('p', { class: 'muted' }, `Weights are ${String(p.weightsStatus).toLowerCase()}. The rules are in orchestrator/governance/status.py and only Lukas approves a change.`)));
+  }
+
   function renderOverview(model, nav) {
     const g = model.global;
     const major = model.milestones.find((m) => m.id === model.summary.major);
@@ -261,6 +290,8 @@
         h('div', { class: 'legend' }, h('span', { class: 'dot dot-impl' }), `Implementation ${fmtPct(g.implementation)}`, h('span', { class: 'dot dot-ver' }), `Verification ${fmtPct(g.verification)}`),
         h('p', { class: 'muted' }, `${g.milestoneCount} milestones, total weight ${g.totalWeight}. Weights are ${g.weightsStatus.toLowerCase()}${g.weightsStatus === 'PROPOSED' ? ': the percentages are provisional until Lukas reviews them' : ''}. Implementation means code exists; verification means it was demonstrated, and almost nothing is verified on real footage yet.`),
         h('p', { class: 'muted' }, 'These figures are copied from PROJECT_STATUS.json. This app never recalculates the global percentage.'),
+        recordLine(model.progress),
+        h('button', { class: 'btn', id: 'explain-progress', onclick: () => nav({ view: 'progress' }) }, 'Where does this figure come from?'), ' ',
         h('button', { class: 'btn', onclick: () => nav({ view: 'roadmap' }) }, 'Open the global roadmap →')));
     const majorCard = card('Current major milestone', major ? h('div', null, h('h3', { class: 'tight' }, h('a', { href: `#/roadmap?m=${major.id}`, class: 'link' }, `${major.id} ${major.title}`)), statePill(major.state),
       h('p', { class: 'muted' }, model.summary.majorWhy), h('p', null, major.implSummary || major.description)) : empty('Every milestone is implemented.'));
@@ -322,5 +353,5 @@
         h('p', null, 'Orbit is the name of the development supervisor and its observability view. This window is still the Creator Studio Dashboard: file names, release names and identifiers keep their existing names. Account usage is shown only when the snapshot labels it OBSERVED; otherwise it says unavailable and why.')));
   }
 
-  D.views = { renderOrbit, renderOverview, renderAgent, renderRoadmap, renderGate, renderMarkdown, statePill, STATE_LABEL };
+  D.views = { renderOrbit, renderOverview, renderProgress, renderAgent, renderRoadmap, renderGate, renderMarkdown, statePill, STATE_LABEL };
 })();
