@@ -52,6 +52,7 @@ class QCReport:
     render_sha256: str | None
     plan_hash: str | None
     human_review: tuple[str, ...] = ()       # not decided here, by design
+    expectations: tuple[dict[str, Any], ...] = ()       # the plan's own expectations and what decided each
     thresholds: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -123,7 +124,9 @@ def render_markdown(report: QCReport) -> str:
     lines += [f"- {c.description}{' (required)' if c.required else ''}: {_clean(c.reason)}" for c in not_run]
     if not not_run:
         lines.append("- Every automatic check that applies ran.")
-    lines += ["", "## For a person to judge"] + [f"- {h}" for h in report.human_review]
+    lines += ["", "## For a person to judge"] + [
+        f"- Stated in the plan ({_clean(e['qc_id'])}): {_clean(e['description'] or 'no description')}"
+        for e in report.expectations if e["status"] == "needs_person"] + [f"- {h}" for h in report.human_review]
     lines += ["", "## Checks", "", "| Check | Result | Note |", "|---|---|---|"]
     lines += [f"| {c.description} | {c.status.replace('_', ' ')} | {_clean(c.reason or '')} |" for c in report.checks]
     return "\n".join(lines) + "\n"

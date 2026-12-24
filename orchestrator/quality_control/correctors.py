@@ -62,13 +62,16 @@ def _set_caption_length(plan: EditPlan, issue: Issue, name: str, caption, frames
 
 
 def extend_caption(plan: EditPlan, issue: Issue) -> Correction | None:
-    """Let a caption stay longer, into empty space only: up to the next text and not past the end of the picture."""
+    """Let a caption stay longer, into empty space only: up to the next text, not past the end of the
+    picture and not long after its words."""
     c = next(c for c in plan.captions if c.caption_id == issue.caption_ids[0])
     m = _map(plan)
     limits = [max((s.end for s in m.video), default=0)]
     limits += [o.record_in for o in plan.captions if o.caption_id != c.caption_id and o.record_in >= c.record_in]
     limits += [a for a, _, s in m.titles if s.track_id == c.track_id and a >= c.record_in]
     limits += [s.start for s in m.video if s.segment.track_id == c.track_id and s.start >= c.record_in]
+    if issue.data["latest_end"] is not None:
+        limits.append(issue.data["latest_end"])
     frames = min(issue.data["want_frames"], min(limits) - c.record_in)
     if frames < issue.data["least_frames"] or frames <= c.duration_frames:
         return None

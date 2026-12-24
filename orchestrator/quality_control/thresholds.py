@@ -52,9 +52,11 @@ class QCThresholds:
     caption_line_chars_tall: int = _d(32, "longest line on a 9:16 frame, where the renderer does not break lines")
     caption_max_lines_wide: int = _d(2, "more lines cover the picture")
     caption_max_lines_tall: int = _d(3, "lines are short on a 9:16 frame")
+    caption_lead_max_s: float = _d(0.5, "a caption this far ahead of its words gives them away")
+    caption_linger_max_s: float = _d(1.5, "a caption may stay a moment after its words, not longer")
     caption_overlap_fix_max_frames: int = _d(6, "a longer overlap is not a rounding error; a person decides")
     # estimated text box: the plan has no text geometry, so it is computed from the edit_plan placement defaults
-    title_size: float = _d(0.08, "title letter height as a share of the frame height, as local_render draws it")
+    title_size: float = _d(0.08, "title letter height as a share of the shorter side, as local_render draws it")
     text_char_width_em: float = _d(0.56, "average width of a bold sans-serif letter")
     text_line_height_em: float = _d(1.15, "line distance")
     text_wrap_margin: float = _d(0.07, "side margin at which local_render breaks lines")

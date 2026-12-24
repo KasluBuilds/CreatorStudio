@@ -50,6 +50,7 @@ CHECKS: tuple[Check, ...] = (
     Check("caption_timing", "Caption time on screen and reading speed", p.caption_timing),
     Check("caption_lines", "Caption line length and number of lines", p.caption_lines),
     Check("caption_overlap", "One caption at a time", p.caption_overlap),
+    Check("caption_sync", "Captions shown while their words are heard", p.caption_sync),
     Check("safe_area", "Text inside the frame and its safe area (estimated)", p.safe_area),
     Check("captions_quote_transcript", "Captions quote the transcript", p.captions_quote_transcript),
     Check("rights_cleared", "Rights stated for every source that is not the creator's", p.rights_cleared),
@@ -97,7 +98,27 @@ def run_qc(plan: EditPlan, render_path: str | os.PathLike | None, *, profile: st
         records.append(CheckRecord(check.check_id, check.description, status, required, reason, outcome.measured,
                                    tuple(i.issue_id for i in found)))
     return QCReport(verdict_of(tuple(issues), tuple(records)), tuple(issues), tuple(records), profile, path,
-                    _digest(path) if ctx.file_ok else None, ctx.validation.plan_hash, HUMAN_REVIEW, limits.describe())
+                    _digest(path) if ctx.file_ok else None, ctx.validation.plan_hash, HUMAN_REVIEW,
+                    _expectations(ctx, records), limits.describe())
+
+
+# Which check decides each kind of expectation the plan states. A kind that is not listed needs a person.
+_DECIDED_BY = {"total_duration_frames": "frame_count", "frame_rate": "frame_rate", "resolution": "frame_size",
+               "no_gaps_on_base_tracks": "base_track_gaps", "sources_unmodified": "originals_unchanged",
+               "captions_match_transcript": "captions_quote_transcript"}
+
+
+def _expectations(ctx: Context, records: list[CheckRecord]) -> tuple[dict[str, Any], ...]:
+    """The plan's own QC expectations with the result of the check that decides each. "needs_person" is not a pass."""
+    status = {c.check_id: c.status for c in records}
+    unmet = {e.path for e in ctx.validation.errors if e.code.startswith("QC_EXPECTATION_")}
+    out = []
+    for n, q in enumerate(ctx.plan.qc_expectations):
+        by = _DECIDED_BY.get(q.kind)
+        result = ("failed" if f"/qc_expectations/{n}" in unmet else status[by] if by else "needs_person")
+        out.append({"qc_id": q.qc_id, "kind": q.kind, "description": q.description, "status": result,
+                    "decided_by": by})
+    return tuple(out)
 
 
 def _correctable(plan: EditPlan, issue: Issue, backend: str) -> bool:

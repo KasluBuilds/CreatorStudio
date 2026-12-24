@@ -79,6 +79,12 @@ RULES: dict[str, Rule] = {
     # captions
     "CAPTION_NOT_QUOTED": Rule("blocker", _CAP, "captions quote the transcript word for word",
                                "take the caption text from the transcript"),
+    "CAPTION_NOT_HEARD": Rule("major", _CAP, "captions only for words that are in the edit",
+                              "remove the caption or bring its words back"),
+    "CAPTION_OUT_OF_SYNC": Rule("major", _CAP, "the caption is on screen while its words are heard",
+                                "move the caption to its words"),
+    "CAPTION_SYNC_LOOSE": Rule("minor", _CAP, "the caption starts and ends close to its words",
+                               "move the caption's start or end to its words"),
     "CAPTION_FLASH": Rule("major", _CAP, "captions stay long enough to be noticed", "show it longer", "extend_caption"),
     "CAPTION_SHORT": Rule("minor", _CAP, "the comfortable minimum time on screen", "show it longer", "extend_caption"),
     "CAPTION_LONG": Rule("minor", _CAP, "at most the maximum time on screen", "split the caption"),
