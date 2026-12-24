@@ -218,6 +218,16 @@ class EndToEndTests(unittest.TestCase):
         res = run(project, services=Services(resolve_adapter=lambda: fake))
         self.assertEqual(res.status, "completed", (res, "\n".join(project.log.tail(15))))
         self.assertEqual(sum(n.startswith("res long form r1-") for n in fake.projects["Synthetic"]["timelines"]), 2)
+        # another project and another folder: built anew there, the first project stays as it is
+        other = self.root / "exports2"
+        other.mkdir()
+        C.save(project.dir, C.ProductionConfig.from_dict({**C.load(project.dir).to_dict(), "resolve_project": "Second",
+                                                          "resolve_output_dir": str(other)}))
+        res = run(project, services=Services(resolve_adapter=lambda: fake))
+        self.assertEqual(res.status, "completed", (res, "\n".join(project.log.tail(15))))
+        self.assertEqual(sum(n.startswith("res long form r1-") for n in fake.projects["Second"]["timelines"]), 1)
+        self.assertEqual(sum(n.startswith("res long form r1-") for n in fake.projects["Synthetic"]["timelines"]), 2)
+        self.assertEqual(len(list(other.iterdir())), 1)
 
     def test_an_unreachable_resolve_is_a_question_not_a_crash(self):
         from unittest import mock

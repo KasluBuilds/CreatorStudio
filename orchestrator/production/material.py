@@ -124,18 +124,20 @@ def speech_span(start: float, end: float, quiet: list[tuple[float, float]], othe
     vanish is left alone: then the measurement or the recognition is wrong."""
     quiet = sorted(q for q in quiet if q[1] - q[0] >= 2 * EDGE_MARGIN_S)
 
-    def belongs_to_another(x0: float, x1: float) -> bool:
-        return x1 > x0 and any(min(x1, e) - max(x0, s) >= 0.5 * (x1 - x0) for s, e in others)
+    def belongs_to_another(x0: float, x1: float, edge: float) -> bool:
+        """Another line covers most of this sound and reaches up to this line's edge."""
+        return x1 > x0 and any(min(x1, e) - max(x0, s) >= 0.5 * (x1 - x0) and s <= edge + 0.1 and e >= edge - 0.1
+                               for s, e in others)
 
     a, b = start, end
     for n, (g0, g1) in enumerate(quiet):
         before = quiet[n - 1][1] if n else 0.0
         after = quiet[n + 1][0] if n + 1 < len(quiet) else g1 + 1.0
         if g0 - SLIVER_S <= start <= g1 + DRIFT_S and g1 < end and (
-                start >= g0 or belongs_to_another(max(before, g0 - 1.0), g0)):
+                start >= g0 or belongs_to_another(max(before, g0 - 1.0), g0, start)):
             a = g1 - EDGE_MARGIN_S
         if g0 - DRIFT_S <= end <= g1 + SLIVER_S and start < g0 and (
-                end <= g1 or belongs_to_another(g1, min(after, g1 + 1.0))):
+                end <= g1 or belongs_to_another(g1, min(after, g1 + 1.0), end)):
             b = g0 + EDGE_MARGIN_S
             break               # a later pause is not at this line's end
     if words:

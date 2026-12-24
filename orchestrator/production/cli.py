@@ -60,14 +60,18 @@ def attribute(project: Project, by: str, *, names=None, start_s=None, end_s=None
         chosen = [i for i in chosen if i["name"] in names]
     if start_s is not None and start_s < 0 or None not in (start_s, end_s) and start_s >= end_s:
         raise ConfigError("--from must be 0 or more and smaller than --to")
+    for i in chosen:
+        length = (i["container"] or {}).get("duration_seconds")
+        if length is None and end_s is None:
+            raise ConfigError(f"{i['name']}: the duration is unknown; give --from and --to")
+        if length is not None and max(start_s or 0.0, 0.0 if end_s is None else end_s - 1.0) >= length:
+            raise ConfigError(f"{i['name']} is only {length} s long")
     if project.load_state()["stages"]["understand"]["status"] in schema.DONE_STATUSES:
         project.reopen_stage("understand", f"speaker statement by {by}")
     store = analysis.attribution_store(project)
     kind = Identity.CREATOR if identity == "creator" else Identity.OTHER_IDENTIFIED
     for i in chosen:
         end = end_s if end_s is not None else (i["container"] or {}).get("duration_seconds")
-        if end is None:
-            raise ConfigError(f"{i['name']}: the duration is unknown; give --from and --to")
         a, b = float(start_s or 0.0), float(end)
         earlier = any(e.media_id == i["id"] and e.scope == "span" and min(e.end_s, b) > max(e.start_s, a)
                       for _, e in store.all_evidence())

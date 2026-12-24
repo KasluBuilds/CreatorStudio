@@ -5,6 +5,7 @@ the same result after a crash or in a new session. Nothing here edits a transcri
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 from dataclasses import replace
@@ -272,16 +273,18 @@ def plan_validation(ctx: Context) -> StageResult:
                        f"valid for backend {ctx.cfg.backend}: {len(res.plan.segments)} segments, hash {plan_hash(res.plan)[:16]}")
 
 
-def _version(plan, round_no: int) -> str:
+def _version(ctx: Context, plan, round_no: int) -> str:
+    """Names one build: the round, the plan, and the Resolve project and folder it goes to."""
     from edit_plan import plan_hash
-    return f"r{round_no}-{plan_hash(plan)[:8]}"
+    what = "\n".join((plan_hash(plan), str(ctx.cfg.resolve_project), str(ctx.cfg.resolve_output_dir)))
+    return f"r{round_no}-{hashlib.sha256(what.encode()).hexdigest()[:8]}"
 
 
 def _resolve_version(ctx: Context, plan, round_no: int):
     """The plan as it is built in Resolve: its own timeline, state folder and export file for every round and every content, so
     neither a revision nor a run after reopening a stage touches an earlier one."""
     from edit_plan import ExportTarget
-    v = _version(plan, round_no)
+    v = _version(ctx, plan, round_no)
     return replace(plan, timeline=replace(plan.timeline, name=f"{plan.timeline.name} {v}"),
                    exports=(ExportTarget("out", ctx.cfg.resolve_output_dir, f"{ctx.dir.name}-{v}"),))
 
@@ -298,7 +301,7 @@ def _resolve_args(ctx: Context, plan, round_no: int) -> tuple:
             raise NeedsInput("RESOLVE_NOT_REACHABLE", str(exc), "start DaVinci Resolve, open a project, choose Workspace > Scripts > "
                                                                 "resolve_bridge, then run again") from exc
     return (_resolve_version(ctx, plan, round_no), adapter), {
-        "project_name": ctx.cfg.resolve_project, "state_dir": str(ctx.path(f"resolve/{_version(plan, round_no)}/x").parent),
+        "project_name": ctx.cfg.resolve_project, "state_dir": str(ctx.path(f"resolve/{_version(ctx, plan, round_no)}/x").parent),
         "media_roots": sorted({str(Path(s.path).parent) for s in plan.sources}), "output_roots": [ctx.cfg.resolve_output_dir],
         "transcript": _transcript(ctx)}
 
@@ -317,7 +320,7 @@ def _assemble(ctx: Context, plan, round_no: int):
     from timeline_assembly import assemble
     args, kw = _resolve_args(ctx, plan, round_no)
     # Decided once per version and kept, because a resumed assembly must get the same request again.
-    choice = f"resolve/{_version(plan, round_no)}-create-project.json"
+    choice = f"resolve/{_version(ctx, plan, round_no)}-create-project.json"
     if not (ctx.dir / choice).exists():
         ctx.write_json(choice, ctx.cfg.resolve_create_project and ctx.cfg.resolve_project not in args[1].project_names())
     res = assemble(*args, **kw, create_project=ctx.read_json(choice))
@@ -334,7 +337,7 @@ def _render_resolve(ctx: Context, plan, round_no: int) -> str:
     res = render_timeline(*args, **kw)
     _resolve_outcome(ctx, res, f"resolve/render-r{round_no}.json", f"render of version {round_no}")
     target = ctx.path(f"review_renders/review-r{round_no}.mp4")
-    shutil.copyfile(Path(ctx.cfg.resolve_output_dir) / f"{ctx.dir.name}-{_version(plan, round_no)}.mp4", target)
+    shutil.copyfile(Path(ctx.cfg.resolve_output_dir) / f"{ctx.dir.name}-{_version(ctx, plan, round_no)}.mp4", target)
     return str(target)
 
 
@@ -367,7 +370,7 @@ def _require_pass(report, what: str, notes: tuple = ()) -> None:
     if report.verdict != "pass":
         raise StageFailed("QC_" + report.verdict.upper(), f"{what} did not pass quality control",
                           [*notes, *(f"{i.severity} {i.code} at {i.timecode or 'the whole file'}: {i.evidence}" for i in report.issues),
-                           *(f"check {c.check_id} was not run: {c.reason}" for c in report.checks if c.status == "not_run")])
+                           *(f"check {c.check_id} was not run: {c.reason}" for c in report.checks if c.status == "not_run")][:40])
 
 
 def _write_qc(ctx: Context, rel: str, report) -> tuple[str, str]:
@@ -397,7 +400,13 @@ def review_iteration(ctx: Context) -> StageResult:
             stopped.append(exc)
             raise
 
-    loop = revision_loop(plan, render, qc=lambda p, path, **kw: _qc(ctx, p, path, "review"), max_rounds=ctx.cfg.max_qc_rounds,
+    def render_with_reason(p, round_no):        # the loop keeps only the message of a failed render
+        try:
+            return render(p, round_no)
+        except StageFailed as exc:
+            raise StageFailed(exc.code, "; ".join((exc.message, *exc.details))) from exc
+
+    loop = revision_loop(plan, render_with_reason, qc=lambda p, path, **kw: _qc(ctx, p, path, "review"), max_rounds=ctx.cfg.max_qc_rounds,
                          backend=ctx.cfg.backend)
     if stopped:
         raise stopped[0]

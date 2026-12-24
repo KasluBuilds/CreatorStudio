@@ -173,6 +173,8 @@ class SpeechSpanTests(unittest.TestCase):
         self.assertEqual(speech_span(7.0, 11.1, [(9.9, 10.85), (11.25, 13.0)], far)[1], 11.4)
         # the same sliver inside the neighbouring line is that line's word
         self.assertAlmostEqual(speech_span(1.25, 6.0, [(1.4, 2.4)], [(0.2, 1.4)])[0], 2.25)
+        # a guest's line that ends before the sliver does not own it
+        self.assertEqual(speech_span(9.9, 14.0, [(10.0, 11.0)], [(5.0, 9.55)])[0], 9.9)
         # a word with its own time is never given up
         self.assertEqual(speech_span(1.25, 6.0, [(1.4, 2.4)], [(0.2, 1.4)], [(1.25, 1.4), (2.4, 6.0)])[0], 1.25)
 
@@ -196,6 +198,38 @@ class ChangeTests(RunnerCase):
         marks.write_text("[1]")             # same setting, other content
         run(self.project)
         self.assertEqual(self.calls[0], "creative_plan")
+
+    def test_a_file_that_is_gone_changes_nothing(self):
+        srt = self.root / "a.srt"
+        srt.write_text("x")
+        config.save(self.project.dir, ProductionConfig(transcripts={"a.mp4": str(srt)}))
+        run(self.project)
+        self.calls.clear()
+        srt.unlink()
+        self.assertEqual((run(self.project).status, self.calls), ("completed", []))
+
+    def test_no_change_is_lost_by_a_crash_or_a_file_saved_meanwhile(self):
+        marks = self.root / "marks.json"
+        marks.write_text("[]")
+        config.save(self.project.dir, ProductionConfig(annotations=str(marks)))
+
+        def save_meanwhile(ctx):
+            marks.write_text("[1]")
+            return StageResult((ctx.write_json("analysis/creative_plan.json", {}),), "used the old marks")
+        self.behaviour["creative_plan"] = save_meanwhile
+        run(self.project)
+        self.calls.clear()
+        run(self.project)
+        self.assertEqual(self.calls[0], "creative_plan")
+        with mock.patch.object(runner, "_record_success", side_effect=KeyboardInterrupt):
+            self.project.reopen_stage("plan_validation", "test")
+            with self.assertRaises(KeyboardInterrupt):
+                run(self.project)
+        self.assertIn("plan_validation", json.loads((self.project.dir / changes.USED).read_text()))
+
+    def test_damaged_record_of_used_settings_is_a_question(self):
+        (self.project.dir / changes.USED).write_text("{")
+        self.assertEqual(run(self.project).code, "USED_SETTINGS_DAMAGED")
 
     def test_an_old_deliverable_does_not_stay_in_place_after_a_failed_run(self):
         def deliver(ctx):

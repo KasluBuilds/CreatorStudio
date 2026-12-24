@@ -96,9 +96,11 @@ def _run(project: Project, services: Services, until: str | None) -> RunResult:
         cfg = load_config(project.dir)
     except ConfigError as exc:
         return stop("needs_input", None, "CONFIG_INVALID", str(exc), "correct production.json")
-    changes.reopen_changed(project, cfg)
     try:
+        changes.reopen_changed(project, cfg)
         changes.set_aside(project)
+    except ConfigError as exc:
+        return stop("needs_input", None, "USED_SETTINGS_DAMAGED", str(exc), f"delete {changes.USED} in the project folder")
     except OSError as exc:
         return stop("needs_input", None, "DELIVERABLE_IN_USE", f"an outdated deliverable could not be moved aside: {exc}",
                     "close the program that has the file open and run again")
@@ -111,9 +113,9 @@ def _run(project: Project, services: Services, until: str | None) -> RunResult:
                         "<op_id> --applied yes|no --note \"what you checked\"")
         _close_abandoned(project, stage)
         try:
+            changes.remember(project, cfg, stage)
             res = stages.HANDLERS[stage](Context(project, cfg, services, stage))
             _record_success(project, stage, res)
-            changes.remember(project, cfg, stage)
         except NeedsInput as exc:
             project.fail_stage(stage, f"needs input: {exc}. Next: {exc.how}")
             return stop("needs_input", stage, exc.code, exc.message, exc.how)

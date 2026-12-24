@@ -10,15 +10,16 @@ from creator_state import schema, util
 from creator_state.project import Project
 
 from .config import ProductionConfig
+from .errors import ConfigError
 
 USED = "production_used.json"
 SUPERSEDED = "superseded"
 # The settings each stage reads. Together they name every setting (test_production checks that).
 READS = {"understand": ("language", "whisper_model", "transcripts", "dialogue_sources"),
          "research": ("research_topic", "research_questions", "audience"),
-         "creative_plan": ("central_idea", "audience_promise", "judged_by", "annotations", "dna_store"),
+         "creative_plan": ("central_idea", "audience_promise", "judged_by", "annotations", "dna_store", "width", "height"),
          "asset_acquisition": ("asset_library", "asset_attestations", "external_assets", "private_terms"),
-         "plan_validation": ("width", "height", "captions", "backend"),
+         "plan_validation": ("captions", "backend"),
          "resolve_assembly": ("resolve_project", "resolve_create_project", "resolve_output_dir"),
          "review_iteration": ("max_qc_rounds",),
          "short_form": ("shorts",)}
@@ -42,10 +43,28 @@ def _print_of(cfg: ProductionConfig, stage: str) -> dict:
 
 def _load(project: Project) -> dict:
     p = project.dir / USED
-    return json.loads(p.read_text(encoding="utf-8")) if p.is_file() else {}
+    if not p.is_file():
+        return {}
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and all(isinstance(v, dict) for v in data.values()):
+            return data
+    except ValueError:
+        pass
+    raise ConfigError(f"{USED} is damaged; delete it (then reopen by hand every finished stage whose settings you changed)")
+
+
+def _same(before, now, name: str) -> bool:
+    """A named file that has disappeared is no change: its content was already used and nothing better is known."""
+    if before == now:
+        return True
+    if name not in FILES or not (isinstance(before, list) and isinstance(now, list)) or before[0] != now[0]:
+        return False
+    return all(b == n or n is None for b, n in zip(before[1], now[1]))
 
 
 def remember(project: Project, cfg: ProductionConfig, stage: str) -> None:
+    """Called before the stage runs, so that neither a crash nor a file saved meanwhile can hide a change."""
     if stage in READS:
         util.atomic_write_text(project.dir / USED, util.pretty_json({**_load(project), stage: _print_of(cfg, stage)}))
 
@@ -57,7 +76,7 @@ def reopen_changed(project: Project, cfg: ProductionConfig) -> str | None:
         if stage not in used or state[stage]["status"] not in schema.DONE_STATUSES:
             continue
         now = _print_of(cfg, stage)
-        names = [n for n in now if used[stage].get(n) != now[n]]
+        names = [n for n in now if not _same(used[stage].get(n), now[n], n)]
         if names:
             why = f"settings changed since this stage was finished: {', '.join(names)}"
             project.reopen_stage(stage, why)

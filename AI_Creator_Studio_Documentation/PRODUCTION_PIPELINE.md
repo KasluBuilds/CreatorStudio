@@ -71,7 +71,7 @@ python -B -m production status <slug>
 
 `Projects/<slug>/production.json`, changed with `production set <slug> key=value`. Unknown keys and wrong types are refused. The full list with defaults is `ProductionConfig` in `orchestrator/production/config.py`.
 
-After a setting is changed, the next run reopens the earliest finished stage that reads it (also when a file named in a setting has new content), and everything after it is done again. `production_used.json` holds the values each stage was done with.
+After a setting is changed, the next run reopens the earliest finished stage that reads it (also when a transcript, annotations or attestation file has new content; a change inside a model, a DNA store or an asset library is not noticed), and everything after it is done again. `production_used.json` holds the values each stage was done with.
 
 ## Limits
 
