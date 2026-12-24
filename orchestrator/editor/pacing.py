@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import dataclass
 from fractions import Fraction
-from typing import Sequence
+from typing import Callable, Sequence
 
 from edit_plan.frames import FrameRate
 
@@ -32,7 +32,7 @@ class Span:
     start: int
     end: int
     why: str
-    conditional: bool = False           # the brief allows tightening "if audio shows it is dead air"
+    conditional: bool = False           # the brief says "keep unless audio shows it is dead air" and nothing more
     is_pause: bool = False
 
     def touches(self, a: int, b: int) -> bool:
@@ -62,7 +62,8 @@ class SourceContext:
         return next((p for p in self.protected if p.touches(a, b)), None)
 
     def named(self, a: int, b: int) -> Span | None:
-        return next((p for p in self.named_pauses if p.touches(a, b)), None)
+        """The brief's wish for this pause; a specific wish outranks the generic conditional one."""
+        return min((p for p in self.named_pauses if p.touches(a, b)), key=lambda p: p.conditional, default=None)
 
     def quiet_in(self, a: int, b: int) -> tuple[tuple[int, int] | None, int]:
         """(longest measured quiet stretch inside [a, b), frames of [a, b) that are NOT quiet)."""
@@ -75,9 +76,10 @@ def secs(v: Fraction) -> str:
     return f"{float(v):.2f} s"
 
 
-def edit_range(ctx: SourceContext, entries: Sequence[Entry], start: int, end: int, cfg: EditorConfig, item: str,
-               decisions: Log, suggestions: Log) -> list[tuple[int, int]]:
-    """Kept parts of `[start, end)`; `entries` are the transcript entries inside it, in order."""
+def edit_range(ctx: SourceContext, entries: Sequence[Entry], start: int, end: int, cfg: EditorConfig,
+               item: Callable[[Entry], str], decisions: Log, suggestions: Log) -> list[tuple[int, int]]:
+    """Kept parts of `[start, end)`; `entries` are the transcript entries inside it, in order. `item` names the brief
+    section an entry belongs to."""
     removed: list[tuple[int, int]] = []
     dropped: set[int] = set()
     texts = Counter(tuple(tokens(e.text)) for e in ctx.entries)
@@ -88,7 +90,7 @@ def edit_range(ctx: SourceContext, entries: Sequence[Entry], start: int, end: in
             if found is None or (j > i + 1 and n < 4) or (n < 2 and found[0] != "exact"):
                 continue                        # one shared opening word, or a short line that comes back later
             cut, why, evidence = _judge_repeat(ctx, entries, i, j, found, start, cfg, texts)
-            where = dict(source_id=ctx.source_id, source_in=first.start, source_out=entries[j].end, brief_item_id=item)
+            where = dict(source_id=ctx.source_id, source_in=first.start, source_out=entries[j].end, brief_item_id=item(first))
             if cut is None:
                 suggestions.add("repeat", "suggested", f"possible repeated take, kept: {why}", evidence, 0.4, **where)
             else:
@@ -102,7 +104,7 @@ def edit_range(ctx: SourceContext, entries: Sequence[Entry], start: int, end: in
     for k, (left, right) in enumerate(zip(entries, entries[1:])):
         reach = max(reach, left.end)
         if k not in dropped and right.start - reach >= ctx.count(MIN_PAUSE_S):
-            cut = _judge_pause(ctx, reach, right.start, cfg, item, decisions, suggestions)
+            cut = _judge_pause(ctx, reach, right.start, cfg, item(left), decisions)
             if cut:
                 removed.append(cut)
     _report_only(ctx, [e for i, e in enumerate(entries) if i not in dropped], cfg, item, suggestions)
@@ -155,8 +157,8 @@ def _judge_repeat(ctx, entries, i, j, found, start, cfg, texts):
         if hit:
             no = f"it touches material the brief singles out ({hit.why})"
     if no is None:
-        h = ctx.count(cfg.kept_pause_s) // 2
         before = max([start] + [e.end for e in entries[:i]])
+        h = ctx.count(cfg.named_pause_kept_s if i and ctx.named(before, first.start) else cfg.kept_pause_s) // 2
         out, problem_out = (start, None) if i == 0 else _cut_point(ctx, before, first.start, h)
         back, problem_back = _cut_point(ctx, first.end, second.start, h)
         no = problem_out or problem_back
@@ -187,7 +189,7 @@ def _cut_point(ctx: SourceContext, a: int, b: int, handle: int) -> tuple[int, st
 
 # ----------------------------------------------------------------------------- pauses
 
-def _judge_pause(ctx, a, b, cfg, item, decisions, suggestions) -> tuple[int, int] | None:
+def _judge_pause(ctx, a, b, cfg, item, decisions) -> tuple[int, int] | None:
     length = ctx.seconds(b - a)
     where = dict(source_id=ctx.source_id, source_in=a, source_out=b, brief_item_id=item)
     evidence = [f"transcript: no words for {secs(length)}"]
@@ -202,17 +204,13 @@ def _judge_pause(ctx, a, b, cfg, item, decisions, suggestions) -> tuple[int, int
     named = ctx.named(a, b)
     if guard:
         return keep(f"timing around {guard.why} is part of it")
-    if named:
-        if named.conditional and measured and quiet and ctx.seconds(loud) <= UNEXPLAINED_SOUND_S:
-            suggestions.add("pause", "suggested", f"{named.why}: the audio is quiet, so by the brief's own note this may be "
-                            f"dead air; tightening to {cfg.kept_pause_s:g} s would save "
-                            f"{secs(length - Fraction(repr(cfg.kept_pause_s)))}. Check the picture first", evidence, 0.5, **where)
+    if named and not (named.conditional and measured):
         return keep(f"the brief lists it to preserve ({named.why})")
     if measured and ctx.seconds(loud) > UNEXPLAINED_SOUND_S:
         return keep(f"{secs(ctx.seconds(loud))} of sound here is not in the transcript; nobody has said what happens, so it "
                     f"stays", 0.8)
     threshold = cfg.pause_threshold_s if measured else cfg.transcript_only_threshold_s
-    keep_s = cfg.kept_pause_s if measured else cfg.transcript_only_kept_s
+    keep_s = cfg.named_pause_kept_s if named else cfg.kept_pause_s if measured else cfg.transcript_only_kept_s
     if threshold is None:
         return keep("only the transcript shows a gap; without audio data pauses are not touched")
     if length <= Fraction(repr(threshold)):
@@ -221,6 +219,8 @@ def _judge_pause(ctx, a, b, cfg, item, decisions, suggestions) -> tuple[int, int
     lo, hi = max(a + half, quiet[0]), min(b - half, quiet[1])
     if ctx.seconds(hi - lo) < MIN_GAIN_S:
         return keep("the part that could go is too short to be worth a cut")
+    if named:
+        evidence.append(f"brief: {named.why}")
     evidence.append("picture: not analysed")
     decisions.add("pause", "tightened", f"{secs(length)} of dead air reduced to {secs(ctx.seconds((lo - a) + (b - hi)))}",
                   evidence, 0.8 if measured else 0.5, **{**where, "source_in": lo, "source_out": hi})
@@ -231,7 +231,7 @@ def _judge_pause(ctx, a, b, cfg, item, decisions, suggestions) -> tuple[int, int
 
 def _report_only(ctx, entries, cfg, item, suggestions) -> None:
     for e in entries:
-        where = dict(source_id=ctx.source_id, source_in=e.start, source_out=e.end, brief_item_id=item)
+        where = dict(source_id=ctx.source_id, source_in=e.start, source_out=e.end, brief_item_id=item(e))
         said = fillers(e.text)
         if said:
             suggestions.add("filler", "suggested", f"filler words, kept: {', '.join(said)}. Fillers are part of how the "

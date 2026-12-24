@@ -135,14 +135,36 @@ class PauseTests(Base):
         never = EditorConfig(transcript_only_threshold_s=None)
         self.assertEqual(picked(self.ok(c.build(audio=None, config=never)).decisions, "pause", "tightened"), [])
 
-    def test_pause_named_in_preserve_is_never_cut_but_suggested(self):
-        lines = [HR[0], (9, 13, HR[1][2]), (13.4, 17, HR[2][2])]       # 4 s gap: the director writes a preserve note
-        c = Case(lines, [note(1, 5, "opinion"), note(13.4, 17, "opinion")])
+    LONG = [HR[0], (9, 13, HR[1][2]), (13.4, 17, HR[2][2])]            # 4 s gap: the director writes its generic note
+
+    def test_generic_preserve_note_yields_to_measured_dead_air(self):
+        c = Case(self.LONG, [note(1, 5, "opinion"), note(13.4, 17, "opinion")])
         self.assertTrue(any("pause p1" in p for s in c.brief.arcs[0].sections for p in s.preserve))
         res = self.ok(c.build())
-        self.assertEqual(len(ranges(res)), 1)
-        self.assertTrue(any("preserve" in d.reason for d in picked(res.decisions, "pause", "kept")))
-        self.assertTrue(any("dead air" in s.reason for s in picked(res.suggestions, "pause")))
+        d = picked(res.decisions, "pause", "tightened")[0]
+        self.assertAlmostEqual(4 - (d.source_out - d.source_in) / FPS, 0.8, delta=0.05)
+        self.assertTrue(any("unless audio shows" in e for e in d.evidence) and any("measured quiet" in e for e in d.evidence))
+        self.assertEqual(res.stats["time_removed_s"], res.stats["silence_tightened_s"])
+        self.assertAlmostEqual(res.stats["time_removed_s"], 3.2, delta=0.05)
+
+    def test_named_pause_stays_without_full_evidence(self):
+        notes = [note(1, 5, "opinion"), note(13.4, 17, "opinion")]
+        c = Case(self.LONG, notes)
+        loud = c.quiet((6, 7))
+        for name, audio in (("no audio data", None), ("measured, never quiet", {"v1": []}), ("sound in the pause", loud)):
+            with self.subTest(name):
+                self.assertEqual(ranges(self.ok(c.build(audio=audio))), ranges(self.ok(c.build(audio=None))))
+                self.assertEqual(len(ranges(c.build(audio=audio))), 1)
+        for kind in ("humor_or_reaction", "reveal", "demonstration"):
+            with self.subTest(kind):
+                self.assertEqual(len(ranges(self.ok(Case(self.LONG, notes + [note(9, 13, kind, 0.3)]).build()))), 1)
+        generic = next(p for s in c.brief.arcs[0].sections for p in s.preserve)
+        for wish in ("pause p1: the beat before the reveal", generic + ", she looks at the fan", "p1 is a reaction"):
+            for wishes in ([wish], [generic, wish], [wish, generic]):
+                with self.subTest(wishes):
+                    b = c.brief.to_dict()
+                    b["arcs"][0]["sections"][0]["preserve"] = wishes
+                    self.assertEqual(len(ranges(self.ok(c.build(brief=b)))), 1)
 
     def test_pauses_next_to_protected_moments_are_kept(self):
         for kind in ("humor_or_reaction", "reveal", "demonstration", "other"):
@@ -308,6 +330,99 @@ class ColdOpenTests(Base):
         self.assertFalse(c.brief.hooks)
         res = self.ok(c.build(config=EditorConfig(force_cold_open=True)))
         self.assertEqual(picked(res.decisions, "cold_open")[0].action, "skipped")
+
+
+class FullCoverageTests(Base):
+    FULL = EditorConfig(coverage="full")
+    LINES = [(0, 5, "Prvo slažem policu."), (5.4, 9, "Danas testiram komoru."), (100, 105, "Ovo nitko nije označio."),
+             (105.4, 110, "Ni ovo nije označeno."), (200, 205, "Senzor vlage pada."), (205.4, 210, "To je sve.")]
+
+    def case(self, speakers=None, notes=((5.4, 9), (200, 205))):
+        c = Case(self.LINES, [note(a, b, "opinion", 0.3) for a, b in notes])
+        for i, r in enumerate(c.transcript["v1"]):
+            r["speaker"] = speakers[i] if speakers else "creator"
+        return c
+
+    def said(self, c, res):
+        return [r["text"] for a, b in ranges(res) for r in c.transcript["v1"] if a <= r["start_frame"] < b]
+
+    def test_keeps_everything_the_creator_says_in_order(self):
+        c = self.case()
+        self.assertGreater(self.ok(c.build()).stats["speech_left_out_s"], 0)
+        res = self.ok(c.build(config=self.FULL))
+        self.assertWordsWhole(c, res)
+        self.assertEqual(self.said(c, res), [t for _, _, t in self.LINES])
+        self.assertEqual((res.stats["speech_left_out_s"], res.stats["speech_removed_s"]), (0, 0))
+        self.assertLess(res.stats["total_duration_s"], 35)             # two 90 s silences are gone
+        self.assertEqual([m.name for m in res.plan.markers][0], "Lead-in")
+        self.assertEqual(len(res.plan.markers), 3)                     # lead-in and the brief's two sections
+        quiet_unknown = self.ok(c.build(audio={"v1": []}, config=self.FULL))
+        self.assertGreater(quiet_unknown.stats["total_duration_s"], 200)       # measured sound: nothing is dead air
+
+    def test_others_are_left_out_with_a_record(self):
+        c = self.case(["creator", "creator", "other", None, "creator", "creator"])
+        res = self.ok(c.build(config=self.FULL))
+        self.assertEqual(self.said(c, res), [self.LINES[i][2] for i in (0, 1, 4, 5)])
+        d = picked(res.decisions, "range", "skipped")
+        self.assertEqual([len(x.evidence) for x in d], [2])
+        self.assertIn("EDITOR_SPEECH_NOT_ATTRIBUTED", res.report.codes("warning"))
+        for a, b in ranges(res):                                       # not even a frame of the other voice
+            self.assertFalse(a < 110 * FPS and 100 * FPS < b)
+
+    def test_unlabelled_lines_count_only_inside_a_creator_moment(self):
+        c = self.case([None] * 6)
+        self.assertEqual(self.said(c, self.ok(c.build(config=self.FULL))), [self.LINES[1][2], self.LINES[4][2]])
+        c = self.case(["other"] * 6)
+        self.refused(c.build(config=self.FULL), "EDITOR_SPEAKER_NOT_CREATOR")
+
+    def test_neighbour_rounding_does_not_lend_attribution(self):
+        c = self.case([None] * 6)
+        c.transcript["v1"][1]["end_frame"] = 230
+        c.transcript["v1"][2].update(start_frame=229, end_frame=300)   # one frame of overlap, as rounding outwards gives
+        res = self.ok(c.build(config=self.FULL))
+        left_out = " ".join(e for d in picked(res.decisions, "range", "skipped") for e in d.evidence)
+        self.assertIn("transcript entry 2:", left_out)
+        self.assertNotIn("transcript entry 1:", left_out)
+
+    def test_overlapping_voice_is_reported_and_footage_not_doubled(self):
+        c = self.case(["creator", "other", "creator", "creator", "creator", "creator"], notes=((0, 5), (200, 205)))
+        rows = c.transcript["v1"]
+        rows[1].update(start_frame=50, end_frame=80)
+        rows[2].update(start_frame=110, end_frame=200)
+        res = self.ok(c.build(audio=None, config=self.FULL))
+        self.assertIn("EDITOR_OTHER_VOICE_AUDIBLE", res.report.codes("warning"))
+        r = ranges(res)
+        self.assertTrue(all(a[1] <= b[0] for a, b in zip(r, r[1:])), r)
+
+    def test_restarts_and_jokes_follow_the_same_rules(self):
+        lines = [(0, 4, "Danas testiram komoru."), (5, 7, "Ventilator stalno puše"), (7.8, 12, "Ventilator stalno puše suhi zrak."),
+                 (13.3, 16, "Baš sam pametan."), (17.3, 20, "To je sve.")]
+        c = Case(lines, [note(13.3, 16, "humor_or_reaction", 0.3)])
+        for r in c.transcript["v1"]:
+            r["speaker"] = "creator"
+        res = self.ok(c.build(config=self.FULL))
+        self.assertEqual(self.said(c, res), [lines[i][2] for i in (0, 2, 3, 4)])
+        self.assertEqual(len(ranges(res)), 2)                          # both pauses around the joke are untouched
+
+    def test_no_cold_open_and_sources_in_inventory_order(self):
+        c = ColdOpenTests().case()
+        for r in c.transcript["v1"]:
+            r["speaker"] = "creator"
+        extra = copy.deepcopy(c.inventory["sources"][0])
+        extra.update(source_id="a0", path="C:\\Synth\\Media\\b.mp4")
+        c.inventory["sources"].append(extra)
+        c.transcript["a0"] = [{"start_frame": 10, "end_frame": 90, "text": "Dodatna snimka.", "speaker": "creator"}]
+        res = self.ok(c.build(config=EditorConfig(coverage="full", force_cold_open=True)))
+        self.assertEqual(picked(res.decisions, "cold_open")[0].action, "skipped")
+        order = [s.source_id for s in res.plan.segments if s.purpose == "dialogue"]
+        self.assertEqual(order, sorted(order, reverse=True))
+        self.assertIn("a0", order)
+        starts = [s.source_in for s in res.plan.segments if s.source_id == "v1"]
+        self.assertEqual(starts, sorted(starts))
+
+    def test_bad_value(self):
+        with self.assertRaises(ValueError):
+            EditorConfig(coverage="all")
 
 
 class OverlayTests(Base):
@@ -523,7 +638,7 @@ class PlanTests(Base):
     def test_speech_left_out_by_the_brief_is_reported(self):
         lines = [(0, 5, "Danas testiram."), (50, 60, "Ovo nitko nije označio."), (100, 105, "To je sve.")]
         res = self.ok(Case(lines, [note(0, 5, "opinion"), note(100, 105, "opinion")]).build())
-        self.assertEqual(res.stats["speech_not_chosen_by_brief_s"], 10)
+        self.assertEqual(res.stats["speech_left_out_s"], 10)
         self.assertIn("EDITOR_SPEECH_NOT_CHOSEN", res.report.codes("warning"))
         self.assertNotIn("EDITOR_SPEECH_NOT_CHOSEN", self.ok(Case(HR, WHOLE).build()).report.codes())
 
@@ -557,8 +672,11 @@ class PlanTests(Base):
                 lines.append((start, t, text + rnd.choice([".", "", ","])))
             c = Case(lines, [note(a, b, rnd.choice(kinds), round(rnd.random(), 2)) for a, b, _ in lines if rnd.random() < 0.4]
                      or [note(*lines[0][:2], "opinion")])
+            mode = rnd.choice(["brief", "full"])
+            for row in c.transcript["v1"]:
+                row["speaker"] = "creator"
             res = self.ok(c.build(audio=rnd.choice(["quiet", None]), assets=[asset(keywords=["gljive"]), asset("x", keywords=["zrak"])],
-                                  config=EditorConfig(captions=rnd.random() < 0.5)))
+                                  config=EditorConfig(captions=rnd.random() < 0.5, coverage=mode)))
             self.assertWordsWhole(c, res)
             body = [d for d in res.decisions if d.kind == "range"]
             self.assertTrue(body)
