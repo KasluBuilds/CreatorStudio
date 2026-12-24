@@ -10,6 +10,7 @@ import shutil
 import struct
 import sys
 import tempfile
+import time
 import unittest
 import wave
 from array import array
@@ -21,7 +22,8 @@ from media_analysis.audio_analysis import analyze_wav
 from media_analysis.models import CapabilityError, MediaAnalysisError, MediaRef
 from media_analysis.transcription import (Transcript, TranscriptionProvider, TranscriptionRequest, load_transcript,
                                           run_transcription, save_transcript)
-from transcription_engines import (EngineError, FfmpegWhisperProvider, RunResult, default_runner, evaluate,
+from transcription_engines import (EngineError, ExternalProvider, FfmpegWhisperProvider, RunResult, choose, default_runner,
+                                   discover, evaluate, load_engine_file,
                                    export_transcript, format_table, import_transcript, plan_chunks, to_srt, to_vtt,
                                    transcribe_wav)
 from transcription_engines.__main__ import main
@@ -568,6 +570,169 @@ class TestInstalledFfmpeg(TempCase):
         self.assertEqual(saved.segments[0].text, "text from 0")
         self.assertIsNotNone(saved.audio_copy_id)
         self.assertRegex(saved.provenance.version, r"m\.bin\+sha256-[0-9a-f]{64}")
+
+
+STAND_IN = """
+import json, sys, time, wave
+P = "creatorstudio-transcription/1"
+here = json.load(open(sys.argv[1], encoding="utf-8"))
+def answer(d, code=0):
+    sys.stdout.buffer.write(json.dumps({"protocol": P, **d}, ensure_ascii=False).encode("utf-8")); sys.exit(code)
+print("loading", file=sys.stderr)
+if sys.argv[2] == "capabilities":
+    answer(here["capabilities"])
+ask = json.load(open(sys.argv[4], encoding="utf-8"))
+wave.open(ask["audio_path"]).close()
+time.sleep(here.get("sleep", 0))
+if "raw" in here:
+    sys.stdout.write(here["raw"]); sys.exit(here.get("code", 0))
+json.dump(ask, open(sys.argv[1] + ".asked", "w", encoding="utf-8"))
+answer(here["answer"], here.get("code", 0))
+"""
+CAPS = {"version": "1.0+m1", "available": True, "synthetic": True, "languages": ["hr", "en"], "varieties": ["kajkavian"],
+        "word_timestamps": True, "speaker_labels": True}
+ROW = {"start_s": 0.5, "end_s": 1.5, "text": "Kaj je to, šećer?", "language": "hr", "variety": "kajkavian", "confidence": 0.9,
+       "speaker_id": "S1", "words": [{"text": "Kaj", "start_s": 0.5, "end_s": 0.7, "confidence": 0.8}, {"text": "je", "start_s": 0.7, "end_s": 0.8},
+                                     {"text": "to,", "start_s": 0.8, "end_s": 1.0}, {"text": "šećer?", "start_s": 1.0, "end_s": 1.5}],
+       "language_spans": [{"start_char": 0, "end_char": 17, "language": "hr"}]}
+
+
+class TestExternalEngine(TempCase):
+    """A real child process that answers from a script: it proves the connection, not recognition."""
+
+    def engine(self, caps=None, segments=(ROW,), *, options=None, name="stand-in", **behaviour):
+        script = self.file("engine.py", STAND_IN)
+        data = self.file(f"{name}.json", json.dumps({"capabilities": {**CAPS, **(caps or {})},
+                                                     "answer": {"version": "1.0+m1", "segments": list(segments)}, **behaviour}))
+        f = self.file(f"{name}.engine.json", json.dumps({
+            "protocol": "creatorstudio-transcription/1", "name": name, "command": [sys.executable, "-I", str(script), str(data)],
+            "options": options or {}, "timeout_s": behaviour.get("timeout", 30)}))
+        self.asked = Path(str(data) + ".asked")
+        return ExternalProvider(load_engine_file(f))
+
+    def wav(self):
+        return write_wav(self.dir / "šum.wav", [(2, True)])
+
+    def test_everything_the_engine_reports_reaches_the_transcript(self):
+        p = self.engine(options={"beam": 5})
+        self.assertIsInstance(p, TranscriptionProvider)
+        t = transcribe_wav(p, self.wav(), "m1", language="hr")
+        s = t.segments[0]
+        self.assertEqual((s.text, s.variety, s.speaker_id, s.confidence, len(s.words), s.words[3].text), ("Kaj je to, šećer?", "kajkavian", "S1", 0.9, 4, "šećer?"))
+        self.assertEqual((t.provenance.engine, t.provenance.version, t.provenance.kind, t.verification, t.word_timestamps),
+                         ("stand-in", "1.0+m1+beam-5", "synthetic_fixture", "unverified", "engine"))
+        self.assertEqual(t.provenance.settings["option_beam"], 5)
+        asked = json.loads(self.asked.read_text(encoding="utf-8"))
+        self.assertEqual((asked["language"], asked["options"], asked["duration_s"]), ("hr", {"beam": 5}, 2.0))
+        self.assertEqual(load_transcript(save_transcript(self.dir / "out", t)), t)
+        self.assertGreater(p.last_run["runtime_s"], 0)
+
+    def test_answers_that_do_not_hold_are_refused(self):
+        def row(**change):
+            return [{**ROW, **change}]
+        word = {"text": "Kaj je to, šećer?", "start_s": 0.5, "end_s": 1.5}
+        cases = [row(end_s=9.0), row(start_s=1.5), row(start_s=-1), row(text=" "), row(text=None), row(confidence=1.4), row(confidence="high"),
+                 row(speaker="S1"), row(words=[{**word, "text": "Što je to?"}]), row(words=[{**word, "end_s": 1.9}]), row(words=[{"text": "Kaj"}]),
+                 row(words=5), row(words=[{**ROW["words"][0], "confidance": 1}, *ROW["words"][1:]]), row(words=[{**word, "text": "Kaj je to,šećer?"}]), row(speaker_id=""), row(language_spans=[{"start_char": 3, "end_char": 1, "language": "hr"}]), ["text"],
+                 [{**ROW, "start_s": 1.0, "words": None}, {**ROW, "words": None}]]
+        wav = self.wav()
+
+        def refused(segments):
+            p = ExternalProvider(engine, runner=lambda argv, t: RunResult(0, json.dumps(
+                {"protocol": "creatorstudio-transcription/1", **(CAPS if "capabilities" in argv else {"version": "1.0+m1", "segments": segments})}).encode(), b""))
+            return self.assertCode("ENGINE_ANSWER_INVALID", transcribe_wav, p, wav, "m1")
+        engine = self.engine().engine
+        for segments in cases:
+            with self.subTest(segments=str(segments)[:90]):
+                refused(segments)
+        self.assertCode("EMPTY_OUTPUT", transcribe_wav, self.engine(segments=[]), wav, "m1")
+
+    def test_a_stand_in_cannot_pass_as_a_real_engine(self):
+        for caps in ({"synthetic": "true"}, {"synthetic": 1}, {"syntetic": True}):
+            with self.subTest(caps=caps):
+                self.assertIn("ENGINE_ANSWER_INVALID", self.engine(caps).capabilities().reason)
+
+    def test_no_path_or_login_reaches_a_transcript(self):
+        for value in ("C:/Users/somebody/hr.bin", "C:\\models\\hr.bin", "\\\\server\\x", "/home/somebody/hr.bin", "~/hr.bin", "model:C:/x/hr.bin", "https://u:pw" + "@host",
+                      "Bearer " + "abc123"):
+            with self.subTest(value=value):
+                self.assertCode("ENGINE_FILE_INVALID", self.engine, options={"model": value})
+                self.assertIn("ENGINE_ANSWER_INVALID", self.engine({"version": "1+" + value}).capabilities().reason)
+        for name in ("auth", "passwd", "user_name", "api_key"):
+            self.assertCode("ENGINE_FILE_INVALID", self.engine, options={name: "x"})
+        self.engine({"version": "2.1/hr"}, options={"model": "large/v3", "ratio": "1:2", "url": "https://localhost:8000/x", "name": "hf-whisper-large-v3"})
+        p = self.engine(answer={"version": "1.0+m1", "segments": [ROW, {**ROW, "words": None}], "warnings": [
+            {"code": "X", "message": "see C:/Users/somebody/log.txt", "start_s": 1, "more": "y"}]})
+        transcribe_wav(p, self.wav(), "m1")
+        self.assertEqual([w["code"] for w in p.last_run["warnings"]], ["X", "REPEATED_SEGMENT"])
+        self.assertNotIn("somebody", json.dumps(p.last_run))
+
+    def test_a_helper_of_the_engine_does_not_outlive_the_timeout(self):
+        sleeper = "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(18)'])"
+        # the second one leaves the tree: its own parent has ended before the timeout, and it keeps the output pipe open
+        for text in (sleeper + "\ntime.sleep(18)",
+                     f"subprocess.run([sys.executable, '-c', {'import subprocess, sys; ' + sleeper!r}])\ntime.sleep(18)"):
+            with self.subTest(text=text[:20]):
+                script = self.file("parent.py", "import subprocess, sys, time\n" + text)
+                started = time.monotonic()
+                self.assertCode("ENGINE_TIMEOUT", default_runner, [sys.executable, "-I", str(script)], 2)
+                self.assertLess(time.monotonic() - started, 12)
+
+    def test_a_little_past_the_end_is_cut(self):
+        t = transcribe_wav(self.engine(segments=[{**ROW, "end_s": 2.2, "words": None}]), self.wav(), "m1")
+        self.assertEqual(t.segments[0].end_s, 2.0)
+
+    def test_failures_keep_their_reason(self):
+        wav = self.wav()
+        error = {"protocol": "creatorstudio-transcription/1", "error": {"code": "OUT_OF_MEMORY", "message": "needs 6 GB"}}
+        for code, kw in (("OUT_OF_MEMORY", dict(raw=json.dumps(error), code=3)), ("ENGINE_FAILED", dict(raw="Traceback", code=1)),
+                         ("ENGINE_FAILED", dict(code=4)), ("ENGINE_ANSWER_INVALID", dict(raw="done")), ("ENGINE_ANSWER_INVALID", dict(raw="NaN")),
+                         ("ENGINE_PROTOCOL_MISMATCH", dict(raw="{}")), ("ENGINE_TIMEOUT", dict(sleep=20, timeout=1)),
+                         ("ENGINE_VERSION_CHANGED", dict(answer={"version": "2", "segments": [ROW]}))):
+            with self.subTest(code=code, kw=str(kw)[:50]):
+                self.assertCode(code, transcribe_wav, self.engine(**kw), wav, "m1")
+
+    def test_an_engine_that_cannot_run_says_why(self):
+        self.assertIn("model not installed", self.engine({"available": False, "reason": "model not installed", "version": None}).capabilities().reason)
+        self.assertIn("ENGINE_ANSWER_INVALID", self.engine({"version": ""}).capabilities().reason)
+        gone = self.file("gone.json", json.dumps({"protocol": "creatorstudio-transcription/1", "name": "gone", "command": [str(self.dir / "no.exe")]}))
+        p = ExternalProvider(load_engine_file(gone))
+        self.assertIn("ENGINE_NOT_STARTED", p.capabilities().reason)
+        self.assertEqual(p.version, "unavailable-ENGINE_NOT_STARTED")
+        with self.assertRaises(CapabilityError):
+            run_transcription(p, TranscriptionRequest(MediaRef("m1", "x", duration_s=1.0), "x"))
+
+    def test_undeclared_abilities_are_refused(self):
+        with self.assertRaises(MediaAnalysisError):
+            transcribe_wav(self.engine({"word_timestamps": False}), self.wav(), "m1")
+
+    def test_the_fallback_is_named(self):
+        jarvis, other = self.engine({"available": False, "reason": "not built yet"}, name="jarvis"), self.engine({"languages": ["en"]}, name="other")
+        third = self.engine(name="third")
+        chosen, passed = choose([jarvis, other, third], "hr-HR")
+        self.assertIs(chosen, third)
+        self.assertEqual([x.split(":")[0] for x in passed], ["jarvis", "other"])
+        self.assertIn("not built yet", passed[0])
+        self.assertIn("jarvis", self.assertCode("NO_ENGINE", choose, [jarvis], "hr"))
+        self.assertEqual([r["available"] for r in discover([jarvis, third])], [False, True])
+
+    def test_engine_file_rules(self):
+        good = {"protocol": "creatorstudio-transcription/1", "name": "a", "command": ["x"]}
+        for change in ({"protocol": "other"}, {"name": "a b"}, {"command": "x"}, {"command": []}, {"options": {"api_key": "x"}}, {"options": {"a": [1]}},
+                       {"timeout_s": 0}, {"timeout_s": True}, {"extra": 1}):
+            with self.subTest(change=change):
+                self.assertCode("ENGINE_FILE_INVALID", load_engine_file, self.file("e.json", json.dumps({**good, **change})))
+        self.assertCode("ENGINE_FILE_INVALID", load_engine_file, self.file("e.json", "{"))
+        self.assertCode("ENGINE_FILE_MISSING", load_engine_file, self.dir / "none.json")
+
+    def test_command_line(self):
+        self.engine()
+        engine, wav, out = str(self.dir / "stand-in.engine.json"), str(self.wav()), io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(main(["engines", engine]), 0)
+            self.assertEqual(main(["transcribe", wav, "--engine", engine, "--media-id", "m1", "--language", "hr", "--out", str(self.dir / "o")]), 0)
+        self.assertIn("word times, speakers", out.getvalue())
+        self.assertEqual(len(list((self.dir / "o").glob("*.srt"))), 1)
 
 
 if __name__ == "__main__":
