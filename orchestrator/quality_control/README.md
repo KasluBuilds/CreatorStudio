@@ -40,7 +40,10 @@ heard at each frame · `content_checks.py` is it the planned content · `render_
   range of the original. What the original shows too is listed under `measured.explained`, not reported.
 * Content (`picture_content`, `sound_content`, both required): 3 to 5 frames of every shot of at least 0.5 s, reduced to 32 cells
   on the longer side, are compared with the same moment of the original (+-1 frame) after the planned fit, zoom and pan; rows with
-  planned text are left out. Planned text must change the picture at its place. The level over time in three bands (20 ms steps,
+  planned text are left out. Much more fine detail than the original
+  has is a difference too. Planned text must change the picture at its place: the middle frame of each text is compared pixel by
+  pixel (shorter side 480), because white letters with a black outline average to grey. The middle frame of a planned gap is read
+  the same way. The level over time in three bands (20 ms steps,
   parts of up to 10 s) is compared with the sum of the planned sounds. Planned gaps must be black and silent. Only clear
   disagreement is an issue. An original that cannot be read makes the check `not_run`, so the verdict is `incomplete`. Parts that
   are too short or unclear are named in `human_review`.
@@ -74,6 +77,11 @@ frame rate files, NTSC rates in a real file.
   shot that hardly changes looks the same; only its sound can show the mistake. Sound is compared by level, not by words: speech
   under music, or other speech with the same rhythm, is not noticed, and a steady tone or noise only by its rough colour. Whether
   the text on screen is the planned text is not read. These points are in `human_review` of every report.
+* Also not noticed: words replaced by another sound for about 1 s inside a long shot, and a cut that is 2 frames off.
+* The checks expect the picture and sound of the original without effects, as `local_render` makes them. After effects added by hand
+  (for example in Resolve) a faithful file can fail: denoised or gated speech whose pauses become truly silent gives
+  `SILENCE_IN_DIALOGUE`, and a vignette with sharpening gives `PICTURE_NOT_AS_PLANNED` (correlation about 0.8). A person has to
+  judge those.
 * A tiny movement that stops in the render is not reported as frozen (it cannot be told from a review copy's loss of detail).
 * Content comparison starts one ffmpeg process per compared frame and per 10 s of planned sound; time for long videos was not measured.
 * Thresholds are not calibrated; confidence values are judgements of the method, not probabilities.

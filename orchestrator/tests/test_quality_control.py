@@ -653,6 +653,47 @@ class RealMediaTests(unittest.TestCase):
         filled = self.render(self.plan(seg("s1", 0, 0, 75), seg("s2", 75, 60, 110)))
         self.assertLessEqual({"PICTURE_IN_GAP", "SOUND_IN_GAP"}, self.codes(gap, filled))
 
+    def test_text_is_found_on_any_background(self):
+        """White letters with a black outline average to grey, so a mean cannot see them on grey."""
+        shades = [f"0x{v:02x}{v:02x}{v:02x}" for v in (0, 36, 73, 109, 146, 182, 219, 255)] + ["0x7a5230"]
+        content = tuple(c for c in CHECKS if c.check_id == "picture_content")
+        font = "C\\\\:/Windows/Fonts/arialbd.ttf"
+        for size in ((960, 540), (540, 960), (1920, 1080), (1080, 1920)):
+            w, h = size
+            lines = ["spawn drowns, and you get", "green mold"] if w < h else ["spawn drowns, and you get green mold"]
+            colours = ";".join(f"color={c}:s={w}x{h}:r=25:d=0.2[c{i}]" for i, c in enumerate(shades))
+            bare = self.dir / f"shades{w}.mp4"
+            self.ff("-filter_complex", f"{colours};{''.join(f'[c{i}]' for i in range(9))}concat=n=9[v]", "-map", "[v]",
+                    "-pix_fmt", "yuv420p", "-c:v", "libx264", "-preset", "ultrafast", bare)
+            em, y = 0.05 * min(size), 1 - (0.42 if w < h else 0.12)
+            draw = ",".join(f"drawtext=fontfile={font}:text='{t.replace(',', chr(92) + ',')}':fontsize={em}:fontcolor=white:"
+                            f"borderw={em * 0.07}:bordercolor=black:x=(w-tw)/2:"
+                            f"y={h * y + (n - len(lines) / 2) * em * 1.15}" for n, t in enumerate(lines))
+            shown = self.dir / f"shown{w}.mp4"
+            self.ff("-i", bare, "-vf", draw, "-c:v", "libx264", "-preset", "ultrafast", "-crf", "30", shown)
+            plan = plan_of(seg("s1", 0, 0, 45, purpose="b_roll", media="video", audio_track_id=None, speaker="none"),
+                           size=size, sources=(self.entry("S1", bare, has_audio=False),),
+                           captions=tuple(cap(f"c{i}", i * 5, 5, "\n".join(lines)) for i in range(9)))
+            for path, expected in ((shown, 0), (bare, 9)):
+                with mock.patch.object(qc_module, "CHECKS", content):
+                    rep = self.qc(plan, path, transcript=None)
+                found = [i.caption_ids[0] for i in rep.issues if i.code == "TEXT_NOT_VISIBLE"]
+                shares = rep.check("picture_content").measured["text_shares"]
+                self.assertEqual(len(found), expected, (size, shares))
+                self.assertFalse({i.code for i in rep.issues} & {"PICTURE_NOT_AS_PLANNED", "PICTURE_IN_GAP"}, size)
+                self.assertTrue(all(v is not None and (v < 0.005 if expected else v > 0.1) for v in shares.values()), shares)
+
+    def test_thin_lines_and_outlined_text_that_nobody_planned(self):
+        gap = self.plan(seg("s1", 0, 0, 50), seg("s2", 75, 60, 110))
+        line = self.render(gap, vf="drawbox=enable='between(n,50,74)':x=20:y=40:w=120:h=1:color=white:t=fill")
+        self.one(self.qc(gap, line), "PICTURE_IN_GAP")
+        grey = self.make("grey", "color=0x808080:s=640x360:r=25:d=6", "sine=f=440:r=48000:d=6,volume=2")
+        plan = self.plan(seg("s1", 0, 0, 100), path=grey, size=(640, 360))
+        self.assertEqual(self.codes(plan, self.render(plan), transcript=None), set())
+        # fine black and white lines on half of the picture; their mean is the background's grey
+        page = "geq=lum='if(lt(Y,180),if(mod(floor(Y/3),2),235,16),128)':cb=128:cr=128"
+        self.assertIn("PICTURE_NOT_AS_PLANNED", self.codes(plan, self.render(plan, vf=page), transcript=None))
+
     def test_sound_rhythm_and_delay(self):
         beat = "volume='0.1+0.9*lt(mod(t*t,1.3),0.6)':eval=frame"
         talk = self.make("talk", "testsrc2=s=160x90:r=25:d=6", f"sine=f=440:r=48000:d=6,volume=2,{beat}")

@@ -260,15 +260,20 @@ def measure(path: str, limits: QCThresholds, *, video: bool, audio: bool, frame_
 
 
 def decode_raw(path: str, graph: str, kind: str, *, start_s: float | None = None, length_s: float | None = None,
-               frames: int | None = None, runner: Runner | None = None, timeout: float = 1800) -> bytes:
-    """The output `[o]` of a filter graph as raw bytes ("rawvideo" or "s16le")."""
+               frames: int | None = None, second: str | None = None, runner: Runner | None = None,
+               timeout: float = 1800) -> bytes:
+    """The output `[o]` of a filter graph as raw bytes ("rawvideo" or "s16le"). A graph with a second output `[p]` writes
+    that one to the (temporary) file `second`, so one decode serves both."""
     window = [] if start_s is None else ["-ss", f"{max(0.0, start_s):.6f}"]
     window += [] if length_s is None else ["-t", f"{length_s:.6f}"]
     count = [] if frames is None else ["-frames:v", str(frames)]
+    # a few frames are read with few threads: starting many decoder threads costs more than they save
+    window = window if frames is None else ["-threads", "2", *window]
     pace = ["-fps_mode", "passthrough"] if kind == "rawvideo" else []
     proc = run_tool("ffmpeg", ["-hide_banner", "-nostdin", "-v", "error", *SAFE_INPUT, *window, "-i",
                                os.path.abspath(path), "-filter_complex", graph, "-map", "[o]", *pace, *count, "-f", kind,
-                               "-"], runner=runner, timeout=timeout, binary=True)
+                               "-", *([] if second is None else ["-map", "[p]", *pace, *count, "-f", kind, "-y", second])],
+                    runner=runner, timeout=timeout, binary=True)
     if not proc.stdout:
         message = proc.stderr.decode("utf-8", "replace") if isinstance(proc.stderr, bytes) else str(proc.stderr or "")
         raise ToolError("unreadable", "ffmpeg gave no data: " + " ".join(message.split())[:200])
