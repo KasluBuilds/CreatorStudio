@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from creator_state.project import Project
 from creator_state.schema import STAGE_IDS
-from production import ConfigError, NeedsInput, ProductionConfig, StageFailed, changes, cli, config, material, run, runner, stages
+from production import ConfigError, NeedsInput, ProductionConfig, StageFailed, changes, cli, config, material, report, run, runner, stages
 from production.context import Context, Services, StageResult
 from production.material import speech_span
 
@@ -191,7 +191,32 @@ class NameTests(unittest.TestCase):
         self.assertIn("phone/clip.mp4", cm.exception.message)
         self.assertEqual([material.pick(pool, k, "x")["id"] for k in ("phone/clip.mp4", "m0")], ["m1", "m0"])
         self.assertEqual(material.pick(pool[:1], "clip.mp4", "x")["id"], "m0")
+        self.assertEqual(material.pick(pool, "phone\\clip.mp4", "x")["id"], "m1")
         self.assertIsNone(material.pick(pool, "other.mp4", "x"))
+
+
+class HardeningTests(RunnerCase):
+    def test_a_full_disk_is_a_question_before_rendering(self):
+        from types import SimpleNamespace as N
+        plan = N(timeline=N(width=1920, height=1080, frame_rate=N(num=25, den=1)), qc_expectations=[N(kind="total_duration_frames", expected={"frames": 25 * 600})])
+        ctx = Context(self.project, ProductionConfig(), Services(), "long_form_delivery")
+        for free, asks in ((2.0e9, True), (2.3e9, False)):              # ten minutes in 1080p: about 1.2 GB and 1 GB in reserve
+            with self.subTest(free=free), mock.patch.object(stages.shutil, "disk_usage", return_value=N(free=free)):
+                if asks:
+                    with self.assertRaises(NeedsInput) as cm:
+                        stages._room(ctx, plan)
+                    self.assertEqual(cm.exception.code, "DISK_SPACE")
+                else:
+                    stages._room(ctx, plan)
+                stages._room(ctx, plan, 0.3)
+
+    def test_the_time_of_the_latest_attempt_of_a_stage(self):
+        def e(kind, ts, stage="research"):
+            return {"kind": f"stage.{kind}", "ts": f"2026-12-24T10:{ts}Z", "stage": stage}
+        rows = [e("started", "00:00"), e("completed", "10:00"), e("completed", "11:00", "understand"), e("started", "20:00"), e("resumed", "30:00"), e("completed", "32:30"),
+                {"kind": "stage.started"}, {"kind": "x", "ts": None}]
+        self.assertEqual(report._durations(rows), {"research": 150.0})
+        self.assertEqual([report._took(x) for x in (None, 12.2, 150.0)], ["", ", 12 s", ", 2 min"])
 
 
 class SpeakerTests(unittest.TestCase):

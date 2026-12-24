@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime
 
 from . import material as M
 from .context import Context
@@ -37,10 +38,14 @@ def _edit_lines(ctx: Context, state: dict) -> list[str]:
     for x in plan["segments"]:
         if x["source_id"] in rates and x["source_in"] is not None:
             used.setdefault(x["source_id"], []).append((x["source_in"], x["source_out"]))
+    repeats = [(x["source_id"], x["source_in"], x["source_out"]) for x in d["decisions"]
+               if x["action"] == "cut" and x.get("source_in") is not None]          # named above, with its reason
     unused = []
     for sid, rows in M.frame_transcript(ctx.project, ctx.cfg, M.inventory(ctx.project, ctx.cfg)).items():
         for r in rows:
             a, b = r["start_frame"], r["end_frame"]
+            if any(s == sid and min(b, y) - max(a, x) >= 0.5 * (b - a) for s, x, y in repeats):
+                continue
             if r["speaker"] == "creator" and sum(max(0, min(b, y) - max(a, x)) for x, y in used.get(sid, ())) < 0.5 * (b - a):
                 unused.append(f"- \"{r['text']}\"{where({'source_id': sid, 'source_in': a, 'source_out': b})}")
     if unused:
@@ -74,8 +79,40 @@ def _feedback_lines(ctx: Context, state: dict) -> list[str]:
     return out + (["", "Tell the system what you think of this video: `python -B -m creator_preferences --store <folder> ask`"] if ctx.cfg.preferences else [])
 
 
+def _events(ctx: Context) -> list[dict]:
+    out = []
+    for raw in ctx.project.log.jsonl.read_text(encoding="utf-8").splitlines():
+        try:
+            out.append(json.loads(raw))
+        except ValueError:      # a line cut off by a crash
+            pass
+    return out
+
+
+def _durations(events: list[dict]) -> dict[str, float]:
+    """Seconds of the latest finished attempt of every stage, from the log's own times."""
+    begun, out = {}, {}
+    for e in events:
+        try:
+            at = datetime.fromisoformat(e["ts"].replace("Z", "+00:00"))
+        except (KeyError, ValueError, AttributeError):
+            continue
+        if e.get("kind") in ("stage.started", "stage.resumed"):
+            begun[e.get("stage")] = at
+        elif e.get("kind") == "stage.completed" and e.get("stage") in begun:
+            out[e["stage"]] = (at - begun[e["stage"]]).total_seconds()
+    return out
+
+
+def _took(seconds: float | None) -> str:
+    if seconds is None:
+        return ""
+    return f", {seconds:.0f} s" if seconds < 90 else f", {seconds / 60:.0f} min"
+
+
 def render_report(ctx: Context) -> str:
-    state = ctx.project.load_state()
+    state, events = ctx.project.load_state(), _events(ctx)
+    took = _durations(events)
     built = state["stages"]["resolve_assembly"]["status"] == "completed"       # from the record, not from the settings
     lines = [f"# {state['title']}", "", "Backend: " + ("resolve (timeline built and rendered in DaVinci Resolve)" if built else
                                                        "local (rendered with ffmpeg; no DaVinci Resolve timeline exists)"),
@@ -83,7 +120,7 @@ def render_report(ctx: Context) -> str:
     for sid in state["stage_order"]:
         st = state["stages"][sid]
         if sid != "completion":     # still running while this is written
-            lines.append(f"- **{sid}** ({st['status']}): {st['summary'] or st['skip_reason']}")
+            lines.append(f"- **{sid}** ({st['status']}{_took(took.get(sid))}): {st['summary'] or st['skip_reason']}")
     if (ctx.dir / "final_exports/delivery.json").exists():
         d = ctx.read_json("final_exports/delivery.json")
         lines += ["", "## Long form", "", f"- `{d['file']}`"]
@@ -97,11 +134,7 @@ def render_report(ctx: Context) -> str:
         lines += [f"- idea {x['concept_id']} was not used: " + "; ".join(y["message"] for y in x["reasons"])
                   for x in idx["derivation"]["rejected"]]
     warnings: dict[str, list] = {}      # per stage, only from its latest attempt
-    for raw in ctx.project.log.jsonl.read_text(encoding="utf-8").splitlines():
-        try:
-            e = json.loads(raw)
-        except ValueError:      # a line cut off by a crash
-            continue
+    for e in events:
         if e.get("kind") in ("stage.started", "stage.resumed"):
             warnings[e.get("stage")] = []
         elif e.get("kind") == "production.warning":

@@ -34,6 +34,7 @@ python -B -m production status <slug>
 | `TRANSCRIPT_INVALID` | The transcript file is missing, damaged or does not fit the recording. |
 | `FILE_NAME_AMBIGUOUS` | Two recordings have the same file name: write the place in the footage folder (`phone/clip.mp4`) instead. |
 | `NO_PICTURE` | A recording with sound only cannot be edited yet. |
+| `DISK_SPACE` | Rendering would probably fill the drive. The need is estimated from length and size. |
 | `SPEAKER_UNKNOWN` | Who speaks? Only a person may say so, and nothing counts as the creator's words before that. |
 | `STORY_NOT_PLANNABLE` | The planner found no moment to build on. Fill in a copy of `analysis/moments-to-mark.json` and set `annotations=<file>`. A Claude session may propose the marks with `annotator` set to `model:<name>`; the pipeline itself calls no language model. |
 | `RESOLVE_UNCERTAIN` | A Resolve step may or may not have happened. Look, record the answer, then continue. It is never repeated blindly. |
