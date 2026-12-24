@@ -111,7 +111,7 @@
         "orchestrator/tests/test_edit_plan.py"
       ],
       "owner": "claude:repository-coordinator",
-      "owner_status": "ASSIGNED - created by Main (claude:repository-coordinator) under Lukas's mission of 2026-12-24, which authorizes implementing the missing roadmap subsystems; Lukas may reassign it"
+      "owner_status": "ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's mission of 2026-12-24, which authorizes implementing the missing roadmap subsystems; Lukas may reassign it"
     },
     "editor": {
       "paths": [
@@ -119,7 +119,7 @@
         "orchestrator/tests/test_editor.py"
       ],
       "owner": "claude:repository-coordinator",
-      "owner_status": "ASSIGNED - created by Main (claude:repository-coordinator) under Lukas's mission of 2026-12-24, which authorizes implementing the missing roadmap subsystems; Lukas may reassign it"
+      "owner_status": "ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's mission of 2026-12-24, which authorizes implementing the missing roadmap subsystems; Lukas may reassign it"
     },
     "timeline_assembly": {
       "paths": [
@@ -127,7 +127,7 @@
         "orchestrator/tests/test_timeline_assembly.py"
       ],
       "owner": "claude:repository-coordinator",
-      "owner_status": "ASSIGNED - created by Main (claude:repository-coordinator) under Lukas's mission of 2026-12-24, which authorizes implementing the missing roadmap subsystems; Lukas may reassign it"
+      "owner_status": "ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's mission of 2026-12-24, which authorizes implementing the missing roadmap subsystems; Lukas may reassign it"
     },
     "local_render": {
       "paths": [
@@ -135,7 +135,7 @@
         "orchestrator/tests/test_local_render.py"
       ],
       "owner": "claude:repository-coordinator",
-      "owner_status": "ASSIGNED - created by Main (claude:repository-coordinator) under Lukas's mission of 2026-12-24, which authorizes implementing the missing roadmap subsystems; Lukas may reassign it"
+      "owner_status": "ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's mission of 2026-12-24, which authorizes implementing the missing roadmap subsystems; Lukas may reassign it"
     },
     "quality_control": {
       "paths": [
@@ -143,7 +143,7 @@
         "orchestrator/tests/test_quality_control.py"
       ],
       "owner": "claude:repository-coordinator",
-      "owner_status": "ASSIGNED - created by Main (claude:repository-coordinator) under Lukas's mission of 2026-12-24, which authorizes implementing the missing roadmap subsystems; Lukas may reassign it"
+      "owner_status": "ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's mission of 2026-12-24, which authorizes implementing the missing roadmap subsystems; Lukas may reassign it"
     },
     "short_form": {
       "paths": [
@@ -151,7 +151,7 @@
         "orchestrator/tests/test_short_form.py"
       ],
       "owner": "claude:repository-coordinator",
-      "owner_status": "ASSIGNED - created by Main (claude:repository-coordinator) under Lukas's mission of 2026-12-24, which authorizes implementing the missing roadmap subsystems; Lukas may reassign it"
+      "owner_status": "ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's mission of 2026-12-24, which authorizes implementing the missing roadmap subsystems; Lukas may reassign it"
     },
     "transcription_engines": {
       "paths": [
@@ -159,7 +159,7 @@
         "orchestrator/tests/test_transcription_engines.py"
       ],
       "owner": "claude:repository-coordinator",
-      "owner_status": "ASSIGNED - created by Main (claude:repository-coordinator) under Lukas's mission of 2026-12-24, which authorizes implementing the missing roadmap subsystems; Lukas may reassign it"
+      "owner_status": "ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's mission of 2026-12-24, which authorizes implementing the missing roadmap subsystems; Lukas may reassign it"
     },
     "research_providers": {
       "paths": [
@@ -167,7 +167,7 @@
         "orchestrator/tests/test_research_providers.py"
       ],
       "owner": "claude:repository-coordinator",
-      "owner_status": "ASSIGNED - created by Main (claude:repository-coordinator) under Lukas's mission of 2026-12-24, which authorizes implementing the missing roadmap subsystems; Lukas may reassign it"
+      "owner_status": "ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's mission of 2026-12-24, which authorizes implementing the missing roadmap subsystems; Lukas may reassign it"
     },
     "asset_sources": {
       "paths": [
@@ -175,7 +175,7 @@
         "orchestrator/tests/test_asset_sources.py"
       ],
       "owner": "claude:repository-coordinator",
-      "owner_status": "ASSIGNED - created by Main (claude:repository-coordinator) under Lukas's mission of 2026-12-24, which authorizes implementing the missing roadmap subsystems; Lukas may reassign it"
+      "owner_status": "ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's mission of 2026-12-24, which authorizes implementing the missing roadmap subsystems; Lukas may reassign it"
     },
     "production": {
       "paths": [
@@ -184,7 +184,7 @@
         "orchestrator/tests/test_production_e2e.py"
       ],
       "owner": "claude:repository-coordinator",
-      "owner_status": "ASSIGNED - created by Main (claude:repository-coordinator) under Lukas's mission of 2026-12-24, which authorizes implementing the missing roadmap subsystems; Lukas may reassign it"
+      "owner_status": "ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's mission of 2026-12-24, which authorizes implementing the missing roadmap subsystems; Lukas may reassign it"
     }
   },
   "shared_files": {

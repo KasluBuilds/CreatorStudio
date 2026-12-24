@@ -6,11 +6,11 @@ conversation. Status of record stays in `PROJECT_STATUS.json` and `ACTIVE_TASKS.
 ## Objective
 
 Turn the separate offline libraries into one production chain: footage in, story brief, reasoned edit plan, assembled timeline,
-checked render, long-form file and vertical shorts out. Before this night `edit_plan` was unmerged (pull request #113) and nothing existed after it.
+checked render, long-form file and vertical shorts out. Before this night `edit_plan` was unmerged (pull request #113). `resolve_executor` could run typed requests, but nothing built a plan, a timeline or a checked file from the creative brief.
 
 ## Start state (OBSERVED 02:43)
 
-- `main` at `a110da8933e8`, clean, CI green. Milestones: implementation 43.0 %, verification 16.5 % (weights PROPOSED).
+- `main` at `a110da8933e8`, clean; CI was green on the head of #261, the last merged pull request (CI does not run on `main` itself). Milestones: implementation 43.0 %, verification 16.5 % (weights PROPOSED).
 - No Supervisor, worker gateway or Resolve process was running. About 5 GB of memory free.
 - Open pull requests: #113 (edit plan, approved in November, never merged), #34 (Creator DNA, another stream), #31 (documentation).
 - Resolve needs its in-app bridge, which only Lukas can start. No live Resolve step was possible.
@@ -45,11 +45,14 @@ independent review by an agent that did not write the change.
 
 ## Recovery
 
-`gh pr list`, `git worktree list` and the ACTIVE tasks above show the state. A lane that has no pull request yet has its work on its own pushed
-branch. Continue there; the task's acceptance criteria are the definition of done.
+`gh pr list`, `git worktree list` and the ACTIVE tasks above show the state. A lane without a pull request may
+exist only in its local worktree, possibly uncommitted: run `git status` in every lane worktree first and never remove one with uncommitted
+files. Continue there; the task's acceptance criteria are the definition of done.
 
 ## Log
 
 - 02:43 start. PR #262 merged: T-RSV-002 released (its live checks stay open), nine tasks claimed.
 - CI on #113 failed only on the missing owner entry. The merge gate refuses a registry-only change of owners, while protocol section 18 gate 3
   allows it with an independent review, so the entries are added by T-PRD-001 in a reviewed pull request.
+- The November approval of #113 is bound to diff `967fdd465aca7649`. Version 0.2 changed the diff, so it needs a new review.
+- 03:05 to 04:10: the account's usage limit stopped Main and all subagents. Their uncommitted files stayed in the worktrees and work resumed there.
