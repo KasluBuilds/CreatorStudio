@@ -2,7 +2,7 @@
 
 Opens the sources that `research_providers` has found, keeps their text, takes quotes that match the questions, and shows where
 two sources differ. Status: **implemented, unit-tested on made-up pages; small live runs OBSERVED (below).** Python standard
-library only. Not used by `production` yet.
+library only. `production` uses it in its research stage when a topic is set.
 
 **It does not understand anything.** Quotes are chosen by matching words. Every fact in the packet is a quote with its page and
 its place, stays `unverified`, and needs a person to judge it.
