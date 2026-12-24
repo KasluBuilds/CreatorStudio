@@ -41,7 +41,10 @@ class ProductionConfig:
     asset_library: str | None = None            # folder with the creator's own reusable media
     asset_attestations: str | None = None       # JSON file with human rights attestations
     external_assets: bool = False               # allow downloading candidates into quarantine
-    max_qc_rounds: int = 3
+    max_qc_rounds: int = 3                      # review renders at most, the first one included
+    resolve_project: str | None = None          # backend "resolve": the Resolve project to build in
+    resolve_create_project: bool = False        # allow creating that project when it does not exist
+    resolve_output_dir: str | None = None       # backend "resolve": folder Resolve may export to (not under Projects/)
 
     def __post_init__(self) -> None:
         if self.backend not in BACKENDS:
@@ -52,11 +55,11 @@ class ProductionConfig:
             v = getattr(self, n)
             if v is not None and (isinstance(v, bool) or not isinstance(v, int) or not 16 <= v <= 16384 or v % 2):
                 raise ConfigError(f"{n} must be an even number of pixels")
-        for n in ("captions", "shorts", "external_assets"):
+        for n in ("captions", "shorts", "external_assets", "resolve_create_project"):
             if not isinstance(getattr(self, n), bool):
                 raise ConfigError(f"{n} must be true or false")
-        if isinstance(self.max_qc_rounds, bool) or not isinstance(self.max_qc_rounds, int) or not 0 <= self.max_qc_rounds <= 10:
-            raise ConfigError("max_qc_rounds must be 0 to 10")
+        if isinstance(self.max_qc_rounds, bool) or not isinstance(self.max_qc_rounds, int) or not 1 <= self.max_qc_rounds <= 10:
+            raise ConfigError("max_qc_rounds must be 1 to 10")
         if not isinstance(self.transcripts, Mapping) or not all(
                 isinstance(k, str) and isinstance(v, str) for k, v in self.transcripts.items()):
             raise ConfigError("transcripts must map a media file name to a transcript file")
@@ -68,6 +71,8 @@ class ProductionConfig:
         for f in dataclasses.fields(self):
             if f.type == "str | None" and not isinstance(getattr(self, f.name), (str, type(None))):
                 raise ConfigError(f"{f.name} must be text or null")
+        if self.backend == "resolve" and not (self.resolve_project and self.resolve_output_dir):
+            raise ConfigError("backend 'resolve' needs resolve_project and resolve_output_dir")
         if (self.central_idea or self.audience or self.audience_promise) and not (
                 self.judged_by or "").startswith(("human:", "model:")):
             raise ConfigError("central_idea, audience and audience_promise need judged_by ('human:<name>' or 'model:<name>')")

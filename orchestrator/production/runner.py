@@ -122,7 +122,9 @@ def _run(project: Project, services: Services, until: str | None) -> RunResult:
                 project.fail_stage(stage, text)
             except StateError:
                 pass    # the state layer itself refused; the event above holds the reason
-            return stop("failed", stage, "UNEXPECTED_ERROR", text, "see logs/ in the project folder")
+            code = getattr(exc, "code", None)       # the packages' own coded errors keep their code
+            return stop("failed", stage, code if isinstance(code, str) else "UNEXPECTED_ERROR", text,
+                        "see logs/ in the project folder")
         except KeyboardInterrupt:
             project.fail_stage(stage, "interrupted by the operator")
             raise

@@ -1,0 +1,199 @@
+"""Offline tests of the production runner (T-PRD-001): order, resuming, stopping and settings. The stage handlers are replaced
+here; tests/test_production_e2e.py runs the real ones on generated media."""
+import io
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from creator_state.project import Project
+from creator_state.schema import STAGE_IDS
+from production import ConfigError, NeedsInput, ProductionConfig, StageFailed, cli, config, run, runner, stages
+from production.context import StageResult
+
+
+class RunnerCase(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.project = Project.create(self.root / "Projects", "Synthetic")
+        self.calls = []
+        self.behaviour = {}
+        p = mock.patch.dict(stages.HANDLERS, {s: self.handler(s) for s in STAGE_IDS})
+        p.start()
+        self.addCleanup(p.stop)
+
+    def handler(self, stage):
+        def h(ctx):
+            self.calls.append(stage)
+            fn = self.behaviour.get(stage)
+            if fn:
+                return fn(ctx)
+            return StageResult((ctx.write_json(f"analysis/{stage}.json", {"stage": stage}),), f"did {stage}")
+        return h
+
+    def status(self, stage):
+        return self.project.load_state()["stages"][stage]["status"]
+
+
+class RunTests(RunnerCase):
+    def test_runs_every_stage_once_in_order(self):
+        res = run(self.project)
+        self.assertEqual((res.status, res.completed, self.calls), ("completed", list(STAGE_IDS), list(STAGE_IDS)))
+        again = run(self.project)
+        self.assertEqual((again.status, again.completed, len(self.calls)), ("completed", [], len(STAGE_IDS)))
+
+    def test_until_then_continue(self):
+        self.assertEqual(run(self.project, until="research").status, "stopped")
+        self.assertEqual(self.calls, list(STAGE_IDS[:3]))
+        self.assertEqual(run(self.project).completed, list(STAGE_IDS[3:]))
+        with self.assertRaises(ValueError):
+            run(self.project, until="nope")
+
+    def test_missing_input_stops_with_the_next_step_and_is_settled_later(self):
+        def ask(ctx):
+            raise NeedsInput("SPEAKER_UNKNOWN", "nobody said who speaks", "say it")
+        self.behaviour["understand"] = ask
+        res = run(self.project)
+        self.assertEqual((res.status, res.stage, res.code, res.how), ("needs_input", "understand", "SPEAKER_UNKNOWN", "say it"))
+        self.assertEqual((self.status("understand"), self.status("research")), ("failed", "pending"))
+        self.assertIn("SPEAKER_UNKNOWN", self.project.load_state()["errors"][0]["message"])
+        del self.behaviour["understand"]
+        self.assertEqual(run(self.project).status, "completed")
+        self.assertTrue(all(e["resolved"] for e in self.project.load_state()["errors"]))
+        self.assertEqual(self.calls.count("ingest"), 1)
+
+    def test_a_failed_check_stops_and_nothing_after_it_runs(self):
+        def bad(ctx):
+            raise StageFailed("QC_FAIL", "the final video did not pass", ["blocker black"])
+        self.behaviour["long_form_delivery"] = bad
+        res = run(self.project)
+        self.assertEqual((res.status, res.code, res.details), ("failed", "QC_FAIL", ["blocker black"]))
+        self.assertNotIn("short_form", self.calls)
+
+    def test_an_unexpected_error_is_recorded_with_its_traceback(self):
+        self.behaviour["research"] = lambda ctx: 1 / 0
+        res = run(self.project)
+        self.assertEqual((res.status, res.code), ("failed", "UNEXPECTED_ERROR"))
+        self.assertIn("ZeroDivisionError", res.message)
+        self.assertIn("Traceback", self.project.log.jsonl.read_text(encoding="utf-8"))
+        self.assertEqual(self.status("research"), "failed")
+
+    def test_outputs_that_do_not_exist_never_complete_a_stage(self):
+        self.behaviour["research"] = lambda ctx: StageResult(("research/none.json",), "claims to be done")
+        res = run(self.project)
+        self.assertEqual((res.status, res.stage), ("failed", "research"))
+        self.assertEqual(self.status("research"), "failed")
+
+    def test_skipping_needs_a_reason_and_is_not_completed(self):
+        self.behaviour["research"] = lambda ctx: StageResult(summary="no topic", skipped=True)
+        run(self.project)
+        self.assertEqual(self.status("research"), "skipped")
+        self.assertEqual(self.project.load_state()["stages"]["research"]["skip_reason"], "no topic")
+
+    def test_crash_inside_a_stage_is_resumed(self):
+        class Crash(BaseException):
+            pass
+
+        def crash(ctx):
+            ctx.project.begin_operation(ctx.stage, "render", "long render")
+            raise Crash
+        self.behaviour["review_iteration"] = crash
+        with self.assertRaises(Crash):
+            run(self.project)
+        self.assertEqual(self.status("review_iteration"), "in_progress")
+        del self.behaviour["review_iteration"]
+        res = run(self.project)
+        self.assertEqual((res.status, res.completed[0]), ("completed", "review_iteration"))
+        op = self.project.load_state()["stages"]["review_iteration"]["operations"]["render"]
+        self.assertEqual(op["status"], "failed")
+
+    def test_an_open_destructive_operation_is_never_repeated(self):
+        def crash(ctx):
+            ctx.project.begin_operation(ctx.stage, "replace", "replace something", destructive=True)
+            raise KeyboardInterrupt
+        self.behaviour["resolve_assembly"] = crash
+        with self.assertRaises(KeyboardInterrupt):
+            run(self.project)
+        n = len(self.calls)
+        res = run(self.project)
+        self.assertEqual((res.status, res.code), ("needs_input", "UNCERTAIN_DESTRUCTIVE_OPERATION"))
+        self.assertEqual(len(self.calls), n)
+
+    def test_a_changed_output_stops_the_run(self):
+        run(self.project, until="creative_plan")
+        (self.project.dir / "analysis/understand.json").write_text('{"other": 1}', encoding="utf-8")
+        res = run(self.project)
+        self.assertEqual((res.status, res.stage, res.code), ("needs_input", "understand", "OUTPUT_CHANGED"))
+        self.assertNotIn("asset_acquisition", self.calls)
+
+    def test_two_runs_at_once_are_refused(self):
+        def second(ctx):
+            self.assertEqual(run(self.project).code, "ALREADY_RUNNING")
+            return StageResult((ctx.write_json("analysis/i.json", {}),), "ok")
+        self.behaviour["ingest"] = second
+        self.assertEqual(run(self.project).status, "completed")
+        self.assertFalse((self.project.dir / runner.RUN_LOCK).exists())
+
+    def test_broken_state_and_settings_stop_before_any_stage(self):
+        (self.project.dir / config.FILE_NAME).write_text('{"backand": "local"}', encoding="utf-8")
+        self.assertEqual(run(self.project).code, "CONFIG_INVALID")
+        self.project.state_path.write_text("{", encoding="utf-8")
+        res = run(self.project)
+        self.assertNotEqual(res.status, "completed")
+        self.assertEqual(self.calls, [])
+
+
+class ConfigTests(unittest.TestCase):
+    def test_round_trip(self):
+        c = ProductionConfig(captions=True, dialogue_sources=("a.mp4",), transcripts={"a.mp4": "a.srt"}, width=1080, height=1920)
+        with tempfile.TemporaryDirectory() as d:
+            config.save(Path(d), c)
+            self.assertEqual(config.load(Path(d)), c)
+            self.assertEqual(config.load(Path(d) / "missing"), ProductionConfig())
+
+    def test_bad_settings_are_refused(self):
+        for bad in ({"backend": "premiere"}, {"width": 100}, {"width": 101, "height": 100}, {"captions": "yes"}, {"typo": 1},
+                    {"max_qc_rounds": 0}, {"max_qc_rounds": True}, {"dialogue_sources": "a.mp4"}, {"transcripts": ["a"]},
+                    {"central_idea": "x"}, {"language": 5}, {"backend": "resolve"}, [], {"judged_by": 3}):
+            with self.assertRaises(ConfigError, msg=str(bad)):
+                ProductionConfig.from_dict(bad)
+        ProductionConfig.from_dict({"central_idea": "x", "judged_by": "human:test"})
+
+
+class CliTests(RunnerCase):
+    def cli(self, *argv):
+        out = io.StringIO()
+        return cli.main(["--root", str(self.root), *argv], out=out), out.getvalue()
+
+    def test_run_status_set_and_exit_codes(self):
+        self.assertEqual(self.cli("run", "synthetic", "--until", "ingest")[0], 0)
+        self.assertEqual(self.cli("set", "synthetic", "captions=true", "language=hr")[0], 0)
+        self.assertEqual((config.load(self.project.dir).captions, config.load(self.project.dir).language), (True, "hr"))
+        self.assertEqual(self.cli("set", "synthetic", "captions=maybe")[0], 1)
+
+        def ask(ctx):
+            raise NeedsInput("NO_TRANSCRIPT", "no transcript", "configure an engine")
+        self.behaviour["understand"] = ask
+        code, text = self.cli("run", "synthetic")
+        self.assertEqual(code, 2)
+        self.assertIn("next: configure an engine", text)
+        self.assertIn("open: needs input", self.cli("status", "synthetic")[1])
+        self.assertEqual(self.cli("run", "nothing")[0], 1)
+
+    def test_a_bad_setting_creates_no_project(self):
+        (self.root / "footage").mkdir()
+        self.assertEqual(self.cli("start", str(self.root / "footage"), "--set", "backend=nope")[0], 1)
+        self.assertEqual([p.name for p in (self.root / "Projects").iterdir()], ["synthetic"])
+
+    def test_only_a_person_can_say_who_speaks(self):
+        self.assertEqual(self.cli("attribute", "synthetic", "--all", "--by", "model:claude")[0], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -6,6 +6,8 @@ the same result after a crash or in a new session. Nothing here edits a transcri
 from __future__ import annotations
 
 import json
+import shutil
+from dataclasses import replace
 from pathlib import Path
 
 from creator_state import ingest
@@ -147,12 +149,18 @@ def research(ctx: Context) -> StageResult:
     if not ctx.cfg.research_topic:
         return StageResult(summary="no research topic was set for this project", skipped=True)
     from research_providers import build_packet
-    kw = {} if ctx.services.research_transport is None else {"transport": ctx.services.research_transport}
-    packet, report = ctx.op("research", "search public sources",
-                            lambda: build_packet(ctx.cfg.research_topic, questions=ctx.cfg.research_questions, **kw))
+    packet, report = ctx.op("research", "search public sources", lambda: build_packet(
+        ctx.cfg.research_topic, questions=ctx.cfg.research_questions, transport=ctx.services.research_transport,
+        audience=ctx.cfg.audience or "", cache_dir=ctx.path("research/cache/x").parent))
     ctx.write_json(RESEARCH, packet)
-    ctx.write_json("research/research_report.json", report.to_dict() if hasattr(report, "to_dict") else report)
-    return StageResult((RESEARCH, "research/research_report.json"), f"research packet for the topic: {ctx.cfg.research_topic}")
+    ctx.write_json("research/research_report.json", report.to_dict())
+    if report.status == "failed":
+        raise NeedsInput("RESEARCH_UNAVAILABLE", "no source could be searched",
+                         "run again when the network works, or continue without research: set research_topic=null")
+    if report.status != "ok":
+        ctx.warn(f"research is {report.status}: {len(report.failures)} search(es) failed")
+    return StageResult((RESEARCH, "research/research_report.json"),
+                       f"{len(report.sources)} source(s) found and not yet read by anyone; no claim is verified")
 
 
 def creative_plan(ctx: Context) -> StageResult:
@@ -182,10 +190,13 @@ def asset_acquisition(ctx: Context) -> StageResult:
     from asset_sources import resolve_needs
     needs = ctx.read_json(NEEDS)
     c = ctx.cfg
+    tl = ctx.read_json(DRAFT)["timeline"]
+    size = (1920, 1080) if tl["width"] >= tl["height"] else (1080, 1920)     # graphics are drawn large and fitted
     res = ctx.op("resolve-needs", f"find or make {len(needs)} asset(s)",
                  lambda: resolve_needs(needs, workdir=ctx.path("assets/files/x").parent, library=c.asset_library,
                                        providers=ctx.services.asset_providers, attestations=c.asset_attestations,
-                                       allow_external=c.external_assets))
+                                       allow_external=c.external_assets, size=size,
+                                       frame_rate=(tl["frame_rate"]["num"], tl["frame_rate"]["den"])))
     ctx.write_json(MANIFEST, res.manifest)
     ctx.write_json("assets/need_outcomes.json", res.to_dict()["outcomes"])
     unmet = [o for o in res.to_dict()["outcomes"] if o["status"] != "satisfied"]
@@ -205,24 +216,51 @@ def plan_validation(ctx: Context) -> StageResult:
                        f"valid for backend {ctx.cfg.backend}: {len(res.plan.segments)} segments, hash {plan_hash(res.plan)[:16]}")
 
 
-def _assemble(ctx: Context, plan, round_no: int):
-    """A new timeline per plan version; an existing timeline is never edited."""
-    from timeline_assembly import assemble
+def _resolve_version(ctx: Context, plan, round_no: int):
+    """The plan as it is built in Resolve: its own timeline and its own export file, so a revision never touches an earlier one."""
+    from edit_plan import ExportTarget
+    return replace(plan, timeline=replace(plan.timeline, name=f"{plan.timeline.name} r{round_no}"),
+                   exports=(ExportTarget("out", ctx.cfg.resolve_output_dir, f"{ctx.dir.name}-r{round_no}"),))
+
+
+def _resolve_args(ctx: Context, plan, round_no: int) -> tuple:
     if ctx.services.resolve_adapter is not None:
         adapter = ctx.services.resolve_adapter()
     else:
         from resolve_executor.live import LiveResolveAdapter
         adapter = LiveResolveAdapter()
-    media = tuple({str(Path(s.path).parent) for s in plan.sources})
-    res = assemble(plan, adapter, project_name=f"CreatorStudio {ctx.dir.name}", state_dir=ctx.path(f"resolve/r{round_no}/x").parent,
-                   media_roots=media, output_roots=_roots(ctx))
-    ctx.write_json(f"resolve/assembly-r{round_no}.json", res.to_dict())
+    return (_resolve_version(ctx, plan, round_no), adapter), {
+        "project_name": ctx.cfg.resolve_project, "state_dir": str(ctx.path(f"resolve/r{round_no}/x").parent),
+        "media_roots": sorted({str(Path(s.path).parent) for s in plan.sources}), "output_roots": [ctx.cfg.resolve_output_dir],
+        "transcript": _transcript(ctx)}
+
+
+def _resolve_outcome(ctx: Context, res, rel: str, what: str) -> None:
+    ctx.write_json(rel, res.to_dict())
     if res.status == "blocked_uncertain":
-        raise NeedsInput("RESOLVE_UNCERTAIN", "a Resolve step may or may not have happened; it is not repeated",
-                         f"inspect the timeline in Resolve, then follow resolve/assembly-r{round_no}.json")
+        raise NeedsInput("RESOLVE_UNCERTAIN", f"{what}: a Resolve step may or may not have happened and is not repeated",
+                         f"inspect the timeline in Resolve and follow {rel}")
     if not res.ok:
-        raise StageFailed("RESOLVE_ASSEMBLY", f"assembly ended as {res.status}", [str(p) for p in (*res.problems, *res.differences)])
+        raise StageFailed("RESOLVE_" + res.status.upper(), what, [str(p) for p in (*res.problems, *res.differences)])
+
+
+def _assemble(ctx: Context, plan, round_no: int):
+    from timeline_assembly import assemble
+    args, kw = _resolve_args(ctx, plan, round_no)
+    res = assemble(*args, **kw, create_project=ctx.cfg.resolve_create_project)
+    _resolve_outcome(ctx, res, f"resolve/assembly-r{round_no}.json", f"timeline version {round_no}")
     return res
+
+
+def _render_resolve(ctx: Context, plan, round_no: int) -> str:
+    """Render the assembled version in Resolve and copy the file into the project folder."""
+    from timeline_assembly import render_timeline
+    args, kw = _resolve_args(ctx, plan, round_no)
+    res = render_timeline(*args, **kw)
+    _resolve_outcome(ctx, res, f"resolve/render-r{round_no}.json", f"render of version {round_no}")
+    target = ctx.path(f"review_renders/review-r{round_no}.mp4")
+    shutil.copyfile(Path(ctx.cfg.resolve_output_dir) / f"{ctx.dir.name}-r{round_no}.mp4", target)
+    return str(target)
 
 
 def resolve_assembly(ctx: Context) -> StageResult:
@@ -241,9 +279,9 @@ def _render_local(ctx: Context, plan, rel: str, profile: str) -> Path:
     return out
 
 
-def _qc(ctx: Context, plan, path, profile: str):
+def _qc(ctx: Context, plan, path, profile: str, backend: str | None = None):
     from quality_control import run_qc
-    return run_qc(plan, path, profile=profile, transcript=_transcript(ctx))
+    return run_qc(plan, path, profile=profile, transcript=_transcript(ctx), backend=backend or ctx.cfg.backend)
 
 
 def _require_pass(report, what: str) -> None:
@@ -264,17 +302,26 @@ def review_iteration(ctx: Context) -> StageResult:
     """Review copy, checks, and at most `max_qc_rounds` targeted corrections. A correction makes a new plan version."""
     from quality_control import revision_loop
     plan = _plan_from(ctx, PLAN)
-    if ctx.cfg.backend == "resolve":
-        def render(p, round_no):
-            from timeline_assembly import render_timeline
-            if round_no > 1:
-                _assemble(ctx, p, round_no)
-            return _resolve_render(ctx, p, round_no, f"review_renders/review-r{round_no}")
-    else:
-        def render(p, round_no):
+    stopped: list[NeedsInput] = []
+
+    def render(p, round_no):
+        if stopped:             # the loop records a failed render and goes on; an open question about Resolve must end it
+            raise stopped[0]
+        if ctx.cfg.backend == "local":
             return ctx.op(f"review-render-r{round_no}", f"render review copy {round_no}",
                           lambda: _render_local(ctx, p, f"review_renders/review-r{round_no}.mp4", "review"), str)
-    loop = revision_loop(plan, render, qc=lambda p, path, **kw: _qc(ctx, p, path, "review"), max_rounds=ctx.cfg.max_qc_rounds)
+        try:
+            if round_no > 1:
+                _assemble(ctx, p, round_no)
+            return _render_resolve(ctx, p, round_no)
+        except NeedsInput as exc:
+            stopped.append(exc)
+            raise
+
+    loop = revision_loop(plan, render, qc=lambda p, path, **kw: _qc(ctx, p, path, "review"), max_rounds=ctx.cfg.max_qc_rounds,
+                         backend=ctx.cfg.backend)
+    if stopped:
+        raise stopped[0]
     ctx.write_json("qc/review_rounds.json", loop.to_dict())
     outputs = _write_qc(ctx, QC_REVIEW, loop.report)
     _require_pass(loop.report, "the review copy")
@@ -286,8 +333,13 @@ def review_iteration(ctx: Context) -> StageResult:
 def long_form_delivery(ctx: Context) -> StageResult:
     from edit_plan import plan_hash
     plan = _plan_from(ctx, FINAL_PLAN)
-    ctx.op(f"final-render-{plan_hash(plan)[:12]}", "render the long-form video",
-           lambda: _render_local(ctx, plan, LONG_FORM, "final"), str)
+    if ctx.cfg.backend == "local":
+        ctx.op(f"final-render-{plan_hash(plan)[:12]}", "render the long-form video",
+               lambda: _render_local(ctx, plan, LONG_FORM, "final"), str)
+    else:       # Resolve's own full-size render of exactly this plan already passed review
+        rounds = ctx.read_json("qc/review_rounds.json")["rounds"]
+        good = [x["render_path"] for x in rounds if x["plan_hash"] == plan_hash(plan) and x["render_path"]]
+        shutil.copyfile(good[-1], ctx.path(LONG_FORM))
     report = _qc(ctx, plan, ctx.dir / LONG_FORM, "final")
     outputs = _write_qc(ctx, QC_FINAL, report)
     _require_pass(report, "the final video")
@@ -312,7 +364,7 @@ def short_form(ctx: Context) -> StageResult:
         try:
             path = ctx.op(f"short-{s.concept_id}", f"render short {s.concept_id}",
                           lambda: _render_local(ctx, s.plan, f"{rel}/{s.concept_id}.mp4", "final"), str)
-            report = _qc(ctx, s.plan, path, "final")
+            report = _qc(ctx, s.plan, path, "final", "local")
             _write_qc(ctx, f"{rel}/qc.json", report)
             _require_pass(report, f"short {s.concept_id}")
         except StageFailed as exc:
