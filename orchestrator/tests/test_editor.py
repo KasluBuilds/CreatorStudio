@@ -5,6 +5,7 @@ Run from orchestrator/:  python -B -I -m unittest discover -s tests -p test_edit
 """
 import copy
 import json
+import random
 import sys
 import unittest
 from fractions import Fraction
@@ -16,7 +17,7 @@ from creative_director import Annotation, CallbackAnnotation, CreativeDirector, 
 from creative_director import Segment as Line
 from edit_plan import EditPlan, frames, plan_from_brief, validate_plan
 from editor import EditorConfig, build_edit
-from editor.text import classify_repeat, inner_restart, match_keywords
+from editor.text import chunk_words, classify_repeat, inner_restart, match_keywords
 
 CD = CreativeDirector()
 FPS = 25
@@ -613,14 +614,56 @@ class CaptionTests(Base):
         c = Case(HR, WHOLE)
         for r in c.transcript["v1"]:
             ws, a = r["text"].split(), r["start_frame"]
-            r["words"] = [{"start_frame": a + 5 * i, "end_frame": a + 5 * i + 5, "text": w} for i, w in enumerate(ws)]
+            r["words"] = [{"start_frame": a + 9 * i, "end_frame": a + 9 * i + 9, "text": w} for i, w in enumerate(ws)]
         res = self.ok(c.build(config=self.CFG), transcript=c.transcript)
         self.assertEqual(picked(res.decisions, "caption_timing"), [])
         first, second = res.plan.captions[:2]
-        self.assertEqual(second.record_in - first.record_in, 5 * len(first.text.split()))
+        self.assertEqual(second.record_in - first.record_in, 9 * len(first.text.split()))
         c.transcript["v1"][0]["words"].pop()                           # word times that do not fit the text are not used
         res = self.ok(c.build(config=self.CFG))
         self.assertEqual(len(picked(res.decisions, "caption_timing", "estimated")), 1)
+
+    def test_no_word_is_left_over_in_a_flash(self):
+        """The 10-minute run of 2026-12-24: 'nož.' alone was on screen for 0.28 s and quality control refused the video."""
+        line = "Tako stavimo mjesto kanta berba kanta gljiva micelij nož."
+        times = [(i * 10, i * 10 + 10) for i in range(9)]
+        chunks = chunk_words(line, times, 42, 100, 25)
+        self.assertEqual((len(chunks), " ".join(t for t, _, _ in chunks)), (2, line))
+        self.assertGreaterEqual(min(b - a for _, a, b in chunks), 25)
+        rnd = random.Random(7)
+        for rate in (1.5, 2.5, 3.5, 4.0):                       # words per second, slow to very fast
+            for chars in (24, 42):
+                t, rows = 0.4, []
+                while t < 60:
+                    n = rnd.choice((1, 1, 2, 3, 5, 9, 14))
+                    d = max(0.2, n / rate)
+                    rows.append((round(t, 2), round(t + d, 2), " ".join(rnd.choice(
+                        ("da", "kanta", "gljive", "neočekivano", "i", "slama,")) for _ in range(n)) + "."))
+                    t += d + rnd.choice((0.0, 0.1, 0.4, 1.5))
+                c = Case(rows, [note(*rows[0][:2], "central_statement"), note(*rows[-1][:2], "opinion")])
+                cfg = EditorConfig(captions=True, caption_max_chars=chars, coverage="full")
+                res = self.ok(c.build(config=cfg), transcript=c.transcript)
+                caps = res.plan.captions
+                self.assertEqual(" ".join(x.text for x in caps), " ".join(r[2] for r in rows))
+                self.assertTrue(all(a.record_in + a.duration_frames <= b.record_in for a, b in zip(caps, caps[1:])))
+                # quality control refuses captions under 0.4 s
+                flashes = [(x.text, x.duration_frames) for x in caps if x.duration_frames < 0.4 * FPS]
+                self.assertEqual(flashes, [], (rate, chars))
+
+    def test_joined_lines_keep_their_records(self):
+        """A short line with word times and the next one without: the estimate and both sources must still be named."""
+        c = Case([(0, 0.6, "Evo ga."), (0.7, 3.6, "Prvo stavimo mokru slamu u kantu, pa onda micelij.")],
+                 [note(0, 0.6, "central_statement"), note(0.7, 3.6, "opinion")])
+        row = c.transcript["v1"][0]
+        row["words"] = [{"start_frame": 0, "end_frame": 7, "text": "Evo"}, {"start_frame": 7, "end_frame": 15, "text": "ga."}]
+        res = self.ok(c.build(config=EditorConfig(captions=True, coverage="full")), transcript=c.transcript)
+        caps, second = res.plan.captions, c.transcript["v1"][1]
+        self.assertTrue(caps[0].text.startswith("Evo ga. Prvo"), caps[0].text)
+        self.assertIn("entry 0 and 1", caps[0].rationale.text)
+        self.assertIn("entry 1 of", caps[1].rationale.text)
+        self.assertEqual((caps[1].transcript_ref.start_frame, caps[1].transcript_ref.end_frame), (second["start_frame"], second["end_frame"]))
+        self.assertIn("caption_timing", [d.kind for d in res.decisions])
+        EditorConfig(captions=True, caption_max_s=0.8)              # shorter than the wished minimum: allowed
 
     def test_very_short_line_becomes_one_caption(self):
         lines = [(0, 4, "Danas testiram."), (4.3, 4.38, "jedan dva tri četiri pet šest sedam osam"), (4.7, 9, "Gotovo.")]

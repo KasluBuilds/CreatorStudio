@@ -8,8 +8,9 @@ from __future__ import annotations
 import hashlib
 import re
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fractions import Fraction
+from itertools import accumulate
 from typing import Sequence
 
 from creative_director.analysis import terms
@@ -248,40 +249,99 @@ def place_music(assets: Sequence[Asset], total: int, tl: FrameRate, cfg: EditorC
 
 # ----------------------------------------------------------------------------- captions
 
+LEAST_S = 0.6                   # below this a caption is a flash
+JOIN_S = 0.3                    # lines this close may share a caption
+LAG_S = 0.25                    # how late the next caption may be to avoid one
+
 def place_captions(placed: Sequence[Placed], cfg: EditorConfig, track: str, log: Log) -> list[Caption]:
     """Verbatim captions. Word times are used when the transcript has them; otherwise they are shared out by length."""
     out: list[Caption] = []
     busy = 0
-    for p in placed:
+    for p, lines in _joined(placed, cfg):
         e = p.entry
+        named = tuple(f"transcript entry {x.index}" for x in lines)
+        last_word = list(accumulate(len(x.text.split()) for x in lines))     # words up to the end of each line
         if not e.text.strip():
             continue
         times = e.words
         where = dict(source_id=p.source_id, source_in=e.start, source_out=e.end, record_in=p.start, record_out=p.end,
                      brief_item_id=p.section_id)
         longest = frames_of(cfg.caption_max_s, p.src_rate)
-        chunks = chunk_words(e.text, times or _estimated_times(e), cfg.caption_max_chars, longest)
-        if times is None and len(chunks) > 1:
+        chunks = chunk_words(e.text, times or _estimated_times(e), cfg.caption_max_chars, longest,
+                             _wanted(cfg, p.src_rate))
+        if any(x.words is None for x in lines) and len(chunks) > 1:
             log.add("caption_timing", "estimated", "caption times inside this line are shared out by text length because the "
-                    "transcript has no usable word times", (f"transcript entry {e.index}",), 0.5, **where)
+                    "transcript has no usable word times", named, 0.5, **where)
         starts = [p.at(a) for _, a, _ in chunks]
         starts[0] = max(starts[0], busy)
         ends = starts[1:] + [p.end]
         if any(b <= a for a, b in zip(starts, ends)):
             if p.end <= starts[0]:
                 log.add("caption_timing", "skipped", "no caption: the line has no free time on the caption track",
-                        (f"transcript entry {e.index}",), 0.9, **where)
+                        named, 0.9, **where)
                 continue
             chunks, starts, ends = [(e.text.strip(), e.start, e.end)], starts[:1], [p.end]
             log.add("caption_timing", "estimated", "the line is too short to split; shown as one caption that may exceed the "
-                    "line length", (f"transcript entry {e.index}",), 0.5, **where)
+                    "line length", named, 0.5, **where)
+        done = 0
         for (text, _, _), a, b in zip(chunks, starts, ends):
+            first, done = done, done + len(text.split())
+            quoted = [x for x, upto in zip(lines, last_word) if first < upto and upto - len(x.text.split()) < done]
             b = min(b, a + frames_of(cfg.caption_max_s, p.tl_rate))
             out.append(Caption(f"cap{len(out) + 1}", text, track, a, b - a,
-                               Rationale(f"verbatim quote of transcript entry {e.index} of {p.source_id}", p.section_id),
-                               TranscriptRange(p.source_id, e.start, e.end)))
+                               Rationale(f"verbatim quote of transcript entry {' and '.join(str(x.index) for x in quoted)} "
+                                         f"of {p.source_id}", p.section_id),
+                               TranscriptRange(p.source_id, quoted[0].start, quoted[-1].end)))
             busy = b
+    return _lengthen(out, placed[-1].end, cfg, placed[-1].tl_rate) if out else out
+
+
+def _wanted(cfg: EditorConfig, rate) -> int:
+    return frames_of(min(cfg.caption_min_s, cfg.caption_max_s), rate)
+
+
+def _joined(placed: Sequence[Placed], cfg: EditorConfig) -> list[tuple[Placed, list[Entry]]]:
+    """A line too short to read alone is split into captions together with a neighbour that follows at once in the same
+    recording and piece. Each item comes with the transcript lines it is made of."""
+    out: list[tuple[Placed, list[Entry]]] = []
+    least = None
+    for p in placed:
+        q, lines = out[-1] if out else (None, [])
+        length = p.entry.end - p.entry.start
+        if q is not None and (q.source_id, q.piece_start, q.piece_in, q.section_id, q.entry.speaker) == (
+                p.source_id, p.piece_start, p.piece_in, p.section_id, p.entry.speaker) \
+                and q.entry.text.strip() and p.entry.text.strip():
+            a, b = q.entry, p.entry
+            possible = all(x.end - x.start >= len(x.text.split()) for x in (a, b))     # broken times: leave the line alone
+            if possible and min(least, length) < _wanted(cfg, p.src_rate) and 0 <= b.start - a.end <= frames_of(JOIN_S, p.src_rate):
+                words = tuple(a.words or _estimated_times(a)) + tuple(b.words or _estimated_times(b))
+                out[-1] = (replace(q, end=p.end, entry=replace(a, end=b.end, words=words,
+                                                               text=a.text.strip() + " " + b.text.strip())), [*lines, b])
+                least = length
+                continue
+        out.append((p, [p.entry]))
+        least = length
     return out
+
+
+def _lengthen(captions: list[Caption], end: int, cfg: EditorConfig, rate) -> list[Caption]:
+    """A caption that is too short to read stays into the pause after its line. Where another caption follows at once, that one
+    starts a little later (at most LAG_S), as long as it keeps LEAST_S itself and belongs to the same section."""
+    want, lag = _wanted(cfg, rate), frames_of(LAG_S, rate)
+    for k in range(len(captions) - 1, -1, -1):              # from the end: a follower first takes the room after itself
+        c = captions[k]
+        after = captions[k + 1] if k + 1 < len(captions) else None
+        room = after.record_in if after else end
+        same = after is not None and after.rationale.brief_item_id == c.rationale.brief_item_id
+        stop = min(c.record_in + want, room)
+        missing = min(c.record_in + frames_of(LEAST_S, rate), end) - max(stop, c.record_in + c.duration_frames)
+        give = min(missing, lag, after.duration_frames - frames_of(LEAST_S, rate)) if same and stop == room else 0
+        if give > 0:
+            stop = room + give
+            captions[k + 1] = replace(after, record_in=stop, duration_frames=after.duration_frames - (stop - room))
+        if stop > c.record_in + c.duration_frames:
+            captions[k] = replace(c, duration_frames=stop - c.record_in)
+    return captions
 
 
 def _estimated_times(e: Entry) -> list[tuple[int, int]]:
