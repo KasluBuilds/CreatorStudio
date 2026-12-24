@@ -263,6 +263,7 @@ class RealRenderTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = Path(tempfile.mkdtemp(prefix="ren-test-")).resolve()
+        cls.addClassCleanup(shutil.rmtree, cls.tmp, True)       # runs even when making the media fails
         cls.inp, cls.out = cls.tmp / "in č", cls.tmp / "out"
         cls.inp.mkdir()
         cls.out.mkdir()
@@ -280,10 +281,6 @@ class RealRenderTests(unittest.TestCase):
         (cls.inp / "s.png").rename(cls.inp / "still 100%03d.png")   # an image name ffmpeg would read as a pattern
         cls.add("STILL", "still 100%03d.png", Rate(25), 100, is_still=True, has_audio=False, origin="graphic",
                 asset_id="x1", rights="generated_local")
-
-    @classmethod
-    def tearDownClass(cls):
-        shutil.rmtree(cls.tmp, ignore_errors=True)
 
     @classmethod
     def add(cls, sid, name, rate, n, **kw):
