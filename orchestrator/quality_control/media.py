@@ -15,6 +15,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 from dataclasses import dataclass
 from fractions import Fraction
 from typing import Any, Callable
@@ -259,6 +260,9 @@ def measure(path: str, limits: QCThresholds, *, video: bool, audio: bool, frame_
     return parse_signal(proc.stdout or "", proc.stderr or "", proc.returncode, video=video)
 
 
+LONG_GRAPH = 8000
+
+
 def decode_raw(path: str, graph: str, kind: str, *, start_s: float | None = None, length_s: float | None = None,
                frames: int | None = None, second: str | None = None, runner: Runner | None = None,
                timeout: float = 1800) -> bytes:
@@ -270,8 +274,20 @@ def decode_raw(path: str, graph: str, kind: str, *, start_s: float | None = None
     # a few frames are read with few threads: starting many decoder threads costs more than they save
     window = window if frames is None else ["-threads", "2", *window]
     pace = ["-fps_mode", "passthrough"] if kind == "rawvideo" else []
+    if len(graph) > LONG_GRAPH:                  # Windows refuses command lines over 32,767 characters
+        fd, script = tempfile.mkstemp(prefix="qc-", suffix=".txt")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(graph)
+            return _decode_raw(path, ["-/filter_complex", script], kind, window, pace, count, second, runner, timeout)
+        finally:
+            os.unlink(script)
+    return _decode_raw(path, ["-filter_complex", graph], kind, window, pace, count, second, runner, timeout)
+
+
+def _decode_raw(path, graph, kind, window, pace, count, second, runner, timeout) -> bytes:
     proc = run_tool("ffmpeg", ["-hide_banner", "-nostdin", "-v", "error", *SAFE_INPUT, *window, "-i",
-                               os.path.abspath(path), "-filter_complex", graph, "-map", "[o]", *pace, *count, "-f", kind,
+                               os.path.abspath(path), *graph, "-map", "[o]", *pace, *count, "-f", kind,
                                "-", *([] if second is None else ["-map", "[p]", *pace, *count, "-f", kind, "-y", second])],
                     runner=runner, timeout=timeout, binary=True)
     if not proc.stdout:

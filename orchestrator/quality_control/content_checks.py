@@ -65,6 +65,15 @@ def extra_detail(seen: Sequence[int], planned: Sequence[int]) -> bool:
     return sum(a > b + 12 for a, b in zip(seen, planned)) > 0.08 * len(seen)
 
 
+def frame_choice(frames: Sequence[int]) -> str:
+    """An ffmpeg expression that is true for these frame numbers. Halved again and again: ffmpeg refuses a sum of more than 100
+    terms in a row."""
+    if len(frames) < 2:
+        return f"eq(n,{frames[0]})" if frames else "0"
+    half = len(frames) // 2
+    return f"({frame_choice(frames[:half])}+{frame_choice(frames[half:])})"
+
+
 class _Pictures:
     """The render's grid frames, and the planned picture of a segment made from its original."""
 
@@ -81,7 +90,7 @@ class _Pictures:
         fine = sorted(self.text_frames | {(r.start + r.end) // 2 for r in ctx.map.pictures if r.top is None})
         small = f"scale={self.gw}:{self.gh}:flags=area,format=gray"
         graph = (f"[0:V:0]split=3[a][b][e];[a]{small}[c];[b]{_DETAIL},{small}[d];[c][d]vstack[o];"
-                 f"[e]select='{'+'.join(f'eq(n,{f})' for f in fine) or '0'}',scale={self.fw}:{self.fh},format=gray[p]")
+                 f"[e]select='{frame_choice(fine)}',scale={self.fw}:{self.fh},format=gray[p]")
         raw, extra = self._decode(ctx.path, graph)
         both, full = 2 * self.size, self.fw * self.fh
         shots = [raw[i:i + both] for i in range(0, len(raw) - both + 1, both)]
