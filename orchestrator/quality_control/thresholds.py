@@ -29,7 +29,7 @@ class QCThresholds:
     # sound
     silence_dbfs: float = _d(-60.0, "below this a finished mix has no sound at all")
     silence_min_s: float = _d(0.5, "shorter silences are normal between words")
-    clip_dbfs: float = _d(-0.01, "sample peak at full scale")
+    clip_dbfs: float = _d(-0.5, "a clipped mix decodes to about this level after AAC encoding")
     true_peak_max_dbtp: float = _d(-1.0, "room for the platform's own re-encoding")
     loudness_min_lufs: float = _d(-20.0, "quieter than this sounds weak next to other videos")
     loudness_max_lufs: float = _d(-12.0, "louder than this is usually over-compressed or turned down")

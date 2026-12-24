@@ -33,7 +33,7 @@ def container_codec(ctx: Context) -> Outcome:
     try:
         f = ctx.facts
     except NotRun as exc:
-        if "not found" in str(exc) or "could not be started" in str(exc) or "did not finish" in str(exc):
+        if exc.code != "unreadable":
             raise
         return Outcome([ctx.issue("FILE_UNREADABLE", "container_codec", f"ffprobe: {exc}")])
     out = Outcome(measured={"container": f.container, "brand": f.brand})
@@ -82,9 +82,11 @@ def frame_size(ctx: Context) -> Outcome:
     v, t = _video(ctx), ctx.plan.timeline
     out = Outcome(measured={"width": v.width, "height": v.height, "sample_aspect": v.sample_aspect})
     seen = f"{v.width}x{v.height}, pixel aspect {v.sample_aspect}; the timeline is {t.width}x{t.height}"
-    # an encoder needs even sizes, so a scaled copy may be off by up to two pixels
-    same_shape = v.height > 0 and abs(v.width - v.height * t.width / t.height) <= 2
-    if not same_shape or v.sample_aspect not in ("1:1", "0:1", "N/A"):
+    # An encoder needs even sizes, so a scaled copy may be off by up to two pixels, and ffmpeg then writes a pixel
+    # aspect a little off 1:1. Clearly non-square pixels are wrong: many players and platforms ignore them.
+    num, _, den = v.sample_aspect.partition(":")
+    pixel = int(num) / int(den) if num.isdigit() and den.isdigit() and int(num) and int(den) else 1.0
+    if v.height <= 0 or abs(v.width - v.height * t.width / t.height) > 2 or abs(pixel - 1) > 0.05:
         out.issues.append(ctx.issue("ASPECT_WRONG", "frame_size", seen))
     elif ctx.profile == "final" and (v.width, v.height) != (t.width, t.height):
         out.issues.append(ctx.issue("FRAME_SIZE_WRONG", "frame_size", seen))
@@ -301,7 +303,8 @@ def audio_clipping(ctx: Context) -> Outcome:
         peak = max(w.peak_db for _, w, _ in hits)
         sources = [ctx.source_signal(s, max(first, s.start), min(last, s.end), "audio") for s in spans]
         gains = [s.segment.audio_gain_db or 0 for s in spans]
-        evidence = f"{len(hits)} window(s) of about 0.1 s reach full scale, highest sample peak {peak:.2f} dBFS"
+        evidence = (f"{len(hits)} window(s) of about 0.1 s peak above {lim.clip_dbfs:g} dBFS, the highest at "
+                    f"{peak:.2f} dBFS")
         if (len(spans) == 1 and gains[0] <= 0 and sources[0] is not None
                 and sources[0].peak_db >= lim.clip_dbfs):
             out.issues.append(ctx.issue("AUDIO_CLIPPED_ORIGINAL", "audio_clipping", evidence + "; so does the original",

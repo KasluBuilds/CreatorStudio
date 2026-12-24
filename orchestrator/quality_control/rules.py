@@ -33,7 +33,7 @@ RULES: dict[str, Rule] = {
     "AUDIO_CODEC_UNEXPECTED": Rule("minor", _FILE, "a common audio codec", "render the audio as AAC"),
     "PIXEL_FORMAT_UNSUPPORTED": Rule("major", _FILE, "a pixel format ordinary players decode", "render as yuv420p"),
     "FRAME_SIZE_WRONG": Rule("blocker", _FILE, "the timeline's frame size", "render at the planned size"),
-    "ASPECT_WRONG": Rule("blocker", _FILE, "the timeline's aspect ratio with square pixels",
+    "ASPECT_WRONG": Rule("blocker", _FILE, "the timeline's aspect ratio",
                          "render at a size with the planned aspect ratio"),
     "FRAME_RATE_WRONG": Rule("blocker", _FILE, "exactly the timeline's frame rate", "render at the timeline rate"),
     "FRAME_RATE_VARIABLE": Rule("major", _FILE, "a constant frame rate", "render with a constant frame rate"),

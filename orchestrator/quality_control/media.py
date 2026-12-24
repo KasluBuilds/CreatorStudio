@@ -221,7 +221,7 @@ def parse_signal(stdout: str, stderr: str, returncode: int, *, video: bool) -> S
     return Signal(frames=frames[-1] if video and frames else None, errors=tuple(errors),
                   black=tuple((float(a), float(b)) for a, b in
                               re.findall(rf"black_start:{_NUMBER} black_end:{_NUMBER}", stderr)),
-                  frozen=_pairs(stderr, r"lavfi\.freezedetect\.freeze_start", r"lavfi\.freezedetect\.freeze_end"),
+                  frozen=_pairs(stderr, "freeze_start", "freeze_end"),
                   silent=_pairs(stderr, "silence_start", "silence_end"), windows=tuple(windows),
                   integrated_lufs=value(r"\bI:\s+(-?[\d.]+) LUFS"),
                   loudness_range_lu=value(r"\bLRA:\s+(-?[\d.]+) LU"),

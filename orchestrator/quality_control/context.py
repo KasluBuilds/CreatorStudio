@@ -18,7 +18,11 @@ from .thresholds import QCThresholds
 
 
 class NotRun(Exception):
-    """The check could not be carried out; the message says why."""
+    """The check could not be carried out; the message says why. `code` is the ToolError code, if a tool was the cause."""
+
+    def __init__(self, reason: str, code: str = "") -> None:
+        super().__init__(reason)
+        self.code = code
 
 
 class NotApplicable(Exception):
@@ -67,10 +71,10 @@ class Context:
             try:
                 self._cache[key] = make()
             except (media.ToolError, NotRun) as exc:
-                self._cache[key] = NotRun(str(exc))
+                self._cache[key] = NotRun(str(exc), exc.code)
         value = self._cache[key]
         if isinstance(value, NotRun):
-            raise NotRun(str(value))
+            raise NotRun(str(value), value.code)
         return value
 
     @property
