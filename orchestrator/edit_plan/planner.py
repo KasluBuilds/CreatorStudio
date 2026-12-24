@@ -8,7 +8,7 @@ for human/QC review, never a finished edit, and nothing here is VERIFIED.
 Inputs
 * `brief`: a creative_director StoryBrief, or its `to_dict()` form.
 * `inventory`: {"sources": [{"source_id", "path", "frame_rate": {"num","den"}, "duration_frames", "content_hash",
-  "origin", "has_video", "has_audio"}], "timeline": {"name", "frame_rate": {"num","den"}, "width", "height",
+  "origin", "has_video", "has_audio", "is_still", "asset_id", "rights"}], "timeline": {"name", "frame_rate": {"num","den"}, "width", "height",
   "start_timecode"} (optional; default: the first video source's rate, 1920x1080)}. Synthetic data only.
 * `transcript` (optional): source_id -> [{"start_frame", "end_frame", "text"}] in source frames, half-open. With
   `captions=True` each overlapping entry becomes a burn-in caption that quotes it verbatim.
@@ -72,7 +72,8 @@ def _source_entries(inventory: Mapping[str, Any]) -> tuple[SourceEntry, ...]:
     return tuple(SourceEntry(source_id=s["source_id"], path=s["path"], frame_rate=_rate(s["frame_rate"]),
                              duration_frames=s["duration_frames"], content_hash=s["content_hash"],
                              origin=s.get("origin", "creator_recording"), has_video=s.get("has_video", True),
-                             has_audio=s.get("has_audio", True)) for s in inventory.get("sources", ()))
+                             has_audio=s.get("has_audio", True), is_still=s.get("is_still", False),
+                             asset_id=s.get("asset_id"), rights=s.get("rights")) for s in inventory.get("sources", ()))
 
 
 def _seconds_to_frame(seconds: Any, rate: frames.FrameRate, rounding: str) -> int:
@@ -90,10 +91,10 @@ def _pick_arc(brief: Any, arc_id: str | None):
 
 def plan_from_brief(brief: Any, inventory: Mapping[str, Any], transcript: Mapping[str, Sequence[Mapping[str, Any]]] | None = None,
                     *, project_slug: str | None = None, plan_id: str = "plan-1", arc_id: str | None = None,
-                    captions: bool = False, export_allowlist: Sequence[str] = ()) -> PlanningResult:
+                    captions: bool = False, export_allowlist: Sequence[str] = (), backend: str = "resolve") -> PlanningResult:
     """Build a candidate plan and its validation report. Never raises on bad brief/inventory content."""
     try:
-        return _plan(brief, inventory, transcript, project_slug, plan_id, arc_id, captions, tuple(export_allowlist))
+        return _plan(brief, inventory, transcript, project_slug, plan_id, arc_id, captions, tuple(export_allowlist), backend)
     except (KeyError, TypeError, ValueError, AttributeError, frames.TimebaseError) as exc:
         rep = ValidationReport(issues=(error("PLANNER_INPUT_INVALID", "/", f"{type(exc).__name__}: {exc}"),))
         return PlanningResult(None, rep)
@@ -103,7 +104,7 @@ def _refuse(code: str, message: str) -> PlanningResult:
     return PlanningResult(None, ValidationReport(issues=(error(code, "/", message),)))
 
 
-def _plan(brief, inventory, transcript, project_slug, plan_id, arc_id, with_captions, allowlist) -> PlanningResult:
+def _plan(brief, inventory, transcript, project_slug, plan_id, arc_id, with_captions, allowlist, backend) -> PlanningResult:
     if _g(brief, "status") != "ok":
         return _refuse("PLANNER_BRIEF_UNUSABLE", f"the brief status is {_g(brief, 'status')!r}, not 'ok'")
     arc = _pick_arc(brief, arc_id)
@@ -195,5 +196,5 @@ def _plan(brief, inventory, transcript, project_slug, plan_id, arc_id, with_capt
                                   created_by=PLANNER_ID, source_brief_id=brief_id, source_brief_hash=brief_hash(brief)),
                     timeline=timeline, sources=sources, tracks=tuple(tracks), segments=tuple(segs),
                     markers=tuple(marks), captions=tuple(caps), qc_expectations=tuple(qc))
-    report = validate_plan(plan, export_allowlist=allowlist, transcript=transcript)
+    report = validate_plan(plan, export_allowlist=allowlist, transcript=transcript, backend=backend)
     return PlanningResult(plan, report, tuple(notes))

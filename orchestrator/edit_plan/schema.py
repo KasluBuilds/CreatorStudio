@@ -1,4 +1,4 @@
-"""Edit-plan schema "edit-plan/0.1": the contract between creative reasoning and deterministic execution.
+"""Edit-plan schema "edit-plan/0.2": the contract between creative reasoning and deterministic execution.
 
 Conventions (all explicit in the data, nothing implied):
 * Frame rates are exact rationals (`Rate(num, den)`), never floats. 29.97 is Rate(30000, 1001).
@@ -10,6 +10,11 @@ Conventions (all explicit in the data, nothing implied):
   start timecode). Record durations are derived from the source length and the two rates (floor, as Resolve
   does), so they are never stored for source segments.
 * Nothing here is creator speech except what a caption quotes from a transcript range.
+* Picture: a source is first scaled to FIT the timeline frame (aspect kept, centred, black outside), then its
+  segment's Transform is applied. Higher video track indices are drawn on top; titles and captions above all video.
+* A transition never changes timing. Around the cut at frame C, a transition of N frames covers
+  [C - (N - N//2), C + N//2). A dissolve shows both pictures there, so it needs source frames outside both ranges
+  (handles); a dip to black fades out before the cut and in after it, so it needs none. Picture only: sound cuts.
 
 This is a PROPOSED/implemented-offline contract: unit-tested only, nothing about it is VERIFIED.
 """
@@ -21,13 +26,15 @@ from typing import Any
 from . import _codec
 from ._codec import PlanSchemaError
 
-SCHEMA_VERSION = "edit-plan/0.1"
+SCHEMA_VERSION = "edit-plan/0.2"
 
 TRACK_KINDS = ("video", "audio", "subtitle")
 PURPOSES = ("dialogue", "b_roll", "music", "sfx", "title")
 MEDIA_PARTS = ("video", "audio", "video_audio")
 RANGE_CONVENTIONS = ("inclusive_out", "exclusive_out")
 ORIGINS = ("creator_recording", "other_recording", "stock_footage", "music", "sfx", "graphic", "generated_speech")
+RIGHTS = ("creator_owned", "generated_local", "attested")
+TITLE_POSITIONS = ("center", "lower_third", "upper_third")
 SPEAKERS = ("creator", "other", "unknown", "none")
 TRANSITION_KINDS = ("cut", "dissolve", "dip_to_black")
 CAPTION_RENDERS = ("burn_in", "subtitle_track")
@@ -85,6 +92,9 @@ class SourceEntry:
     origin: str = _ch(ORIGINS)
     has_video: bool = True
     has_audio: bool = True
+    is_still: bool = False                   # an image: duration_frames is a nominal length, every frame is the picture
+    asset_id: str | None = None              # the asset manifest entry; required unless origin is creator_recording
+    rights: str | None = _ch(RIGHTS, default=None)   # why it may be used; "attested" = a named human attested the rights
 
 
 @dataclass(frozen=True)
@@ -92,6 +102,14 @@ class Track:
     track_id: str
     kind: str = _ch(TRACK_KINDS)
     index: int = 1                           # 1-based, as in Resolve (V1, A1, ...)
+
+
+@dataclass(frozen=True)
+class Transform:
+    """Applied after the fit described in the module docstring. Integers only, so no value is ever ambiguous."""
+    zoom_permille: int = 1000                # 1000 = fitted size, 3160 = 3.16 times larger, about the frame centre
+    pan_px: int = 0                          # timeline pixels, positive = the picture moves right
+    tilt_px: int = 0                         # timeline pixels, positive = the picture moves UP (as in Resolve)
 
 
 @dataclass(frozen=True)
@@ -110,7 +128,9 @@ class Segment:
     speaker: str = _ch(SPEAKERS, default="none")   # who is heard; "creator" only for the creator's own recording
     title_text: str | None = None            # purpose "title" only: on-screen text, not dialogue
     title_duration_frames: int | None = None  # purpose "title" only (timeline frames)
-    audio_gain_db: int | None = None         # any value is a request the executor cannot honour (capability gate)
+    title_position: str = _ch(TITLE_POSITIONS, default="center")   # purpose "title" only
+    audio_gain_db: int | None = None         # honoured by the local backend only; refused for Resolve
+    transform: Transform | None = None       # segments with a picture only
 
 
 @dataclass(frozen=True)
