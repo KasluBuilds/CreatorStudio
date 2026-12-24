@@ -14,7 +14,7 @@ from pathlib import Path
 
 from .aspects import ASPECTS
 from .learn import preferences
-from .store import EVERYWHERE, PreferenceError, Store
+from .store import EVERYWHERE, PreferenceError, Store, check_place
 
 
 def _value(text):
@@ -69,8 +69,10 @@ def main(argv=None) -> int:
                 print(f"{x.aspect:15} {x.state:11} {'' if x.value is None else x.value}  {x.why}; from {', '.join(x.because) or 'nothing'}" +
                       (f"; against: {', '.join(x.against)}" if x.against else ""))
         elif a.command == "export":
+            check_place(a.file)
+            text = json.dumps({"entries": store.entries()}, ensure_ascii=False, indent=2)
             with open(a.file, "x", encoding="utf-8") as f:
-                json.dump({"entries": store.entries()}, f, ensure_ascii=False, indent=2)
+                f.write(text)
         elif not a.yes:
             print("Nothing was erased. This cannot be undone: add --yes.")
             return 1
