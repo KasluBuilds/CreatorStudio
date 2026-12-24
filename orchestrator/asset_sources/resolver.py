@@ -45,8 +45,32 @@ _CATEGORIES = {"b_roll": (Category.BROLL, Category.IMAGE), "music": (Category.MU
                "title_card": (Category.GRAPHIC,), "label": (Category.GRAPHIC,), "diagram": (Category.GRAPHIC,)}
 _MEDIA = {"b_roll": (MediaType.VIDEO, MediaType.IMAGE), "music": (MediaType.AUDIO,), "sfx": (MediaType.AUDIO,),
           "title_card": (MediaType.IMAGE,), "label": (MediaType.IMAGE,), "diagram": (MediaType.IMAGE,)}
-_NOT_A_PERSON = re.compile(r"\b(ai|agent|assistant|automat\w*|bot|chatgpt|claude|gpt|model|script|system|tool)\b", re.I)
+_NOT_A_PERSON = frozenset("""ai agent anonymous anthropic assistant auto automat automated automatic automation bot chatgpt
+    claude codex coordinator copilot creator cursor deepseek fable gemini gpt grok haiku human llama llm machine mistral model
+    nobody openai opus orchestrator owner person pipeline planner resolver reviewer robot script session somebody someone
+    sonnet subagent supervisor system tool unknown user verifier worker""".split())
 _ATTESTATION_KEYS = {"asset_id", "fingerprint", "verifier", "method", "note", "watermark_checked"}
+
+
+def _sound(value: Any) -> bool:
+    """False for text with lone surrogates, which JSON can carry but no file can store."""
+    try:
+        str(value).encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def name_problem(name: str) -> str:
+    """Why `name` does not look like a person's first and last name, or "". It can never prove that it is one."""
+    split = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", name)
+    tool = next((w for text in (name, split) for w in re.findall(r"[^\W\d_]+", text) if w.casefold() in _NOT_A_PERSON), "")
+    if tool:
+        return f"the verifier must be a named person; the word {tool!r} is reserved for tools and roles (if it is part of " \
+               "your real name, write the name without it)"
+    if len(re.findall(r"[^\W\d_]{2,}", name)) < 2:
+        return "the verifier must be a person's first and last name"
+    return ""
 
 
 # ---- data ------------------------------------------------------------------------------------------------------
@@ -104,8 +128,9 @@ def _parse_need(raw: Any, index: int) -> Need:
         raise AssetSourceError("NEED_INVALID", f"needs[{index}] has no usable need_id")
     problem = ("kind must be one of " + ", ".join(KINDS) if kind not in KINDS else
                "description and title must be text" if not isinstance(text, str) or not isinstance(title, str) else
+               "the text contains characters that cannot be stored" if not all(map(_sound, (need_id, text, title))) else
                "keywords must be a list of text" if not isinstance(words, (list, tuple))
-               or not all(isinstance(k, str) for k in words) else
+               or not all(isinstance(k, str) and _sound(k) for k in words) else
                "duration_frames must be a positive integer" if type(frames) is not int or frames < 1 else "")
     if problem:
         raise AssetSourceError("NEED_INVALID", problem)
@@ -115,8 +140,7 @@ def _parse_need(raw: Any, index: int) -> Need:
 # ---- matching --------------------------------------------------------------------------------------------------
 def _words(text: str) -> set[str]:
     """Words without case and accents ("Šljive" == "sljive")."""
-    text = "".join(c for c in unicodedata.normalize("NFKD", text.casefold().replace("đ", "d")) if not unicodedata.combining(c))
-    return {w for w in re.findall(r"\w+", text) if len(w) > 2}
+    return {w for w in re.findall(r"\w+", _fold(text)) if len(w) > 2}
 
 
 def match(need: Need, title: str, tags: Iterable[str]) -> float:
@@ -133,12 +157,45 @@ def match(need: Need, title: str, tags: Iterable[str]) -> float:
     return len(want & have) / len(want) if want else 0.0
 
 
-def search_words(need: Need, private_terms: Sequence[str]) -> list[str]:
-    """What may leave this computer: up to three keywords. Never the description, never a keyword that contains a
-    private term (names, project titles) given by the caller."""
-    private = [w for w in map(_words, private_terms) if w]
-    return [k for k in need.keywords if not any(p & _words(k) for p in private)
-            and commons.search_terms(AssetRequest(keywords=[k]))][:3]
+def private_words(terms: Any) -> list[tuple[str, bool]]:
+    """(folded word, may it also match inside a longer word) for every word of every private term. From three letters
+    on a word matches anywhere ("Kovač" in "Kovačeva", "ana" in "AnaKovac", but also in "banana": rather one keyword too
+    few). From four letters on a final vowel is dropped first, because Croatian endings replace it. One or two letters
+    match only a whole word."""
+    if isinstance(terms, (str, bytes)) or not isinstance(terms, (list, tuple, set, frozenset)) \
+            or not all(isinstance(t, str) for t in terms):
+        raise AssetSourceError("PRIVATE_TERMS_INVALID", "private_terms must be a list of text")
+    out = []
+    for term in terms:
+        words = _parts(term)
+        if not words:
+            raise AssetSourceError("PRIVATE_TERMS_INVALID", "a private term has no letters or digits")
+        for w in {*words, "".join(words)}:
+            stem = w[:-1] if len(w) > 3 and w[-1] in "aeiou" else w
+            out.append((stem, len(stem) > 2))
+    return out
+
+
+def _fold(text: str) -> str:
+    text = unicodedata.normalize("NFKD", text.casefold().replace("đ", "d"))
+    return "".join(c for c in text if not unicodedata.combining(c))
+
+
+def _parts(text: str) -> list[str]:
+    return re.findall(r"[^\W_]+", _fold(text))
+
+
+def _is_private(text: str, private: Sequence[tuple[str, bool]]) -> bool:
+    whole = {*_parts(text), *_parts(text.replace("-", "")),
+             *_parts(re.sub(r"(?<=[^\W\d_])(?=\d)|(?<=\d)(?=[^\W\d_])|(?<=[a-zčćžšđ])(?=[A-ZČĆŽŠĐ])", " ", text))}
+    return any(p in whole or (inside and any(p in w for w in whole)) for p, inside in private)
+
+
+def search_words(need: Need, private: Sequence[tuple[str, bool]]) -> list[str]:
+    """What may leave this computer: up to three keywords, in exactly the form in which they are sent and in which they
+    were compared with the private words. Never the description."""
+    sent = [commons.search_terms(AssetRequest(keywords=[k])) for k in need.keywords]
+    return [t for t in sent if t and not _is_private(t, private)][:3]
 
 
 # ---- small file helpers ----------------------------------------------------------------------------------------
@@ -171,7 +228,7 @@ class _Run:
     def __init__(self, workdir, library, providers, allow_external, transport, size, rate, private_terms, runner, today):
         self.workdir = Path(workdir).resolve()
         self.size, self.rate, self.runner = size, rate, runner
-        self.today, self.private_terms, self.allow_external = today, private_terms, allow_external
+        self.today, self.private, self.allow_external = today, private_words(private_terms), allow_external
         self.problems: list[dict] = []
         self.used: set[str] = set()
         self.entries: list[dict] = []
@@ -218,8 +275,11 @@ class _Run:
             return "it needs exactly " + ", ".join(sorted(_ATTESTATION_KEYS))
         if not all(isinstance(a[k], str) and a[k].strip() for k in _ATTESTATION_KEYS - {"watermark_checked"}):
             return "asset_id, fingerprint, verifier, method and note must be filled in"
-        if _NOT_A_PERSON.search(a["verifier"]):
-            return "the verifier must be a named person"
+        if not all(map(_sound, a.values())):
+            return "it contains characters that cannot be stored"
+        why = name_problem(a["verifier"])
+        if why:
+            return why
         if a["watermark_checked"] is not True:
             return "watermark_checked must be true: look at the file first"
         try:
@@ -228,6 +288,9 @@ class _Run:
             return "there is no such asset in the work folder"
         if any(x.verifier == a["verifier"].strip()[:200] and x.note == a["note"].strip()[:2000] for x in rec.attestations):
             return ""                                                   # the same file is given again on every run
+        method = self._template(rec)["method"]
+        if a["method"] != method:                                       # checked before anything is changed on disk
+            return f"the method for this asset is {method!r}"
         if a["fingerprint"] != rights_fingerprint(rec):
             return "the rights facts changed since this was written; check the asset again"
         try:
@@ -346,7 +409,9 @@ class _Run:
             raise AssetSourceError("TOO_SHORT", f"{float(frames / rate):.2f} s, needed {float(need.duration_frames / timeline):.2f} s")
         warnings = []
         if m.has_video and origin != "graphic" and (m.width or 0) < self.size[0] and (m.height or 0) < self.size[1]:
-            warnings.append("LOW_RESOLUTION")
+            warnings.append("LOW_RESOLUTION")                 # it has to be enlarged to reach the frame
+        if m.has_video and m.width and m.height and abs(m.width * self.size[1] / (m.height * self.size[0]) - 1) > 0.02:
+            warnings.append("DOES_NOT_FILL_FRAME")            # another shape than the frame: bars stay unless it is zoomed
         self.used.add(asset_id)
         self.entries.append({
             "source_id": asset_id if len(asset_id) <= 32 else "ast-" + hashlib.sha256(asset_id.encode()).hexdigest()[:20],
@@ -375,7 +440,7 @@ class _Run:
             asset_id = f"gen-{ident}"
             if asset_id in self.used:
                 raise AssetSourceError("NEED_INVALID", "the same need is listed twice")
-            graphic = self._drawn_before(asset_id) or self._draw_new(asset_id, draw)
+            graphic = self._draw_checked(asset_id, draw)
             self._enter(need, asset_id, Path(graphic["path"]), graphic["sha256"], "graphic", "generated_local",
                         MediaType.IMAGE, title=text, creator="", license_name="", license_url="", source_url="",
                         attribution="", provenance=graphic["provenance"])
@@ -386,23 +451,26 @@ class _Run:
                                + ("given data" if need.kind == "diagram" else "title" if need.title else "description")))
         return asset_id
 
-    def _drawn_before(self, asset_id: str) -> Optional[dict]:
-        """The picture of an earlier run, if it is exactly the one its provenance describes."""
-        png = self.workdir / "generated" / f"{asset_id}.png"
+    def _draw_checked(self, asset_id: str, draw: Callable) -> dict:
+        """Draw, then keep the file under a name that contains its content hash. A picture of an earlier run is used only
+        if it is byte for byte what was just drawn: a file or record lying in the work folder proves nothing."""
+        folder = self.workdir / "generated"
+        folder.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=folder, prefix=".new-") as tmp:
+            graphic = draw(Path(tmp) / "picture.png")
+            data = Path(graphic.path).read_bytes()
+        png = folder / f"{asset_id}-{graphic.sha256[:12]}.png"
         try:
-            made = json.loads(png.with_suffix(".provenance.json").read_text(encoding="utf-8"))
-            digest = hashlib.sha256(png.read_bytes()).hexdigest()
-        except (OSError, ValueError):
-            return None
-        return {"path": str(png), "sha256": digest, "provenance": made} \
-            if isinstance(made, dict) and made.get("sha256") == digest else None
-
-    def _draw_new(self, asset_id: str, draw: Callable) -> dict:
-        png = self.workdir / "generated" / f"{asset_id}.png"
-        if png.exists():
-            raise AssetSourceError("GENERATED_FILE_CHANGED", f"{png.name} no longer matches its record; move it away to redraw it")
-        graphic = draw(png)
-        graphics.write_provenance(graphic)
+            with open(png, "xb") as f:
+                f.write(data)
+        except FileExistsError:
+            if png.read_bytes() != data:
+                raise AssetSourceError("GENERATED_FILE_CHANGED", f"{png.name} is not what was drawn; move it away") from None
+        graphic = dataclasses.replace(graphic, path=str(png))
+        try:
+            graphics.write_provenance(graphic)
+        except AssetSourceError as e:
+            raise AssetSourceError("GENERATED_FILE_CHANGED", e.message) from None
         return graphic.to_dict()
 
     # -- candidates --
@@ -476,7 +544,7 @@ class _Run:
         if not self.remote:
             reasons.append(_reason("NO_EXTERNAL_PROVIDER", "nothing suitable was found locally and no outside source is set up"))
             return None
-        words = search_words(need, self.private_terms)
+        words = search_words(need, self.private)
         if not words:
             reasons.append(_reason("NO_SEARCH_WORDS", "there is no keyword that may be sent to an outside source"))
             return None
@@ -541,7 +609,8 @@ def resolve_needs(needs: Iterable[Any], *, workdir: Path | str, library: AssetLi
     """See the module description. `needs`: dicts or `editor.AssetNeed` objects; `title` (exact on-screen words) and
     `data` (diagram data) are optional extras. `library`: an AssetLibrary, its folder, or a folder of files with
     `.rights.json` sidecars. `attestations`: a JSON file or list of filled-in templates. `size` and `frame_rate` are
-    those of the timeline. Running again with the same `workdir` continues: nothing is drawn or downloaded twice."""
+    those of the timeline. `private_terms`: a list of names or titles that must not be sent out. Running again with the same
+    `workdir` continues: nothing is downloaded twice, and a picture is redrawn only to check the file of the earlier run."""
     if isinstance(needs, (str, bytes, Mapping)) or not isinstance(needs, Iterable):
         raise AssetSourceError("NEEDS_INVALID", "needs must be a list")
     if tuple(size) not in graphics.SIZES:
@@ -555,16 +624,19 @@ def resolve_needs(needs: Iterable[Any], *, workdir: Path | str, library: AssetLi
     for i, raw in enumerate(needs):
         name = raw.get("need_id") if isinstance(raw, Mapping) else getattr(raw, "need_id", None)
         kind = raw.get("kind") if isinstance(raw, Mapping) else getattr(raw, "kind", None)
-        name = name if isinstance(name, str) and name else f"needs[{i}]"
+        name = name if isinstance(name, str) and name and _sound(name) else f"needs[{i}]"
+        kind = kind if isinstance(kind, str) and _sound(kind) else "?"
         try:
             if name in ids:
                 raise AssetSourceError("NEED_INVALID", "the same need_id is listed twice")
             ids.add(name)
             outcomes.append(run.resolve(_parse_need(raw, i)))
         except AssetSourceError as e:
-            outcomes.append(NeedOutcome(name, str(kind), UNMET, (_reason(e.code, e.message),)))
+            outcomes.append(NeedOutcome(name, kind, UNMET, (_reason(e.code, e.message),)))
         except (AssetError, OSError) as e:
-            outcomes.append(NeedOutcome(name, str(kind), UNMET, (_reason("ASSET_ERROR", scrub(f"{type(e).__name__}: {e}")),)))
+            outcomes.append(NeedOutcome(name, kind, UNMET, (_reason("ASSET_ERROR", scrub(f"{type(e).__name__}: {e}")),)))
+        except (ValueError, TypeError, OverflowError, RecursionError) as e:      # data nobody foresaw, in this need only
+            outcomes.append(NeedOutcome(name, kind, UNMET, (_reason("NEED_INVALID", f"unusable data ({type(e).__name__})"),)))
     if run.ledger.entries():
         run.ledger.save()
     return NeedsResult(build_manifest(run.entries, tuple(size), rate), tuple(outcomes), tuple(run.problems))

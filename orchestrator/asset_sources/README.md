@@ -18,7 +18,7 @@ sources = manifest_to_sources(result.manifest)      # also after json.dump / jso
 - `library`: an `AssetLibrary`, its folder (with `index.json`), or a folder of files with `.rights.json` sidecars.
 - `attestations`: a JSON file or a list, see "Quarantine".
 - `size` and `frame_rate`: those of the timeline. `size` is 1920x1080 or 1080x1920.
-- `private_terms`: names or titles that must never be sent to an outside search.
+- `private_terms`: a list of names or titles that must not be sent to an outside search (see "Wikimedia Commons").
 - `transport`: by default the one the provider holds.
 
 Command line (from `orchestrator/`):
@@ -42,7 +42,8 @@ Exit codes: 0 done, 1 some need is not satisfied, 2 refused with a coded message
 Each need ends as `satisfied`, `quarantined` or `unmet`, with reason codes and up to 8 candidates for a person. One asset
 serves one need. A title match is lexical: at least half of the keywords must appear (case and accents are ignored, word
 endings are not); weaker matches are only listed. Moving pictures with a variable frame rate, or shorter than the need, are
-refused. A second run with the same `workdir` draws and downloads nothing again.
+refused. A second run with the same `workdir` downloads nothing again. Pictures are drawn again and compared with the files
+of the earlier run; a file or record that differs is refused (`GENERATED_FILE_CHANGED`), never used.
 
 A wrong library path, a damaged index or a damaged work folder raises `AssetSourceError` (`.code`, `.message`).
 
@@ -51,14 +52,19 @@ A wrong library path, a damaged index or a damaged work folder raises `AssetSour
 An outside file, or an own file from a sidecar folder, stays quarantined until a named person attests it. The outcome holds
 an `attestation_template`. The person checks the file and its source page, fills in `verifier` and `note`, sets
 `watermark_checked` to true, and saves the entries as a JSON list for `attestations`. It counts only while the recorded facts
-are the ones that person saw (`fingerprint`). This package never writes an attestation; it cannot prove that a name belongs
-to a person, it only refuses obvious tool names.
+are the ones that person saw (`fingerprint`). This package never writes an attestation.
+
+The name is recorded, **not proven**: anyone who can write the file can write any name. As a guard against mistakes only, it
+must have a first and a last name and may not contain a tool or role word (`claude`, `agent`, `worker`, `coordinator`, ...;
+list in `resolver.py`). A real person whose name contains such a word ("Ai Tanaka") is refused with a message that names the
+word.
 
 ## Manifest
 
 `{"schema_version", "width", "height", "frame_rate", "assets": [...], "attribution_text"}`. An asset has every
 `edit_plan.SourceEntry` field plus `need_id`, `kind`, `keywords`, size, licence facts, `attribution`, `provenance` (drawn
-pictures) and `warnings` (`LOW_RESOLUTION`). The file hash is called `content_hash`, as in the edit plan. For a still,
+pictures) and `warnings`: `LOW_RESOLUTION` (must be enlarged to reach the frame) and `DOES_NOT_FILL_FRAME` (another shape than
+the frame, so bars stay unless it is zoomed). The file hash is called `content_hash`, as in the edit plan. For a still,
 `duration_frames` is nominal (at least 10 s and twice the need). `attribution_text` goes into the video description.
 
 ## Drawn graphics
@@ -77,12 +83,23 @@ Title: straw = 2,4 kg; sawdust = 3,1 kg
 Title: Left: a; b | Right: c; d
 ```
 
+Two steps need the title; without one there must be at least three. A chart value written as text with exactly three
+decimals (`1.200`, `1,200`) is refused as `CHART_VALUE_AMBIGUOUS`, because it may mean 1200; `0,125` is fine.
+
 ## Wikimedia Commons
 
 `WikimediaCommonsProvider(HttpsTransport())`. API host `commons.wikimedia.org`, files only from `upload.wikimedia.org`,
 no redirects, no cookies, a generic client name, at most 60 requests per transport. Only keywords are sent, never the
-description or a project name. A licence counts only if name, URL and code all name the same unported Creative Commons
-licence. Held for a person and not downloaded: public-domain statements, share-alike (the assets package does not accept it
+description or a project name.
+
+A keyword is dropped when the text that would be sent contains a word of a private term: case and accents are ignored, and
+from three letters on it also matches inside a longer word (`Kovač` stops `Kovačeva`, `Ana` stops `AnaKovac` but also
+`banana`). From four letters on a final vowel is ignored (`Ivana` stops `Ivanin`). One or two letters match only a whole word.
+**What still gets through:** other endings of three-letter names (`Anin` for `Ana`), endings that change a consonant, nicknames,
+misspellings and translations. Add those forms to the list. The `search` command sends what is typed, without this check.
+
+A licence counts only if name, URL, code and usage terms (the last two when present) all state the same
+unported Creative Commons licence. Held for a person and not downloaded: public-domain statements, share-alike (the assets package does not accept it
 by default), ported or contradictory licences, trademark or personality notes, CC BY without an author. The supplied sha1 is
 compared after the download; a difference rejects the file.
 
@@ -106,6 +123,9 @@ the credit line. Known placeholders ("see below", "own work", "unknown") count a
 - **Drawing**: all templates in both sizes were drawn with real ffmpeg and looked at; Croatian letters are correct. A bar chart need
   went through `needs --size 1080x1920 --fps 30000/1001`, and its source passed `edit_plan.validate_plan(backend="local")`.
 
+
+The rules for usage terms, more placeholder authors and private words were added after this run, in answer to a review. A
+later live search was answered "too busy", so how often real usage terms are worded differently (and then held) is unknown.
 
 ## NOT TESTED
 
