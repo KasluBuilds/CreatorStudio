@@ -32,8 +32,8 @@ could be searched, 2 bad input. `--out` never overwrites.
 - **Sources are in the report, not in the packet.** The contract `research->creative_director/0.3` carries a source only
   as part of a claim. `report.sources` lists them as `unread_lead`, `report.background_topics` lists the encyclopaedia
   topics among them.
-- `report.status`: `ok`; `partial` (usable, but something failed or was cut short); `empty` (searched, nothing usable);
-  `failed` (no source could be searched). The report also holds every search, rejected record and failure. Only an
+- `report.status`: `ok`; `partial` (something failed or was cut short; check `sources`, it may be empty); `empty` (every
+  search worked, nothing usable found); `failed` (no source could be searched). The report also holds every search, rejected record and failure. Only an
   unusable topic or language raises (`InputRejected`, with a code).
 - There is no relevance score, because that needs the creator's interests.
 
@@ -45,7 +45,9 @@ could be searched, 2 bad input. `--out` never overwrites.
 | `arxiv` | arXiv Atom | date of the first version; a journal DOI is recorded as another version, not as the preprint's DOI |
 
 Peer review is always "unknown": none of these answers states it. Language is known only for Wikipedia. The declared
-type is only a declaration; the `research` package classifies by address, so DOI links and Europe PMC pages rank as
+type is set only when the index states the kind: Europe PMC `research-article` without a review, editorial, notice or
+similar kind beside it, preprints, and reference works. Crossref's `journal-article` and `dataset` also cover editorials,
+retraction notes and recommendation records, so they leave it unset. The `research` package classifies by address, so DOI links and Europe PMC pages rank as
 leads (tier D).
 
 ## Network rules (`client.py`)
@@ -56,11 +58,16 @@ leads (tier D).
   more than 30 s, the request fails and the host is left alone for the rest of that pause.
 - XML must be UTF-8 and must not contain a DOCTYPE or an entity declaration.
 - Client name `CreatorStudio-research/0.1`; no e-mail (so not Crossref's "polite" pool), no person, no file name.
-- Only the words of the topic and questions are sent, without punctuation and question words, at most 12. Text that looks
-  like an e-mail, web address, path, media or document file name, or key is refused. **A person's name in a topic is not
-  recognised and would be sent**: the caller decides what the topic says.
-- The cache (only with `cache_dir`) stores the address and body of good answers for 7 days, never headers. A cached source
-  keeps its true retrieval day.
+- Only the words of the topic and questions are sent, in lower case, without punctuation and question words, at most 12.
+  Words that do not fit are reported (`QUERY_CUT`). A question made only of question words is not searched.
+- Text that looks like an e-mail, web address, host, path, file name, vendor token or labelled secret (`password: x`,
+  `api_key=x`, `lozinka: x`) is refused with `QUERY_PRIVATE`. This is pattern matching and has limits. **Not recognised, and
+  therefore sent:** a person's name, a secret without a label, `key: word` when the value is only letters (so that
+  "Mushroom key: species" works), a path with a single slash (`Projects/x`, like `TCP/IP`), and a host or file whose ending
+  is longer than six letters. Some harmless text is refused too, such as `Node.js`. The caller decides what the topic says.
+- The cache (only with `cache_dir`) stores the address and body of good answers, never headers. Entries older
+  than 7 days are ignored but **not deleted**, so the searched words stay on disk until the folder is removed. A cached
+  source keeps its true retrieval day.
 - Titles and other text are untrusted data. They are sanitised by the `research` package, and
   `instruction_like_text` marks suspicious ones; that mark is a heuristic.
 
@@ -86,5 +93,8 @@ packets without warnings.
 - The timeout is checked between reads; a very slow connection set-up or header can take longer than 20 s.
 - The same work can appear twice when one index lists it without a DOI (seen for a journal article in Europe PMC).
 
-NOT TESTED: a real 429 with `Retry-After`, a real redirect, a real retracted record, `discover()` against the live service,
+The independent review of pull request 264 also reported that real retracted papers are flagged by Crossref and Europe PMC.
+Changes made after that review were tested on synthetic answers only.
+
+NOT TESTED: a real 429 with `Retry-After`, a real redirect, `discover()` against the live service,
 use behind a proxy, long-term use against the services' rate limits.

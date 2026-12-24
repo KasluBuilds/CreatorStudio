@@ -62,8 +62,9 @@ def main(argv: Optional[Sequence[str]] = None, transport: Optional[Transport] = 
     text = json.dumps(data, indent=2, ensure_ascii=False)
     if a.out:
         try:
-            with open(a.out, "x", encoding="utf-8", newline="\n") as fh:
-                fh.write(text + "\n")
+            raw = (text + "\n").encode("utf-8")       # before the file exists: a failure must not leave an empty one
+            with open(a.out, "xb") as fh:
+                fh.write(raw)
         except OSError as e:
             print(f"OUTPUT_FAILED: {type(e).__name__}", file=sys.stderr)
             return 2
