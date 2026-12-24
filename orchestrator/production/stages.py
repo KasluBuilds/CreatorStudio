@@ -504,6 +504,25 @@ def long_form_delivery(ctx: Context) -> StageResult:
     return StageResult((LONG_FORM, "final_exports/delivery.json", *outputs), "long-form video rendered and checked")
 
 
+def _subject_hints(ctx: Context, brief, inv: dict) -> dict:
+    """Where the subject seems to be in the ranges of the short ideas, estimated from movement (`short_form/motion.py`)."""
+    from short_form.motion import subject_hints
+    out: dict[str, list[dict]] = {}
+    for s in inv["sources"]:
+        ranges = sorted((r.start_s, r.end_s) for c in brief.short_concepts for r in c.ranges if r.source_id == s["source_id"])
+        joined: list[list[float]] = []
+        for a, b in ranges:
+            if joined and a <= joined[-1][1]:
+                joined[-1][1] = max(joined[-1][1], b)
+            else:
+                joined.append([a, b])
+        if s["has_video"] and s["width"] and s["width"] > s["height"]:
+            rows = [h for a, b in joined for h in subject_hints(s["path"], a, b, width=s["width"], height=s["height"])]
+            if rows:
+                out[s["source_id"]] = rows
+    return out
+
+
 def short_form(ctx: Context) -> StageResult:
     """Every short is rendered and checked on its own. One that fails is left out and reported, it does not stop the others."""
     if not ctx.cfg.shorts:
@@ -511,8 +530,9 @@ def short_form(ctx: Context) -> StageResult:
     from short_form import ShortsConfig, derive_shorts
     inv = M.inventory(ctx.project, ctx.cfg)
     quiet = {k: [(g["start_s"], g["end_s"]) for g in v] for k, v in M.quiet_gaps(ctx.project, ctx.cfg).items()}
-    res = derive_shorts(_brief(ctx), inv, _transcript(ctx), backend="local", project_slug=ctx.dir.name, quiet=quiet,
-                        material=_material(ctx), config=ShortsConfig(**_preferred(ctx, {"shorts": {}})["shorts"]))
+    brief = _brief(ctx)
+    res = derive_shorts(brief, inv, _transcript(ctx), backend="local", project_slug=ctx.dir.name, quiet=quiet,
+                        material=_material(ctx), subject_hints=_subject_hints(ctx, brief, inv), config=ShortsConfig(**_preferred(ctx, {"shorts": {}})["shorts"]))
     made, failed = [], []
     for s in res.shorts:
         rel = f"short_form/{s.concept_id}"
