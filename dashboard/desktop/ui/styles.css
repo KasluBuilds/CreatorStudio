@@ -203,3 +203,9 @@ ul.evidence p { margin: .25em 0; font-size: 13px; }
 .orbit-context { font-size: 12px; margin-top: .25em; line-height: 1.8; }
 .orbit-context > span { display: inline-block; margin-right: .75em; }
 .orbit-card ul.plain li > .muted { display: block; font-size: 12px; margin-top: .15em; }
+
+/* Productions */
+.job { display: flex; flex-direction: column; gap: 18px; } .job > .grid { margin-top: 0; } .job li, .job td { overflow-wrap: anywhere; } .jobs .banner { margin-bottom: 12px; }
+.cmd { display: inline-block; margin: 2px 0; user-select: all; overflow-wrap: anywhere; }
+.log { margin: 0; font-family: var(--mono); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+progress { width: 120px; accent-color: var(--accent); vertical-align: middle; }
