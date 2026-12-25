@@ -161,6 +161,8 @@ class Store:
         keep = []
         for e in entries:
             about = [x for x in e.get("seen", ()) if x in stays]
+            if e["by"] == ERASED and "seen" in e and not about:         # nobody's answer about feedback that is gone
+                continue
             if e["id"] in gone and e["id"] in holds and e["kind"] in ("reject", "limit") and about:     # of a limit only "not in general" is left
                 keep.append({**{k: v for k, v in e.items() if k != "note"}, "kind": "reject", "project": EVERYWHERE, "seen": about, "by": ERASED})
             elif e["kind"] == "withdraw" and e["entry"] in stays:

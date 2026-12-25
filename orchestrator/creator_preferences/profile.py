@@ -59,7 +59,7 @@ def _conflict(a: Aspect, p: Preference, scope: str, entries: Sequence[Mapping]) 
                         f"The feedback on {a.key} disagrees. Does one of them hold in general (`always`), or does it depend on the project (`always --project`)?")
     first = {"says": f"instruction: {says(a, p.value)}", "evidence": list(p.because), "last": _dates(p.because, entries)[1]}
     where = "in general" if scope == EVERYWHERE else f"for {scope}"
-    return Conflict((first, {"says": f"later remarks on {len(p.against)} project(s) ask for something else", **side}),
+    return Conflict((first, {"says": f"later remarks on {len(p.against)} project(s) that ask for something else", **side}),
                     f"You said {a.key} = {says(a, p.value)} {where}, and later asked for something else. Does the instruction still hold? "
                     "Say it again, give a new one (`always`), or take it back (`withdraw`).")
 
@@ -190,7 +190,7 @@ def explain(entries: Sequence[Mapping], aspect: str, *, now: datetime.datetime |
     items = profile(live, now=now, aspects=[aspect])
     default = f"The default is {says(a, a.default)} ({a.target} setting `{a.setting}`)."
     lines = [f"## {aspect}", "", f"{a.question} {default}", ""]
-    lines += [x for i in items for x in _item_lines(a, i, live)] or ["No preference: nobody has said anything that counts."]
+    lines += [x for i in items for x in _item_lines(a, i, live)] or ["No preference holds: nothing was said, or it was taken back or rejected."]
     rows = history(entries, aspect)
     if rows:
         def state(s):

@@ -1,22 +1,27 @@
 # creator_preferences
 
-Remembers what the creator says about finished videos and turns it into settings for the next one. Status: **implemented, unit-tested with
-made-up feedback; read by `production` through its setting `preferences`, never used with real feedback.** Creator DNA (`creator_dna`) is something else: it
-describes how the creator speaks, from recordings.
+Remembers what the creator says about finished videos, turns it into settings for the next one, and shows all of it as a profile that the creator can
+check and correct. Status: **implemented, unit-tested with made-up feedback; the settings are read by `production` through its setting `preferences`;
+never used with real feedback.** Creator DNA (`creator_dna`) is something else: it describes how the creator speaks, from recordings.
 
 ```
 python -B -m creator_preferences --store FOLDER ask
 python -B -m creator_preferences --store FOLDER remark pauses less --used 0.5 --project my-video --by human:Ana
 python -B -m creator_preferences --store FOLDER always captions on --by human:Ana
 python -B -m creator_preferences --store FOLDER show [--project my-video]
+python -B -m creator_preferences --store FOLDER profile | explain pauses | history [pauses]
+python -B -m creator_preferences --store FOLDER confirm pauses --by human:Ana          (or reject; or limit pauses --project my-video)
+python -B -m creator_preferences --store FOLDER export profile.md                      (any other name: all entries as JSON)
 ```
 
 `less` means a smaller value of the setting: for `pauses` shorter, for `broll_gap` pictures more often. `ask` prints the meaning of each.
+`accepted` and `rejected` are about a video, `confirm` and `reject` about a learned rule.
 
 | State | When | Used? |
 |---|---|---|
 | `instructed` | the creator said "always"; the project's own instruction comes before the general one, the newest one counts | yes |
 | `learned` | remarks from at least 3 projects fit one value, and 75 % of all votes do | yes |
+| `review_due` | learned, but nothing has supported it for more than 365 days | yes, and the reason of the change says so |
 | `mixed` | the feedback disagrees; both sides are listed | no: ask |
 | `too_little` | fewer projects | no |
 | `out_of_reach` | the wish lies outside the limits, for example longer than the longest short | no: set it by hand |
@@ -27,8 +32,28 @@ python -B -m creator_preferences --store FOLDER show [--project my-video]
   belong to the editor and the shorts: they refuse a combination that cannot work.
 - Limits per aspect are in `aspects.py`; a test compares names and defaults with the editor and the shorts.
 
-**Data.** One file, `feedback.jsonl`, only ever added to. `withdraw` takes an entry back and keeps the history. `export` copies all of it.
-`erase` removes a person's or project's lines, or everything, for good; what an erased person had taken back stays taken back, without the name. The folder may not lie in a Git repository unless ignored there. Nothing is sent
-anywhere. A damaged line stops everything and is named.
+## Profile
 
-Limits: ten aspects; 3 projects and 75 % are PROPOSED values; no learning from views or watch time; one writer at a time.
+`profile(store.valid())` lists every preference, used or not: scope (`general` or the project), origin (`stated`, `learned`), state, value, confidence and how it was
+computed, ids of the feedback for and against, first and last date, conflict.
+
+- **Confidence** of a learned rule = agreement (share of the votes that fit) x projects (fitting remarks / 4, at most 1; 1 once confirmed) x age, at most 0.95.
+  Age is 1 for the first half of the 365 days since the newest support, falls evenly to 0.5 at the end, and stays there. Unknown dates count as 0.5.
+  An instruction has 0.95 and does not age; it is divided by 1 + the number of projects with a later remark that asks for something else.
+  It is a rule of thumb, not a probability, and does not change what is used.
+- **Conflict**: an instruction against later remarks that do not fit it, or remarks that disagree. Both sides and a question are shown; nothing is decided. The instruction holds until the creator answers.
+- **Review**: feedback that contradicts a rule does not make it younger; support and `confirm` do.
+- `confirm` agrees with a learned rule. `reject` sets aside all feedback so far that speaks for its value: only remarks from 3 projects made afterwards can bring it back.
+  `limit` makes what holds in general (stated or learned) an instruction for one project and ends it everywhere else. Each is one entry and can be taken back with `withdraw`.
+- `history` works out from the entries what changed when. That time alone made a rule due for review is not an entry and not listed.
+
+## Data
+
+One file, `feedback.jsonl`, only ever added to. Files from before the profile are read as they are. `withdraw` takes an entry back and keeps the history. `export` copies all of it.
+`erase` removes a person's or project's lines, or everything, for good; what an erased person had taken back, rejected or limited stays so, without the name, as long as the feedback it is about exists. The folder may not lie in a Git repository unless ignored there. Nothing is sent
+anywhere. A damaged line stops everything and is named. The Markdown profile holds names and notes: keep it as private as the store.
+
+A new note that seems to speak of health, religion, politics, sexuality, origin or a criminal record is refused. This is a **word list, not a safeguard to rely on**:
+it misses whatever is said in other words, and refuses harmless notes with a listed word ("the church scene is too long"). Notes in old files and project names are not checked.
+
+Limits: 14 aspects; 3 projects, 75 %, 365 days and the confidence rule are PROPOSED values; no learning from views or watch time; one writer at a time.
