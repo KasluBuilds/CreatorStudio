@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import datetime as dt
 import math
+import re
 from typing import Mapping, Sequence
 
 from trends import FALLING, RISING, STEADY, UNAVAILABLE, Signal, fit
@@ -20,13 +21,14 @@ CORROBORATION = {1: 0.2, 2: 0.5, 3: 0.7, 4: 0.85}         # none: 0, 5 and more:
 RELIABILITY = {"primary": 1.0, "publisher": 0.7, "aggregator": 0.5, "community": 0.3}
 FULL_AT = {"views": 100_000, "searches": 100_000, "people": 1_000}        # the count that gives the full value, on a logarithmic scale
 LANGUAGE_OF = {"HR": "hr"}
-RULE = (f"score = 100 * sum(weight * value) / sum(weight) over the parts that are known; no score when less than {MIN_KNOWN} of the weight is known. Weights and limits are "
-        "PROPOSED. Growth only from daily counts, the last 7 days against the 28 before. The number of articles is the attention of editors, not of an audience. "
-        "The order is a suggestion; a person chooses.")
+RULE = (f"score = 100 * sum(weight * value) / sum(weight) over the parts that are known; no score when less than {MIN_KNOWN} of the weight is known. "
+        "Weights and limits are PROPOSED. Growth only from daily counts, the last 7 days against the 28 before. The number of articles is the attention of editors, "
+        "not of an audience. The order is a suggestion; a person chooses.")
 
 
 def part(name: str, value: float | None, why: str, evidence: Sequence[str] = (), missing: str = "") -> dict:
-    return {"name": name, "value": None if value is None else round(max(0.0, min(1.0, value)), 3), "weight": WEIGHTS[name], "why": why, "evidence": list(evidence), "missing": missing}
+    return {"name": name, "value": None if value is None else round(max(0.0, min(1.0, value)), 3), "weight": WEIGHTS[name], "why": why,
+            "evidence": list(evidence), "missing": missing}
 
 
 def _growth(signals: Sequence[Signal]) -> dict:
@@ -34,15 +36,18 @@ def _growth(signals: Sequence[Signal]) -> dict:
     said = [f"{s.source}, {s.subject}: {s.state}" + (f" {s.change:+.0%}" if s.change is not None else "") for s in signals if s.state != UNAVAILABLE]
     if not known:
         return part("growth", None, "", said, "; ".join(sorted({s.reason for s in signals if s.reason})) or "no daily counts over several weeks")
-    values = [0.5 if s.state == STEADY else 1.0 if s.change is None else 0.5 + s.change / 2 if s.change > 0 else 0.5 + s.change for s in known]      # +100 % is 1, -50 % is 0
+    values = [0.5 if s.state == STEADY else float(s.state == RISING) if s.change is None else 0.5 + s.change / 2 if s.change > 0 else 0.5 + s.change
+              for s in known]                             # +100 % is 1, -50 % is 0
     clash = {RISING, FALLING} <= {s.state for s in known}
-    return part("growth", sum(max(0.0, min(1.0, v)) for v in values) / len(values), "the mean of " + str(len(known)) + " signal(s) with a direction; steady is 0.5, twice as much is 1, half is 0" +
+    return part("growth", sum(max(0.0, min(1.0, v)) for v in values) / len(values),
+                f"the mean of {len(known)} signal(s) with a direction; steady is 0.5, twice as much is 1, half is 0" +
                 ("; the signals CONTRADICT each other" if clash else ""), said)
 
 
 def _kind(signal: Mapping) -> str:
     text = " ".join(str(signal.get(k) or "") for k in ("name", "unit", "counted")).lower()
-    return "searches" if "search" in text else "views" if "view" in text else "people" if any(w in text for w in ("point", "comment", "score", "vote", "answer", "star")) else ""
+    return next((kind for kind, words in (("searches", "search"), ("views", "view|pageview"), ("people", "point|comment|score|vote|answer|star"))
+                 if re.search(rf"(?<![a-z])(?:{words})(?:s|es)?(?![a-z])", text)), "")
 
 
 def _engagement(docs: Sequence[Doc]) -> dict:
@@ -94,17 +99,20 @@ def parts(docs: Sequence[Doc], copy_of: Mapping[str, str], signals: Sequence[Sig
     else:
         out.append(part("recency", None, "", (), "no item states when it was published"))
     who = publishers(reports)
-    out.append(part("corroboration", CORROBORATION.get(len(who), 1.0), f"{len(who)} publisher(s) that are not copies of each other: {', '.join(who[:8])}", [d.id for d in reports]) if who else
+    out.append(part("corroboration", CORROBORATION.get(len(who), 1.0),
+                    f"{len(who)} publisher(s) that are not copies of each other: {', '.join(who[:8])}", [d.id for d in reports]) if who else
                part("corroboration", None, "", (), "no article about it was collected, but half of the sources or more could not be reached") if blind else
                part("corroboration", 0, "no article or paper about it is in this collection", [d.id for d in docs]))
     out += [_engagement(docs), _fit(docs, interests)]
     days = report_days(docs, copy_of, now)
     counted = sorted({p.day for s in signals for p in s.series if p.count})
     seen = sorted({str(d) for d in days} | set(counted))
-    out.append(part("persistence", len(seen) / WEEKS_FULL, f"reported or counted on {len(seen)} different days, {seen[0]} to {seen[-1]}", [d.id for d in dated]) if len(seen) > 1 else
+    out.append(part("persistence", len(seen) / WEEKS_FULL, f"reported or counted on {len(seen)} different days, {seen[0]} to {seen[-1]}",
+                    [d.id for d in dated]) if len(seen) > 1 else
                part("persistence", None, "", (), "seen on one day only; that says nothing about how long it lasts" if seen else "no day is known"))
     known = {d.id: RELIABILITY[r] for d in docs if d.id not in copy_of and (r := (reliability or {}).get(d.item.get("source") or "")) in RELIABILITY}
-    out.append(part("source_reliability", max(known.values()), "the best source: " + ", ".join(sorted({f"{d.item['source']} ({reliability[d.item['source']]})" for d in docs if d.id in known})) +
+    best = ", ".join(sorted({f"{d.item['source']} ({reliability[d.item['source']]})" for d in docs if d.id in known}))
+    out.append(part("source_reliability", max(known.values()), f"the best source: {best}" +
                     ". An estimate per kind of source, not a check of this story", sorted(known)) if known else
                part("source_reliability", None, "", (), "nothing is recorded about the kind of its sources"))
     if not region:
@@ -113,7 +121,8 @@ def parts(docs: Sequence[Doc], copy_of: Mapping[str, str], signals: Sequence[Sig
         wanted = LANGUAGE_OF.get(region.upper(), "")
         here = [d for d in docs if (d.item.get("region") or "").upper() == region.upper() or (wanted and (d.item.get("language") or "")[:2] == wanted)]
         other = sorted({d.item.get("language") or d.item.get("region") for d in docs} - {"", None})
-        out.append(part("language_region", 1, f"{len(here)} of {len(docs)} item(s) are for {region.upper()} or in its language", [d.id for d in here]) if here else
+        out.append(part("language_region", 1, f"{len(here)} of {len(docs)} item(s) are for {region.upper()} or in its language",
+                        [d.id for d in here]) if here else
                    part("language_region", 0.3, f"seen only elsewhere ({', '.join(other)}); that can also be a gap", [d.id for d in docs]) if other else
                    part("language_region", None, "", (), "no item states a language or region"))
     return out
@@ -132,7 +141,8 @@ def total(score_parts: Sequence[Mapping]) -> tuple[float | None, float]:
 def confidence(score_parts: Sequence[Mapping], weight: float, signals: Sequence[Signal], publishers_n: int) -> tuple[str, str]:
     missing = [p["name"] for p in score_parts if p["value"] is None]
     clash = {RISING, FALLING} <= {s.state for s in signals}
-    level = "high" if weight >= HIGH - 1e-9 and "growth" not in missing and publishers_n >= 2 and not clash else "medium" if weight >= MEDIUM - 1e-9 and not clash else "low"
-    reason = f"{weight:.0%} of the weight is known" + (f"; missing: {', '.join(missing)}" if missing else "") + ("; signals contradict each other" if clash else "") + \
-             ("; one publisher only" if publishers_n == 1 else "; no article or paper" if not publishers_n else "")
+    high = weight >= HIGH - 1e-9 and "growth" not in missing and publishers_n >= 2
+    level = "low" if clash or weight < MEDIUM - 1e-9 else "high" if high else "medium"
+    reason = f"{weight:.0%} of the weight is known" + (f"; missing: {', '.join(missing)}" if missing else "") + \
+             ("; signals contradict each other" if clash else "") + ("; one publisher only" if publishers_n == 1 else "; no article or paper" if not publishers_n else "")
     return level, reason

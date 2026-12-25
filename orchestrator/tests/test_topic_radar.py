@@ -123,6 +123,12 @@ class SameStory(unittest.TestCase):
         groups = [{d.id for d in s.docs} for s in stories([*old, a, b])]
         self.assertNotIn({a["id"], b["id"]}, groups, "with the history it is seen that these words are the subject")
 
+    def test_daily_column_and_front_page(self):
+        name = "Dnevni horoskop: pogledajte što vas čeka danas na poslu"
+        self.apart(item(name, published="2026-12-24T06:00:00Z", summary="Ovnovi imaju sreće, a rakovi neka miruju."),
+                   item(name, published="2026-12-25T06:00:00Z", summary="Bikovi putuju, vage neka štede novac."))
+        self.apart(item("Prva stvar", url="https://a.example/"), item("Nešto deseto", url="https://www.a.example"))
+
     def test_undated_reports_are_not_called_close_in_time(self):
         self.apart(item("Potres magnitude 4,2 pogodio Petrinju", published=None), item("Petrinja se ponovno tresla: zabilježen potres jačine 4,2", "Portal B"))
 
@@ -230,6 +236,11 @@ class Score(unittest.TestCase):
             self.assertTrue(p["why"] and p["evidence"], p)
         for p in t["score_parts"]:
             self.assertEqual(bool(p["missing"]), p["value"] is None)
+
+    def test_direction_without_a_number_and_unknown_counts(self):
+        i = item("Neobična vijest o jednom vrtu", signals=[{"name": "citations", "value": 900, "unit": "research papers", "counted": "reviews of research"}])
+        t = one([i], signals={i["id"]: [signal("falling")]})
+        self.assertEqual((part(t, "growth")["value"], part(t, "engagement")["value"]), (0, None))
 
     def test_a_search_phrase_without_reports_does_not_win_by_missing_parts(self):
         phrase = item("plaća", "Google Trends", kind="search_trend", signals=[{"name": "search_traffic", "value": 200, "at_least": True, "unit": "searches"}])

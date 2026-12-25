@@ -25,7 +25,7 @@ a searched phrase, an article name or two names in the title.
 ## Same story once
 
 1. **Same address**: without `www`, `m`, fragment and tracking parameters.
-2. **Copy**: the same or nearly the same title or summary, at most 3 days apart, with the same numbers and names. It keeps its address and publisher, gets
+2. **Copy**: the same or nearly the same title or summary, at most 3 days apart, with the same numbers and names. A daily column with a new text under its old title is no copy. It keeps its address and publisher, gets
    `copy_of`, and is no further independent publisher.
 3. **Same event**: both dated and at most 3 days apart; at least 3 shared rare words, one of them a name or number and one no name, one in both titles; half of
    one title and a quarter of the other shared. A name of two words counts once. Words that come back week after week need 5. One publisher writing again after a day
@@ -74,7 +74,8 @@ An outage shows under Sources and at the topics it touches as missing data. When
 three publishers on the mistletoe genome record and three reports on the fire in Sarajevo. One wrong join (two Webb studies on "little red dots", two days apart at one
 publisher) led to the rule for one publisher writing again. Every topic was `weak_signal` or `not_enough_history`, as it must be on the first day, and without
 interests most Croatian news had the same score: a first collection cannot rank much. `--measure` first asked about "Charles" for a story on King Charles and took the views of
-that article for the story, so one name alone is no longer asked about; news were refused with 429.
+that article for the story, so one name alone is no longer asked about. A second try asked about "United Airlinesa" and "Hrvatska Jaruna" and found nothing: names from
+Croatian headlines are bent, so `--measure` helps with searched phrases and article names, seldom with headlines. News were refused with 429 each time.
 
 ## Limits
 

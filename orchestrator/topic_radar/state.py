@@ -26,7 +26,8 @@ def as_signal(s: Signal | Mapping) -> Signal:
     """A Signal as given or as `Signal.to_dict()` wrote it. ValueError for anything else."""
     if isinstance(s, Signal):
         return s
-    if not isinstance(s, Mapping) or not {"source", "subject", "counted", "counted_by", "unit"} <= set(s) or s.get("state") not in (RISING, STEADY, FALLING, TOO_LITTLE, UNAVAILABLE):
+    if not isinstance(s, Mapping) or not {"source", "subject", "counted", "counted_by", "unit"} <= set(s) or \
+            s.get("state") not in (RISING, STEADY, FALLING, TOO_LITTLE, UNAVAILABLE):
         raise ValueError("a trends signal needs source, subject, counted, counted_by, unit and a known state")
     d = {k: v for k, v in s.items() if k in _FIELDS}
     d["series"] = tuple(p if isinstance(p, Point) else Point(**p) for p in d.get("series") or ())
@@ -47,7 +48,8 @@ def from_observations(docs: Sequence[Doc], observations: Mapping[str, Sequence[M
                 value, day, at = number(s.get("value")), s.get("day"), str(o.get("at") or "")
                 if value is None or value != int(value) or s.get("at_least") or not day or len(str(day)) != 10 or when(day) is None or when(day).date() > today:
                     continue
-                key = (d.item.get("source") or "", d.item["title"], str(s.get("counted") or s.get("name") or ""), str(s.get("counted_by") or ""), str(s.get("unit") or ""))
+                key = (d.item.get("source") or "", d.item["title"], str(s.get("counted") or s.get("name") or ""), str(s.get("counted_by") or ""),
+                       str(s.get("unit") or ""))
                 if day not in days[key] or at >= days[key][day][0]:
                     days[key][day] = (at, int(value))
     out = []
@@ -56,7 +58,8 @@ def from_observations(docs: Sequence[Doc], observations: Mapping[str, Sequence[M
         found = change(points, today)
         have = sum((today - dt.date.fromisoformat(p.day)).days < WANTED_DAYS + 5 for p in points)
         if found["state"] == TOO_LITTLE and have < WANTED_DAYS:
-            found["reason"] = f"numbers for {have} day(s); the rule compares {RECENT_DAYS} days with the {BEFORE_DAYS} before, so {WANTED_DAYS - have} more are needed"
+            found["reason"] = (f"numbers for {have} day(s); the rule compares {RECENT_DAYS} days with the {BEFORE_DAYS} before, "
+                               f"so {WANTED_DAYS - have} more are needed")
         out.append(Signal(source, subject, counted, by, unit, fetched_on=max(at for at, _ in seen.values())[:10], series=points, **found))
     return out
 
@@ -73,7 +76,8 @@ def peak(s: Signal) -> Point | None:
 
 
 def report_days(docs: Iterable[Doc], copy_of: Mapping[str, str], now: dt.datetime) -> list[dt.date]:
-    return sorted({d.at.date() for d in docs if d.at and d.at <= now + dt.timedelta(days=1) and d.id not in copy_of and d.item.get("kind") in ("article", "paper", "discussion")})
+    return sorted({d.at.date() for d in docs if d.at and d.at <= now + dt.timedelta(days=1) and d.id not in copy_of and
+                   d.item.get("kind") in ("article", "paper", "discussion")})
 
 
 def state_of(docs: Sequence[Doc], copy_of: Mapping[str, str], signals: Sequence[Signal], now: dt.datetime) -> tuple[str, str, int]:
@@ -88,13 +92,15 @@ def state_of(docs: Sequence[Doc], copy_of: Mapping[str, str], signals: Sequence[
     if up and down:
         return WEAK, f"the signals contradict each other: rising in {names(up)}; falling in {names(down)}", 0
     if up:
-        return EMERGING, f"rising in {names(up)}, the last {RECENT_DAYS} days against the {BEFORE_DAYS} before" + (f"; steady in {names(level)}" if level else ""), 0
+        return EMERGING, f"rising in {names(up)}, the last {RECENT_DAYS} days against the {BEFORE_DAYS} before" + \
+            (f"; steady in {names(level)}" if level else ""), 0
     peaks = [(s, p) for s in down + level if (p := peak(s))]
     if peaks:
         s, p = peaks[0]
-        return SPIKE, f"{s.source} ({s.subject}): {p.count} on {p.day}, and the last days are back to less than half of it; the median day is {median(x.count for x in s.series):g}", 0
+        return SPIKE, f"{s.source} ({s.subject}): {p.count} on {p.day}, and the last days are back to less than half of it; " \
+                      f"the median day is {median(x.count for x in s.series):g}", 0
     if down:
-        return ESTABLISHED, f"it was counted all {WANTED_DAYS} days and is falling in {names(down)}" + (f"; steady in {names(level)}" if level else ""), 0
+        return ESTABLISHED, f"it was counted over {WANTED_DAYS} days and is falling in {names(down)}" + (f"; steady in {names(level)}" if level else ""), 0
     if level:
         fresh = days and (now.date() - days[-1]).days <= RECENT_DAYS and span < LONG_DAYS
         if fresh:
@@ -107,7 +113,8 @@ def state_of(docs: Sequence[Doc], copy_of: Mapping[str, str], signals: Sequence[
     timed = sorted(d.at for d in reports if d.at and len(str(d.item.get("published"))) > 10 and d.at <= now + dt.timedelta(hours=1))
     all_dated = all(d.at for d in reports)
     if len(who) >= BREAKING_PUBLISHERS and timed and all_dated and now - min(d.at for d in reports) <= dt.timedelta(hours=BREAKING_HOURS):
-        return BREAKING, f"{len(who)} publishers within {BREAKING_HOURS} hours, the first at {timed[0].isoformat()}. That is the attention of editors, not of an audience; {need}", missing
+        return BREAKING, f"{len(who)} publishers within {BREAKING_HOURS} hours, the first at {timed[0].isoformat()}. " \
+                         f"That is the attention of editors, not of an audience; {need}", missing
     if span >= LONG_DAYS and len(days) >= 4 and len(who) >= 2:
         return ESTABLISHED, f"{covered}, by {len(who)} publishers. That is the attention of editors; {need}", missing
     if days and (now.date() - days[-1]).days > LONG_DAYS:

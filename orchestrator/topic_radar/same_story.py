@@ -18,25 +18,32 @@ from source_reading.statements import stems
 
 CLOSE = dt.timedelta(days=3)            # PROPOSED, like every number here: two reports of one event are published this close together
 FOLLOW_UP = dt.timedelta(days=1)
+AGAIN = dt.timedelta(hours=16)          # one publisher uses one title again after so long: a daily column
 COPY_TITLE, COPY_TEXT = 0.8, 0.85       # share of words two texts have in common to count as one text
 MIN_SHARED, MIN_TITLE_SHARE = 3, 0.5    # rare words two reports share, and the part of the shorter title found in the other report
 MIN_BACKGROUND = 5                      # the same when every shared word comes back week after week
 RARE_COUNT, RARE_SHARE, RARE_MOST = 8, 0.02, 25      # a word in more items than this says what the subject is, not which event
 SHARED_HOSTS = {"news.google.com", "news.ycombinator.com", "reddit.com", "old.reddit.com", "youtube.com", "trends.google.com", "medium.com"}
-_TRACKING = re.compile(r"(?:utm_.*|at_.*|mc_[ce]id|fbclid|gclid|dclid|igshid|yclid|msclkid|cmpid|cmp|ocid|ref|ref_src|ref_url|source|src|smid|partner|spm|ns_.*|xtor|_ga|feature|rss|traffic_source)", re.I)
+_TRACKING = re.compile(r"(?:utm_.*|at_.*|mc_[ce]id|fbclid|gclid|dclid|igshid|yclid|msclkid|cmpid|cmp|ocid|ref|ref_src|ref_url|source|src|smid|"
+                       r"partner|spm|ns_.*|xtor|_ga|feature|rss|traffic_source)", re.I)
 _TOKEN = re.compile(r"[^\W\d_]+\d+\w*|\d+(?:[.,:]\d+)*|[^\W\d_]+(?:['’][^\W\d_]+)?")
 _YEAR = re.compile(r"(?:19|20)\d\d")
 _PLACE = re.compile(r"(?<!\w)(?:u|kod|pri|pored|blizu|kraj|iz|in|at|near)\s+(?:(?:the|središtu|centru|gradu|općini)\s+)?([A-ZČĆŽŠĐ][^\W\d_]{2,})")
-_MONTHS = ("siječnj veljač ožujk travnj svibnj lipnj srpnj kolovoz rujn listopad studen prosin januar februar mart april maj jun jul august septemb oktob novemb decemb "
-           "january february march may june july october december").split()
+_MONTHS = ("siječnj veljač ožujk travnj svibnj lipnj srpnj kolovoz rujn listopad studen prosin januar februar mart april maj jun jul august septemb oktob novemb "
+           "decemb january february march may june july october december").split()
 _ORDINAL = re.compile(r"(?<![\w.,])(\d{1,3})(?:\.|st|nd|rd|th)\s+([^\W\d_]{3,})")                     # "15. kolo", "12. prosinca", "3rd round"
-_NUMBERED = re.compile(r"(?<!\w)([A-Z][a-z]{2,}|[a-z]+[A-Z][A-Za-z]*|kolo|epizoda|sezona|round|episode|season|part|day|week|version)\s+(\d{1,3}(?:[.,]\d+)*)(?![\w%]|\.\d)")
+_NUMBERED = re.compile(r"(?<!\w)([A-Z][a-z]{2,}|[a-z]+[A-Z][A-Za-z]*|kolo|epizoda|sezona|round|episode|season|part|day|week|version)"
+                       r"\s+(\d{1,3}(?:[.,]\d+)*)(?![\w%]|\.\d)")
 # Words of any news text. They never help to join two stories.
-_COMMON_TEXT = """objavio objavila objavljeno rekao rekla kaže kazao izjavio najavio nakon prije danas jučer sutra tijekom godine godina godinu dana dan tjedan mjesec novi nova novo nove
-prvi prva prvo drugi veliki velika velike više manje najviše najbolji jedan dva tri ljudi čovjek video foto uživo vijesti vijest hrvatska hrvatski hrvatskoj svijet još već opet ponovno zbog prema
+_COMMON_TEXT = """objavio objavila objavljeno rekao rekla kaže kazao izjavio najavio nakon prije danas jučer sutra tijekom godine godina godinu dana dan
+tjedan mjesec novi nova novo nove
+prvi prva prvo drugi veliki velika velike više manje najviše najbolji jedan dva tri ljudi čovjek video foto uživo vijesti vijest hrvatska hrvatski
+hrvatskoj svijet još već opet ponovno zbog prema
 moglo može mogu evo ovo ima imaju jako dobro puno milijuna tisuća eura euro posto pogledajte doznajte otkrio otkrila stigao stigla poznato
-announces announced says said new news year years day days week weeks month after before today yesterday first last world people best top biggest live update updates report reports reported
-million billion percent just now watch video photos review reveals revealed launches launch how why what one two three make makes making get gets show shows time way back"""
+announces announced says said new news year years day days week weeks month after before today yesterday first last world people best top
+biggest live update updates report reports reported
+million billion percent just now watch video photos review reveals revealed launches launch how why what one two three make makes making
+get gets show shows time way back"""
 
 
 def _fold(text: str) -> str:
@@ -147,8 +154,8 @@ def read(item: Mapping) -> Doc:
         for m in _NUMBERED.finditer(text):
             for s in folded_stems(m[1]) or {m[1].lower()}:
                 numbered[s].add(m[2].replace(",", "."))
-    return Doc(item, clean_address(item.get("url") or ""), when(item.get("published")), found["title"], found["title"] | found["summary"], names, numbers, next_to,
-               in_title or places, dict(numbered), found["summary"])
+    return Doc(item, clean_address(item.get("url") or ""), when(item.get("published")), found["title"], found["title"] | found["summary"], names,
+               numbers, next_to, in_title or places, dict(numbered), found["summary"])
 
 
 def _share(a: set, b: set) -> float:
@@ -171,6 +178,8 @@ def is_copy(a: Doc, b: Doc) -> bool:
     """One text at two addresses. Texts with other numbers or names are not one text: "15. kolo" and "16. kolo" are two."""
     if apart(a, b) or a.numbers ^ b.numbers and (a.title ^ b.title) & (a.numbers | b.numbers):
         return False
+    if a.at and b.at and abs(a.at - b.at) > AGAIN and _share(a.summary, b.summary) < COPY_TEXT and set(publishers([a])) & set(publishers([b])):
+        return False                                       # the horoscope of today and of yesterday
     if a.title == b.title and len(a.title) >= 4:
         return (a.at is not None and b.at is not None) or (len(a.title) >= 6 and (not a.summary or not b.summary or _share(a.summary, b.summary) > 0.5))
     if min(len(a.title), len(b.title)) >= 5 and _share(a.title, b.title) >= COPY_TITLE and not (a.title ^ b.title) & (a.names | b.names):
@@ -179,8 +188,8 @@ def is_copy(a: Doc, b: Doc) -> bool:
 
 
 def same_event(a: Doc, b: Doc, rare_a: set[str], rare_b: set[str], background: set[str]) -> tuple[str, ...]:
-    """The rare words two reports share when they are enough, else (). `rare_a`, `rare_b`: their words that few others of these days have; `background`: words that
-    come back week after week, which alone ("NASA, Moon, Artemis") say what is spoken of and not what happened."""
+    """The rare words two reports share when they are enough, else (). `rare_a`, `rare_b`: their words that few others of these days have; `background`: words
+    that come back week after week, which alone ("NASA, Moon, Artemis") say what is spoken of and not what happened."""
     if not a.at or not b.at or apart(a, b):                # without both dates nobody can say that they are close in time
         return ()
     shared = rare_a & rare_b
@@ -233,7 +242,7 @@ def stories(items: Sequence[Mapping]) -> list[Story]:
         return i
     at_address = defaultdict(list)
     for i in ids:
-        if docs[i].address:
+        if "/" in docs[i].address or "?" in docs[i].address:             # a front page is no story
             at_address[docs[i].address].append(i)
     for same in at_address.values():
         for i in same[1:]:

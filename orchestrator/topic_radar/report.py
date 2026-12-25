@@ -20,8 +20,8 @@ KINDS = ("article", "search_trend", "discussion", "article_views", "paper")
 MAX_TOPICS = 200
 SHOWN = 30
 _BAD = ("degraded", "rate_limited", "unavailable")
-_PROGRAMS = {"claude", "chatgpt", "gpt", "codex", "gemini", "copilot", "agent", "assistant", "ai", "bot", "program", "script", "auto", "automatic", "system", "supervisor",
-             "main", "worker", "radar", "nobody", "anonymous", "unknown", "user", "human", "someone", "test", "name"}
+_PROGRAMS = {"claude", "chatgpt", "gpt", "codex", "gemini", "copilot", "agent", "assistant", "ai", "bot", "program", "script", "auto", "automatic", "system",
+             "supervisor", "main", "worker", "radar", "nobody", "anonymous", "unknown", "user", "human", "someone", "test", "name"}
 
 
 def _iso(t: dt.datetime) -> str:
@@ -38,7 +38,8 @@ def _items(items: Iterable[Mapping], now: dt.datetime) -> tuple[list[dict], dict
             left[why] = left.get(why, 0) + 1
             continue
         d = dict(raw)
-        for key, size in (("id", 64), ("title", TITLE_MAX), ("summary", 2000), ("publisher", PUBLISHER_MAX), ("source", 80), ("language", 16), ("region", 16), ("category", 80)):
+        for key, size in (("id", 64), ("title", TITLE_MAX), ("summary", 2000), ("publisher", PUBLISHER_MAX), ("source", 80), ("language", 16),
+                          ("region", 16), ("category", 80)):
             d[key] = sanitize_text(d.get(key), size)
         d["url"] = sanitize_text(d.get("url"), URL_MAX) if clean_address(str(d.get("url") or "")) else ""
         d["signals"] = [{k: sanitize_text(v, ERROR_MAX) if isinstance(v, str) else v for k, v in s.items() if v is None or isinstance(v, (str, int, float))}
@@ -60,7 +61,8 @@ def health_of(runs: Sequence[Mapping]) -> dict:
     out: dict[str, dict] = {}
     for run in sorted(runs, key=lambda r: (str(r.get("started_at") or ""), str(r.get("run_id") or ""))):
         for name, r in sorted((run.get("sources") or {}).items()):
-            s = out.setdefault(sanitize_text(name, 80), {"state": "not_tested", "reason": "", "last_run": None, "last_good": None, "asked": 0, "failed": 0, "failed_days": []})
+            s = out.setdefault(sanitize_text(name, 80), {"state": "not_tested", "reason": "", "last_run": None, "last_good": None, "asked": 0,
+                                                       "failed": 0, "failed_days": []})
             at = str(r.get("at") or run.get("started_at") or "")
             if r.get("asked") is False and s["asked"]:
                 continue
@@ -84,7 +86,8 @@ def subject(story: Story) -> str:
         for d in story.docs:
             if d.item["kind"] == kind:
                 return d.item["title"]
-    names = [w for w in re.findall(r"[^\W_]{3,}", without_publisher(story.docs[0].item["title"], "")) if folded_stems(w) & story.docs[0].names]
+    first = story.docs[0]
+    names = [w for w in re.findall(r"[^\W_]{3,}", first.item["title"]) if w[0].isupper() and folded_stems(w) & first.names]
     return " ".join(dict.fromkeys(names[:3])) if len(set(names)) > 1 else ""
 
 
@@ -99,7 +102,8 @@ def _written(story: Story, most: int = 10) -> list[str]:
     return list(seen.values())[:most]
 
 
-def _topic(story: Story, *, observations, given: Sequence[Signal], measured_as: str, note: str, runs_health: Mapping, odd: set[str], now: dt.datetime, interests, region, reliability) -> dict:
+def _topic(story: Story, *, observations, given: Sequence[Signal], measured_as: str, note: str, runs_health: Mapping, odd: set[str],
+           now: dt.datetime, interests, region, reliability) -> dict:
     docs, copy_of = story.docs, story.copy_of
     first = docs[0]
     signals = [*given, *from_observations(docs, observations, now.date())]
@@ -140,8 +144,8 @@ def _topic(story: Story, *, observations, given: Sequence[Signal], measured_as: 
     return {"id": "t-" + hashlib.sha256(first.id.encode("utf-8")).hexdigest()[:16], "title": title, "words": words[:12],
             "language": first.item["language"], "category": next((d.item["category"] for d in docs if d.item["category"]), ""),
             "state": state, "state_reason": reason, "score": value, "score_parts": parts, "confidence": level, "confidence_reason": why,
-            "items": [{"id": d.id, "title": d.item["title"], "url": d.item["url"], "publisher": d.item["publisher"], "source": d.item["source"], "published": d.item["published"],
-                       "language": d.item["language"], "copy_of": copy_of.get(d.id)} for d in docs],
+            "items": [{"id": d.id, "title": d.item["title"], "url": d.item["url"], "publisher": d.item["publisher"], "source": d.item["source"],
+                       "published": d.item["published"], "language": d.item["language"], "copy_of": copy_of.get(d.id)} for d in docs],
             "independent_publishers": len(who), "first_published": dated[0][1] if dated else None, "last_published": dated[-1][1] if dated else None,
             "signals": [*(json.loads(json.dumps(s.to_dict())) for s in signals), *item_signals], "unknown": unknown}
 
@@ -151,11 +155,12 @@ def _order(t: Mapping) -> tuple:
     return (t["score"] is None, -(t["score"] or 0), -t["independent_publishers"], -(newest.timestamp() if newest else 0), t["title"], t["id"])
 
 
-def make_report(items: Iterable[Mapping], *, observations: Mapping[str, Sequence[Mapping]] | None = None, runs: Sequence[Mapping] = (), sources: Iterable[Mapping] = (),
-                signals: Mapping[str, Sequence] | None = None, interests: Sequence[str] = (), region: str = "", now: dt.datetime | None = None,
+def make_report(items: Iterable[Mapping], *, observations: Mapping[str, Sequence[Mapping]] | None = None, runs: Sequence[Mapping] = (),
+                sources: Iterable[Mapping] = (), signals: Mapping[str, Sequence] | None = None, interests: Sequence[str] = (), region: str = "", now: dt.datetime | None = None,
                 measure: int = 0, look: Callable[[str], Sequence[Signal]] | None = None, limit: int = MAX_TOPICS) -> dict:
     """`observations`: item id -> what was stored on each day. `signals`: topic id or item id -> signals of `trends`. `sources`: records with id and
-    reliability. With `measure`, `look(subject)` is asked about at most that many of the first topics that have a name to ask about; it is the only way to the network here."""
+    reliability. With `measure`, `look(subject)` is asked about at most that many of the first topics that have a name to ask about; it is
+    the only way to the network here."""
     now = now or dt.datetime.now(dt.timezone.utc)
     if now.tzinfo is None:
         raise ValueError("now needs a time zone")
@@ -184,8 +189,10 @@ def make_report(items: Iterable[Mapping], *, observations: Mapping[str, Sequence
         topics[n] = (build(story, more, asked, note), story)
     ranked = sorted((t for t, _ in topics), key=_order)
     return {"schema": SCHEMA, "made_at": _iso(now), "interests": interests, "rule": scoring.RULE, "topics": ranked[:limit],
-            "health": {"sources": health, "items": {"read": len(usable), "left_out": dict(sorted(left.items())), "topics_found": len(ranked), "topics_not_listed": max(0, len(ranked) - limit)},
-                       "note": "A source that was not reached is missing data. It never means that interest fell." if health else "No runs were given, so nothing is known about outages."}}
+            "health": {"sources": health,
+                       "items": {"read": len(usable), "left_out": dict(sorted(left.items())), "topics_found": len(ranked), "topics_not_listed": max(0, len(ranked) - limit)},
+                       "note": "A source that was not reached is missing data. It never means that interest fell." if health else
+                       "No runs were given, so nothing is known about outages."}}
 
 
 def _why_now(t: Mapping) -> str:
@@ -194,21 +201,24 @@ def _why_now(t: Mapping) -> str:
 
 def to_markdown(report: Mapping, shown: int = SHOWN) -> str:
     h = report["health"]
-    out = ["# Topics to choose from", "", f"Made {e(report['made_at'])}. A program put these in order; nothing is chosen. {len(report['topics'])} topic(s), the first {min(shown, len(report['topics']))} are shown.", "",
+    out = ["# Topics to choose from", "", f"Made {e(report['made_at'])}. A program put these in order; nothing is chosen. {len(report['topics'])} topic(s), the first "
+           f"{min(shown, len(report['topics']))} are shown.", "",
            f"Interests: {', '.join(e(i) for i in report['interests']) or 'none were given, so no fit is claimed'}.", "", "## Sources", ""]
     if not h["sources"]:
         out.append(e(h["note"], NOTE_MAX))
     bad = {k: s for k, s in h["sources"].items() if s["state"] != "operational" or s["failed"]}
     if h["sources"]:
         out.append(f"{len(h['sources']) - len(bad)} of {len(h['sources'])} without trouble. {e(h['note'], NOTE_MAX)}")
-    out += [f"- **{e(k)}: {e(s['state'])}**, failed {s['failed']} of {s['asked']} time(s), last good {e(s['last_good'] or 'never')}" + (f". {e(s['reason'], NOTE_MAX)}" if s["reason"] else "") for k, s in bad.items()]
+    out += [f"- **{e(k)}: {e(s['state'])}**, failed {s['failed']} of {s['asked']} time(s), last good {e(s['last_good'] or 'never')}" +
+            (f". {e(s['reason'], NOTE_MAX)}" if s["reason"] else "") for k, s in bad.items()]
     out += ["", "## Topics", ""]
     for n, t in enumerate(report["topics"][:shown], 1):
         known = sum(p["weight"] for p in t["score_parts"] if p["value"] is not None)
-        out += [f"### {n}. {e(t['title'])}", "", f"{md_code(t['id'])} · score **{'none, too little is known' if t['score'] is None else t['score']}** · confidence **{t['confidence']}** ({e(t['confidence_reason'], NOTE_MAX)})", "",
+        said = "none, too little is known" if t["score"] is None else t["score"]
+        out += [f"### {n}. {e(t['title'])}", "", f"{md_code(t['id'])} · score **{said}** · confidence **{t['confidence']}** ({e(t['confidence_reason'], NOTE_MAX)})", "",
                 f"**Why now:** {e(_why_now(t), 1000)}", "", f"**Evidence** ({t['independent_publishers']} independent publisher(s)):", ""]
-        out += [f"- {e(i['publisher'] or i['source'])}, {e(i['published'] or 'date unknown')}: {e(i['title'])}" + (f" {md_code(i['url'])}" if i["url"] else " (no address)") +
-                (" (same address or copy)" if i["copy_of"] else "") for i in t["items"][:12]]
+        out += [f"- {e(i['publisher'] or i['source'])}, {e(i['published'] or 'date unknown')}: {e(i['title'])}" +
+                (f" {md_code(i['url'])}" if i["url"] else " (no address)") + (" (same address or copy)" if i["copy_of"] else "") for i in t["items"][:12]]
         if len(t["items"]) > 12:
             out.append(f"- and {len(t['items']) - 12} more in the JSON file")
         out += ["", "**Score:**", ""]
