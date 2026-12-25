@@ -38,10 +38,10 @@ _REDIRECTS = frozenset({301, 302, 303, 307, 308})
 
 class ReadError(Exception):
     """One source that could not be read. `code` is stable; the message never carries an address. `retry_after_s`: the pause
-    the site asked for with 429 or 503, None when it named none."""
+    the site asked for with 429 or 503, None when it named none. `status`: the status of the answer, where that is the reason."""
 
-    def __init__(self, code: str, message: str = "", retry_after_s: float | None = None):
-        self.code, self.message, self.retry_after_s = code, message, retry_after_s
+    def __init__(self, code: str, message: str = "", retry_after_s: float | None = None, status: int | None = None):
+        self.code, self.message, self.retry_after_s, self.status = code, message, retry_after_s, status
         super().__init__(f"{code}: {message}" if message else code)
 
 
@@ -216,6 +216,10 @@ class Web:
         self.requests = 0
         self.retries = 0                 # requests that were asked again after 429, 503 or silence; also counted in `requests`
 
+    def room(self, requests: int = 1) -> bool:
+        """Whether the budget of this run still allows so many requests."""
+        return self.requests + requests <= self._max_requests and self._clock() < self._deadline
+
     def page(self, url: str, *, types: tuple[str, ...] | None = None) -> Page:
         """The page itself. Raises ReadError with the reason when it may not or cannot be read. `types`: accept exactly these
         content types instead of the usual ones (for feeds)."""
@@ -233,7 +237,7 @@ class Web:
                 raise ReadError("NOT_FOUND", f"status {a.status}")
             if a.status in (429, 503):
                 raise ReadError("RATE_LIMITED" if a.status == 429 else "UNAVAILABLE", f"status {a.status}: the site asks to come back later",
-                                retry_after(a.headers.get("retry-after"), self._wall()))
+                                retry_after(a.headers.get("retry-after"), self._wall()), a.status)
             if a.status != 200:
                 raise ReadError("HTTP_STATUS", f"status {a.status}")
             kind, _, rest = a.headers.get("content-type", "").partition(";")
@@ -263,7 +267,7 @@ class Web:
             elif 400 <= a.status < 500 and a.status != 429:      # the site has no rules (RFC 9309)
                 rules.allow_all = True
             else:                                                 # rules exist but cannot be read now: stay away
-                raise ReadError("ROBOTS_UNREADABLE", f"status {a.status}")
+                raise ReadError("ROBOTS_UNREADABLE", f"status {a.status}", retry_after(a.headers.get("retry-after"), self._wall()), a.status)
             self._robots[p.netloc] = rules
             delay = rules.crawl_delay(USER_AGENT) if a.status == 200 else None
             if delay:
@@ -304,7 +308,7 @@ class Web:
         wait = max(0.0, self._not_before.get(host, 0.0) - self._clock()) if host in self._not_before else 0.0
         left = self._deadline - self._clock() - wait
         if wait > MAX_WAIT_S:
-            raise ReadError("RATE_LIMITED", f"the site asked for a pause of about {wait:.0f} s")
+            raise ReadError("RATE_LIMITED", f"the site asked for a pause of about {wait:.0f} s", wait)
         if left <= 0:
             raise ReadError("TIME_BUDGET", "the time limit of this run is used up")
         if wait:

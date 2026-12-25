@@ -93,6 +93,9 @@ class WebTests(Case):
             with self.assertRaises(ReadError) as cm:
                 web({"https://a.org/x": Answer(429, headers)}).page("https://a.org/x")
             self.assertEqual((cm.exception.code, cm.exception.retry_after_s), ("RATE_LIMITED", want))
+        with self.assertRaises(ReadError) as cm:
+            web({"https://a.org/robots.txt": Answer(503, {"retry-after": "7200"})}).page("https://a.org/x")
+        self.assertEqual((cm.exception.code, cm.exception.retry_after_s, cm.exception.status), ("ROBOTS_UNREADABLE", 7200.0, 503))
 
     def test_a_name_that_leads_into_a_private_network_is_refused(self):
         def names(*found):

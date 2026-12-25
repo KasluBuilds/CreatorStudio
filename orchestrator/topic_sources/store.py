@@ -12,7 +12,7 @@ import os
 import time
 from pathlib import Path
 
-from .feeds import keys
+from .feeds import item_id, keys
 
 LOCK_WAIT_S = 15.0
 
@@ -103,7 +103,8 @@ class Store:
 
     def items(self, since=None, until=None) -> list[dict]:
         """Every item as it was last seen, with `first_seen` and `last_seen`. `until`: as things stood then; `since`: only what was
-        seen again after it. Newest first."""
+        seen again after it. Newest first. `signals` are those of the last sight, so they belong to `collected_at`, and are empty when
+        it had none; older ones are in `observations`."""
         self._look()
         low, high, out = since and moment(since), until and moment(until, end=True), []
         for records in self._seen.values():
@@ -111,7 +112,7 @@ class Store:
             if not records or low and moment(records[-1]["at"]) < low:
                 continue
             newest = next(r["item"] for r in reversed(records) if "item" in r)
-            out.append({**newest, "collected_at": records[-1]["at"], "signals": next((r["signals"] for r in reversed(records) if r["signals"]), []),
+            out.append({**newest, "collected_at": records[-1]["at"], "signals": records[-1]["signals"],
                         "first_seen": records[0]["at"], "last_seen": records[-1]["at"]})
         return sorted(out, key=lambda x: (x["last_seen"], x["first_seen"], x["id"]), reverse=True)
 
@@ -177,8 +178,8 @@ class Store:
             for item in items:
                 mine = keys(item)
                 found = next((by_key[k] for k in mine if k in by_key), None)
-                if found is None and item["id"] in known:
-                    found = item["id"]
+                if found is None and item["id"] in known:                 # one guid for several stories, and no address
+                    item = {**item, "id": item_id(item["source"], item["provenance"]["guid"] + item["title"])}
                 if found is None:
                     new += 1
                     record = {"at": at, "signals": item["signals"], "item": item}

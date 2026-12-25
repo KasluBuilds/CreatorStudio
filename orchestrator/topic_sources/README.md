@@ -64,16 +64,22 @@ A JSON file with a list of records that have the same fields as `sources.json`. 
   second and host at most, 4 MB at most, no login, no cookies. Wikipedia goes through `trends.daily_top`. Reddit and YouTube have
   no adapter, so they cannot be asked by mistake.
 - **Pauses hold between runs.** Before a source is asked, the store notes the time under a lock. A source that is not due keeps its
-  previous result, and the run says so. A pause that a site asked for with 429 or 503 is kept too (up to 7 days).
-- **Budget.** At most 70 requests and 300 seconds in a run. Sources that waited longest come first. A source that the budget did
-  not reach is not marked as failed.
+  previous result, and the run says so. A pause that a site asked for with 429 or 503 is kept too (up to 7 days), also when it
+  came with robots.txt or from Wikimedia. After a 429 that names no pause the source is left alone for at least 1 hour.
+- **Budget.** At most 70 requests and 300 seconds in a run, Wikipedia included. Sources that waited longest come first. A source is
+  only noted as asked when there is room for what it normally needs (2 requests, 3 for a Wikipedia list), so one that the budget
+  did not reach is neither marked as failed nor put back in the queue.
+- **Hostile text costs little time.** At most 20,000 characters of a field are looked at, and no check needs more than time in
+  proportion to the size of the answer.
 - **Nothing is guessed.** A date without a time zone, in the future (more than a day), before 1990 or unreadable becomes null and is
   counted in the reason. Atom's `updated` is not taken for the day of publication. Article lists of Wikipedia have no dates.
-- **Text is data.** Markup is removed, text is bounded and cleaned by `research.safety`; e-mail addresses of authors are left out.
+- **Text is data.** Markup is removed, also when it was escaped twice, text is bounded and cleaned by `research.safety`; e-mail addresses of authors are left out.
   XML with a DOCTYPE or entities is refused; only a DOCTYPE quoted inside a CDATA part of an entry is taken out first.
 - **Addresses.** Relative ones are completed, fragments and tracking parameters are removed, and the original stays in
   `provenance.address`. An address that is not public https becomes "".
-- **One thing, one item.** The same address or guid is one item, also in another feed; the first source that brought it keeps it.
+- **One thing, one item.** Two entries are the same when they share the address with its fragment, or the address without it and the
+  title, or the guid and the title; also in another feed, and the first source that brought it keeps it. So a changed title keeps
+  the item, while stories that differ only in the fragment, or share one guid, stay apart.
   Seeing it again adds an observation. For Google Trends the searched words are the identity. The same story at another address
   is another item: finding copies is the work of `topic_radar`.
 
@@ -82,7 +88,8 @@ A JSON file with a list of records that have the same fields as `sources.json`. 
 `items.jsonl` and `runs.jsonl` are only ever appended to. A line that a crash cut off is skipped and counted
 (`Store.broken_lines`), and the next write starts on a new line. Two runs at once wait for each other at every write
 (`store.lock`); after 15 seconds of waiting the run stops with an error. `items(until=...)` shows things as they stood then,
-`items(since=...)` only what was seen again after it. A run that was cut off has `finished_at` null.
+`items(since=...)` only what was seen again after it. The `signals` of `items()` are those of the last sight and belong to its
+`collected_at`; when it had none, the list is empty, and older numbers are in `observations(id)`. A run that was cut off has `finished_at` null.
 
 ## Health
 
@@ -92,7 +99,7 @@ Only what happened when a source was asked counts, never that an adapter exists.
 |---|---|
 | operational | the last answer was a list, and none of the last five attempts failed |
 | degraded | the last answer was a list, but it was empty, had items without a usable date, or one of the last five attempts failed |
-| rate_limited | the site asked for a pause (429) |
+| rate_limited | the site asked for a pause (429), for the feed or for robots.txt |
 | unavailable | no answer, an error status, a web page instead of a feed, broken XML, a refused DOCTYPE |
 | forbidden | robots.txt says no |
 | not_configured | a key or login is needed and there is none |

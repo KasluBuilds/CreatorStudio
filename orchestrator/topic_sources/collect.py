@@ -2,11 +2,11 @@
 from __future__ import annotations
 
 import datetime as dt
-import time
 import uuid
-from typing import Callable, Iterable
+from typing import Callable, Iterable, Mapping
 from urllib.parse import quote
 
+from research_providers.client import Transport, UrllibTransport, retry_after
 from source_reading.web import ReadError, Web
 from trends import FetchError, daily_top, open_client
 
@@ -15,13 +15,31 @@ from .registry import ACCESS
 from .store import Store, iso
 
 MAX_REQUESTS, MAX_SECONDS = 70, 300.0
-VIEWS_REQUESTS = 3                          # kept back for each Wikipedia list: a day that is not there yet is a request too
+NEEDS = {"wikipedia_views": 3}              # requests a source may need: the newest days may not be there yet; else robots.txt and the feed
+BUSY_PAUSE_S, LONGEST_PAUSE_S = 3600, 7 * 86400          # after 429 without a stated pause; no stated pause is followed for longer
 _BUDGET = ("REQUEST_BUDGET", "TIME_BUDGET")
 _STATES = {"RATE_LIMITED": "rate_limited", "ROBOTS_REFUSED": "forbidden"}
 
 
 def utc_now() -> dt.datetime:
     return dt.datetime.now(dt.timezone.utc)
+
+
+class _Counted:
+    """The transport of the `trends` client: its requests count in the budget of the run, and the pause a site asks for is kept,
+    because `FetchError` does not tell it."""
+
+    def __init__(self, inner: Transport | None, web: Web, now: Callable[[], dt.datetime]):
+        self._inner, self._web, self._now, self.wish = inner, web, now, None
+
+    def get(self, url: str, headers: Mapping[str, str], *, timeout_s: float, max_bytes: int):
+        if not self._web.room():
+            raise FetchError("REQUEST_BUDGET", "the budget of this run is used up")
+        self._web.requests += 1
+        self._inner = self._inner or UrllibTransport()
+        a = self._inner.get(url, headers, timeout_s=timeout_s, max_bytes=max_bytes)
+        self.wish = retry_after(a.headers.get("retry-after"), self._now().timestamp()) if a.status in (429, 503) else None
+        return a
 
 
 def _views(source: dict, client, now: dt.datetime) -> Parsed:
@@ -44,14 +62,14 @@ def _verdict(source: dict, got: Parsed) -> tuple[str, str]:
     return "degraded" if undated else "operational", f"{len(got.items)} items" + (f"; {said}" if said else "")
 
 
-def collect(store: Store, sources: Iterable[dict], *, web: Web | None = None, views=None, max_requests: int = MAX_REQUESTS, max_seconds: float = MAX_SECONDS,
-            now: Callable[[], dt.datetime] = utc_now, clock: Callable[[], float] = time.monotonic) -> dict:
-    """Asks `sources` (records of the registry) and returns this run as `Store.runs()` tells it. `web` and `views` (the client of
-    `trends`) can be given for tests. Sources that waited longest come first, so a small budget reaches all of them in turn."""
-    sources, run_id, end = list(sources), f"r-{uuid.uuid4().hex[:12]}", clock() + max_seconds
-    kept_back = min(VIEWS_REQUESTS * sum(s["adapter"] == "wikipedia_views" for s in sources), max_requests)
-    web = web or Web(max_requests=max_requests - kept_back, max_seconds=max_seconds, pdf=False)
-    views = views or open_client(max_requests=kept_back, max_seconds=max_seconds)
+def collect(store: Store, sources: Iterable[dict], *, web: Web | None = None, views: Transport | None = None, max_requests: int = MAX_REQUESTS, max_seconds: float = MAX_SECONDS,
+            now: Callable[[], dt.datetime] = utc_now) -> dict:
+    """Asks `sources` (records of the registry) and returns this run as `Store.runs()` tells it. `web` (it then holds the
+    budget) and `views` (the transport for the Wikipedia lists) can be given for tests. Sources that waited longest come first, so a small budget reaches all of them in turn."""
+    sources, run_id = list(sources), f"r-{uuid.uuid4().hex[:12]}"
+    web = web or Web(max_requests=max_requests, max_seconds=max_seconds, pdf=False)
+    counted = _Counted(views, web, now)
+    client = open_client(counted, max_requests=max_requests, max_seconds=max_seconds)
     store.log("start", run_id, now())
     for source in sorted(sources, key=lambda s: store.last_asked(s["id"]) or ""):
         sid, more = source["id"], {}
@@ -61,14 +79,14 @@ def collect(store: Store, sources: Iterable[dict], *, web: Web | None = None, vi
         never = ACCESS[source["access"]]
         if never:
             result.update(state=never, reason=f"never asked: {source['why'].removeprefix('never asked: ')}")
-        elif clock() >= end:
-            result.update(reason="not asked: the time of this run is used up; the previous result is kept")
+        elif not web.room(NEEDS.get(source["adapter"], 2)):
+            result.update(reason="not asked: the requests or the time of this run are used up; the previous result is kept")
         elif due := store.claim(sid, source["min_interval_s"], run_id, now()):
             result.update(reason=f"not due before {iso(due)}; the previous result is kept")
         else:
             try:
                 if source["adapter"] == "wikipedia_views":
-                    got = _views(source, views, now())
+                    got = _views(source, client, now())
                 else:
                     page = web.page(source["address"], types=TYPES)
                     got = parse_feed(page.body, source, feed_url=page.final_url, now=now(), charset=page.charset)
@@ -79,9 +97,13 @@ def collect(store: Store, sources: Iterable[dict], *, web: Web | None = None, vi
                 if exc.code in _BUDGET:
                     result.update(reason=f"not asked to the end: {exc.message}; the previous result is kept")
                 else:
-                    result.update(state=_STATES.get(exc.code, "unavailable"), reason=str(exc)[:300], items=0, asked=True)
-                    if getattr(exc, "retry_after_s", None):
-                        more = {"not_before": iso(now() + dt.timedelta(seconds=min(exc.retry_after_s, 7 * 86400)))}
+                    state = "rate_limited" if getattr(exc, "status", None) == 429 else _STATES.get(exc.code, "unavailable")
+                    result.update(state=state, reason=str(exc)[:300], items=0, asked=True)
+                    wish = counted.wish if isinstance(exc, FetchError) else getattr(exc, "retry_after_s", None)
+                    if wish is None and state == "rate_limited":
+                        wish = BUSY_PAUSE_S
+                    if wish:
+                        more = {"not_before": iso(now() + dt.timedelta(seconds=min(wish, LONGEST_PAUSE_S)))}
             except OSError:
                 raise                                    # the store itself cannot be written: no source could be remembered
             except Exception as exc:  # noqa: BLE001 - a fault in one adapter is the state of one source, not the end of the run

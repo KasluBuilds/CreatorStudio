@@ -6,6 +6,7 @@ import json
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -16,7 +17,6 @@ from source_reading import Answer, Web
 from topic_sources import FeedError, RegistryError, Store, collect, health, load_sources, parse_feed
 from topic_sources.__main__ import main
 from topic_sources.feeds import clean_url, plain, traffic, utc
-from trends import open_client
 
 NOW = dt.datetime(2026, 12, 25, 12, 0, tzinfo=dt.timezone.utc)
 XML = {"content-type": "application/rss+xml; charset=utf-8"}
@@ -127,7 +127,7 @@ class FeedTests(unittest.TestCase):
 
     def test_each_thing_once_and_titles_are_needed(self):
         got = parse(rss(entry(), entry("Again", "https://news.example.org/1?utm_source=b"), entry("G", "https://news.example.org/2", more="<guid>k</guid>"),
-                        entry("H", "https://news.example.org/3", more="<guid>k</guid>"), entry("  "), entry("<![CDATA[<img src='x'>]]>")))
+                        entry("G", "https://news.example.org/3", more="<guid>k</guid>"), entry("  "), entry("<![CDATA[<img src='x'>]]>")))
         self.assertEqual([x["title"] for x in got.items], ["Oyster mushrooms", "G"])
         self.assertEqual((got.problems["left out, twice in the feed"], got.problems["left out, without a title"]), (2, 2))
 
@@ -149,6 +149,38 @@ class FeedTests(unittest.TestCase):
         self.refused("XML_DOCTYPE", b'<!DOCTYPE rss [<!ENTITY a "<![CDATA[x]]>">]><rss><channel/></rss>')
         self.refused("XML_DOCTYPE", b"<!--<![CDATA[--><!DOCTYPE rss [<!ENTITY a 'b'>]><!--]]>--><rss><channel/></rss>")
         self.refused("XML_DOCTYPE", rss(entry(more="<description><![CDATA[<!<!doctype a>doctype b>]]></description>")))
+
+    def test_hostile_text_costs_no_time(self):
+        n = 200_000
+        cdata = rss(entry()).replace(b"</channel>", b"<![CDATA[" * (n // 9) + b"</channel>")
+        many = lambda text: rss(*(entry(f"T{i}", f"https://news.example.org/{i}", more=f"<description><![CDATA[{text}]]></description>") for i in range(20)))
+        bodies = {"comments": b"<!---->" * (n // 7), "open comments": b"<!--" * (n // 4), "cdata": cdata, "declarations": b"<!" + b" " * n, "xml": b"<?xml " + b" " * n,
+                  "spaces": rss(entry(more=f"<description>x{' ' * n}y</description>")), "title": rss(entry("a " * (n // 2))), "date": rss(entry(date="1 " * (n // 2))),
+                  "address": rss(entry(link="https://news.example.org/" + "a" * n)), "footers": many("The post " * 1100), "tags": many("&lt;" * 2500),
+                  "html comments": many("<!--" * 2500), "brackets": many("<a " * 3300), "footer ends": many(" appeared first on " * 550)}
+        for name, body in bodies.items():
+            with self.subTest(name=name):
+                start = time.perf_counter()
+                with contextlib.suppress(FeedError):
+                    parse(body)
+                self.assertLess(time.perf_counter() - start, 2.0)
+
+    def test_text_that_was_escaped_twice(self):
+        self.assertEqual(plain("&lt;p&gt;One &amp;lt;b&amp;gt;two&amp;lt;/b&amp;gt;&lt;/p&gt;&lt;script&gt;a()&lt;/script&gt; 3 &lt; 4", 100), "One two 3 < 4")
+
+    def test_an_absurd_number_costs_only_itself(self):
+        src = source(adapter="google_trends", kind="search_trend")
+        got = parse(rss(*(entry(t, more=f"<ht:approx_traffic>{n}</ht:approx_traffic>") for t, n in (("a", "9" * 5000), ("b", "200+")))), src)
+        self.assertEqual([[s["value"] for s in x["signals"]] for x in got.items], [[], [200]])
+
+    def test_different_stories_that_share_an_address_or_a_guid(self):
+        got = parse(rss(entry("v1", "https://news.example.org/log#v1"), entry("v2", "https://news.example.org/log#v2"), entry("V2", "https://news.example.org/log#rss"),
+                        entry("x", "", more="<guid>same</guid>"), entry("y", "", more="<guid>same</guid>"), entry("y", "", more="<guid>same</guid>")))
+        self.assertEqual([x["title"] for x in got.items], ["v1", "v2", "x", "y"])
+        with tempfile.TemporaryDirectory() as folder:
+            for again in (4, 0):
+                self.assertEqual(Store(folder).add(got.items, NOW), again)
+            self.assertEqual(len({x["id"] for x in Store(folder).items()}), 4)
 
     def test_an_older_encoding_is_read_when_it_is_named(self):
         body = rss(entry("Šumske gljive")).decode().replace("UTF-8", "windows-1250").encode("windows-1250")
@@ -202,6 +234,14 @@ class StoreTests(Case):
         s.add(parse(rss(entry("Old"))).items, NOW)
         s.add(parse(rss(entry("New"))).items, NOW)
         self.assertEqual([x["title"] for x in s.items()], ["New"])
+
+    def test_old_numbers_do_not_look_current(self):
+        s = Store(self.dir)
+        for hours, signals in ((0, [{"name": "search_traffic", "value": 5000}]), (72, [])):
+            s.add([{**x, "signals": signals} for x in self.items("a")], NOW + dt.timedelta(hours=hours))
+        x, = s.items()
+        self.assertEqual((x["collected_at"], x["signals"]), ("2026-12-28T12:00:00Z", []))
+        self.assertEqual([len(o["signals"]) for o in s.observations(x["id"])], [1, 0])
 
     def test_a_line_cut_off_by_a_crash_is_skipped_and_nothing_is_glued_to_it(self):
         Store(self.dir).add(self.items("a", "b"), NOW)
@@ -264,6 +304,62 @@ class CollectTests(Case):
         self.later(3700)
         self.assertEqual(self.run_with({"https://a.example.org/feed": rss(entry())}, source())["sources"]["a"]["state"], "operational")
 
+    def test_a_busy_site_that_names_no_pause_is_left_alone_for_an_hour(self):
+        self.run_with({"https://a.example.org/feed": Answer(429)}, source())
+        self.later(3500)
+        self.run_with({}, source())
+        self.assertEqual(self.net.calls, [])
+        self.later(200)
+        self.run_with({}, source())
+        self.assertIn("https://a.example.org/feed", self.net.calls)
+
+    def test_a_pause_asked_for_with_robots_txt_holds(self):
+        for status, state in ((429, "rate_limited"), (503, "unavailable")):
+            with self.subTest(status=status):
+                sid = f"s{status}"
+                run = self.run_with({f"https://{sid}.example.org/robots.txt": Answer(status, {"retry-after": "86400"})}, source(sid))
+                self.assertEqual(run["sources"][sid]["state"], state)
+                self.later(80_000)
+                self.run_with({}, source(sid))
+                self.assertEqual(self.net.calls, [])
+                self.later(7000)
+                self.run_with({}, source(sid))
+                self.assertEqual(len(self.net.calls), 2)
+
+    def test_a_pause_wikimedia_asks_for_holds(self):
+        calls = []
+
+        class Busy:
+            def get(self, url, headers, *, timeout_s, max_bytes):
+                calls.append(url)
+                return Response(429, {"retry-after": "86400"}, b"")
+        both = [source(f"w{e}", adapter="wikipedia_views", address=e, kind="article_views") for e in ("hr", "en")]
+        run = self.run_with({}, *both, views=Busy())
+        self.assertEqual(([x["state"] for x in run["sources"].values()], len(calls)), (["rate_limited"] * 2, 1))
+        self.later(80_000)
+        self.run_with({}, *both, views=Busy())
+        self.assertEqual(len(calls), 1)
+        self.later(7000)
+        self.run_with({}, *both, views=Busy())
+        self.assertEqual(len(calls), 2)
+
+    def test_a_hostile_feed_does_not_keep_the_next_source_from_being_asked(self):
+        start = time.perf_counter()
+        for i, body in enumerate((b"<!---->" * 60_000, b"<rss><channel>" + b"<![CDATA[" * 40_000, rss(entry(more=f"<description>x{' ' * 400_000}y</description>")))):
+            run = self.run_with({f"https://bad{i}.example.org/feed": body, f"https://ok{i}.example.org/feed": rss(entry(link=f"https://news.example.org/ok{i}"))},
+                                source(f"bad{i}"), source(f"ok{i}"))
+            self.assertEqual(run["sources"][f"ok{i}"]["state"], "operational")
+        self.assertLess(time.perf_counter() - start, 5.0)
+
+    def test_a_small_budget_reaches_all_sources_in_turn(self):
+        pages = {f"https://{x}.example.org/feed": rss(entry(link=f"https://news.example.org/{x}")) for x in "abc"}
+        asked = []
+        for _ in range(4):
+            run = self.run_with(pages, *map(source, "abc"), max_requests=3)
+            asked.append([k for k, v in run["sources"].items() if v["asked"]])
+            self.later()
+        self.assertEqual(asked, [["a"], ["b"], ["c"], ["a"]])
+
     def test_not_due_yet_keeps_the_previous_result(self):
         pages = {"https://a.example.org/feed": rss(entry())}
         self.run_with(pages, source())
@@ -287,14 +383,14 @@ class CollectTests(Case):
         pages = {f"https://{x}.example.org/feed": rss(entry(link=f"https://news.example.org/{x}")) for x in "abc"}
         run = self.run_with(pages, *map(source, "abc"), max_requests=3)
         self.assertEqual([run["sources"][x]["state"] for x in "abc"], ["operational", "not_tested", "not_tested"])
-        self.assertIn("limit of 3 requests", run["sources"]["b"]["reason"])
+        self.assertIn("are used up", run["sources"]["b"]["reason"])
 
     def test_most_viewed_articles(self):
         class Api:
             def get(self, url, headers, *, timeout_s, max_bytes):
                 return Response(200, {}, json.dumps({"items": [{"articles": [{"article": "Bukovača_(gljiva)", "views": 321}, {"article": "Glavna_stranica", "views": 9}]}]}).encode())
         src = source("w", adapter="wikipedia_views", address="hr", kind="article_views")
-        run = self.run_with({}, src, views=open_client(Api()))
+        run = self.run_with({}, src, views=Api())
         x, = Store(self.dir).items()
         self.assertEqual((run["sources"]["w"]["state"], x["title"], x["published"]), ("operational", "Bukovača (gljiva)", None))
         self.assertEqual(x["url"], "https://hr.wikipedia.org/wiki/Bukova%C4%8Da_%28gljiva%29")
