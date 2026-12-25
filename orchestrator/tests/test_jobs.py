@@ -272,6 +272,17 @@ class ContentTests(Base):
         self.assertTrue(any("SOURCE_MEDIA_MISSING" in w and "clip one.mp4" in w for w in j["warnings"]))
         self.assertTrue(any("not used" in w for w in j["warnings"]))
 
+    def test_names_of_users_and_curly_quotes(self):
+        from jobs.text import clean
+        p = Path("C:/x/Projects/film") if os.name == "nt" else Path("/x/Projects/film")
+        for text in (r"no access to C:\Users\ana", "no access to C:/Users/ana, try again", "no access to /home/ana"):
+            self.assertNotIn("ana", clean(text, p).replace("again", ""), text)
+        self.assertIn("clip.mp4", clean("/home/ana/clip.mp4 is damaged", p))
+        self.assertNotIn("ana", clean("/home/ana/clip.mp4 is damaged", p))
+        for text in ("cut „moje riječi“ here", "cut “my words” here", "cut «mes mots» here"):
+            self.assertEqual(clean(text, p), 'cut "(left out)" here')
+        self.assertIn("doesn't", clean("it doesn't fit, isn't it", p))
+
     def test_paths_in_text(self):
         project = Path("C:/studio/Projects/film") if os.name == "nt" else Path("/studio/Projects/film")
         for text, want in ((r"open D:\My Films\a b\c.mov now", "open …/c.mov now"), (r"\\server\share\x\y.mov", "…/y.mov"), ("see /home/ana/My Films/x y.mov now", "see …/x y.mov now"),
@@ -384,7 +395,7 @@ class FileTests(Base):
                 asked.assert_called_once()
             left = write(p.dir / Project.LOCK_FILE, "pid=1")            # a crash long ago: nobody is writing
             os.utime(left, (time.time() - 500,) * 2)
-            self.assertEqual(self.job(p, reader=r)["status"], "not_started")
+            self.assertEqual(self.job(p, reader=r)["status"], "interrupted")            # also for a viewer that watched before
             self.assertEqual(self.job(p)["status"], "interrupted")
             self.assertTrue(left.exists())
 
@@ -403,6 +414,15 @@ class FileTests(Base):
             self.assertEqual(self.job(p, reader=r)["status"], "not_started")
         p.start_stage("ingest")
         self.assertEqual(self.job(p, reader=r)["status"], "interrupted")
+
+    def test_a_foreign_file_is_never_replaced(self):
+        mine = write(self.root.parent / "notes.json", '{"mine": true}')
+        with self.assertRaises(ValueError):
+            write_snapshot(mine, build_snapshot(self.root), self.root)
+        self.assertEqual(mine.read_text(encoding="utf-8"), '{"mine": true}')
+        out = self.root.parent / "jobs.json"
+        for _ in range(2):
+            write_snapshot(out, build_snapshot(self.root), self.root)
 
     def test_snapshot_must_not_lie_among_projects(self):
         with self.assertRaises(ValueError):

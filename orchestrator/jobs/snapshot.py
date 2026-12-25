@@ -47,10 +47,23 @@ def build_snapshot(root: Path, reader: Reader | None = None, now: datetime | Non
             "written_every_seconds": every, "commands_run_in": "orchestrator", "counts": {s: counts[s] for s in STATUSES}, "jobs": jobs, "notes": notes}
 
 
+def _ours(file: Path) -> bool:
+    try:
+        with open(file, "rb") as fh:
+            head = fh.read(400)
+    except FileNotFoundError:
+        return True
+    except PermissionError:                     # the dashboard is reading it, or it is a folder: the write below decides
+        return not file.is_dir()
+    return PRODUCT.encode() in head
+
+
 def write_snapshot(file: Path, snapshot: dict, root: Path) -> None:
     file = Path(file).resolve()
     if file.is_relative_to((Path(root) / "Projects").resolve()) or file.is_relative_to((Path(root) / "Incoming").resolve()):
         raise ValueError("the snapshot must not lie in Projects or Incoming")
+    if not _ours(file):
+        raise ValueError(f"{file.name} is there already and is not a snapshot of this program; it is not replaced")
     for left in range(20, -1, -1):
         try:
             return util.atomic_write_text(file, util.pretty_json(snapshot))
