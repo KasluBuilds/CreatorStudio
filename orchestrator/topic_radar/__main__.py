@@ -25,11 +25,8 @@ def read_store(folder: str, days: int) -> dict:
         raise ValueError("the package topic_sources is not here, so its store cannot be read") from None
     store = package.Store(folder)
     items = store.items(since=(dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=days)).isoformat(timespec="seconds"))
-    records = next((getattr(package, n) for n in ("SOURCES", "REGISTRY", "registry", "sources", "load_registry") if hasattr(package, n)), ())
-    records = records() if callable(records) else records
-    records = list(records.values()) if isinstance(records, dict) else records if isinstance(records, (list, tuple)) else ()
     return {"items": items, "observations": {i["id"]: store.observations(i["id"]) for i in items}, "runs": store.runs(),
-            "sources": [r for r in records if isinstance(r, dict)]}
+            "sources": package.load_sources()}
 
 
 def _new(path: Path, text: str) -> None:

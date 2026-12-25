@@ -16,7 +16,7 @@ WEIGHTS = {"growth": 0.25, "recency": 0.15, "corroboration": 0.15, "engagement":
 MIN_KNOWN = 0.4                                           # with less known weight there is no score
 MEDIUM, HIGH = 0.65, 0.85                                 # known weight for the confidence
 RECENT, OLD = 1, 14                                       # days: full value up to the first, none from the second
-CORROBORATION = {1: 0.2, 2: 0.5, 3: 0.7, 4: 0.85}         # 5 and more: 1
+CORROBORATION = {1: 0.2, 2: 0.5, 3: 0.7, 4: 0.85}         # none: 0, 5 and more: 1
 RELIABILITY = {"primary": 1.0, "publisher": 0.7, "aggregator": 0.5, "community": 0.3}
 FULL_AT = {"views": 100_000, "searches": 100_000, "people": 1_000}        # the count that gives the full value, on a logarithmic scale
 LANGUAGE_OF = {"HR": "hr"}
@@ -82,7 +82,8 @@ def _fit(docs: Sequence[Doc], interests: Sequence[str]) -> dict:
 
 
 def parts(docs: Sequence[Doc], copy_of: Mapping[str, str], signals: Sequence[Signal], now: dt.datetime, *, interests: Sequence[str] = (), region: str = "",
-          reliability: Mapping[str, str] | None = None) -> list[dict]:
+          reliability: Mapping[str, str] | None = None, blind: bool = False) -> list[dict]:
+    """`blind`: so many sources failed in the last run that finding no article says nothing."""
     reports = [d for d in docs if d.id not in copy_of and d.item.get("kind") in ("article", "paper")]
     dated = [d for d in docs if d.at and d.at <= now + dt.timedelta(days=1) and d.item.get("kind") != "article_views"]
     out = [_growth(signals)]
@@ -94,7 +95,8 @@ def parts(docs: Sequence[Doc], copy_of: Mapping[str, str], signals: Sequence[Sig
         out.append(part("recency", None, "", (), "no item states when it was published"))
     who = publishers(reports)
     out.append(part("corroboration", CORROBORATION.get(len(who), 1.0), f"{len(who)} publisher(s) that are not copies of each other: {', '.join(who[:8])}", [d.id for d in reports]) if who else
-               part("corroboration", None, "", (), "no article or paper about it was collected"))
+               part("corroboration", None, "", (), "no article about it was collected, but half of the sources or more could not be reached") if blind else
+               part("corroboration", 0, "no article or paper about it is in this collection", [d.id for d in docs]))
     out += [_engagement(docs), _fit(docs, interests)]
     days = report_days(docs, copy_of, now)
     counted = sorted({p.day for s in signals for p in s.series if p.count})

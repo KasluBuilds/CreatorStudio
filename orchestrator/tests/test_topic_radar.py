@@ -109,6 +109,20 @@ class SameStory(unittest.TestCase):
         self.apart(item("Koncert na Trgu 12. prosinca: nastupa Gibonni"), item("Koncert na Trgu 19. prosinca: nastupa Gibonni", "Portal B"))
         self.apart(item("Vremenska prognoza za Dalmaciju i Liku danas", published="2026-12-10"), item("Vremenska prognoza za Dalmaciju i Liku danas", published="2026-12-25"))
 
+    def test_two_studies_of_one_subject_at_one_publisher(self):
+        a = item("James Webb’s mysterious Little Red Dots may not be what we thought", published="2026-12-21T11:10:00Z",
+                 summary="A new explanation for little red dots seen by the James Webb Space Telescope across the early universe.")
+        b = item("James Webb spots a tiny red dot that could solve a giant black hole mystery", published="2026-12-23T12:41:00Z",
+                 summary="Little red dots puzzle astronomers; the Webb telescope found one object in the early universe.")
+        self.apart(a, b)
+
+    def test_words_that_come_back_every_week_are_not_enough(self):
+        old = [item(f"NASA i raketa Artemis: {x}", published=f"2026-{d}T12:00:00Z") for x, d in (("proračun", "11-20"), ("odgoda", "12-01"), ("ispitivanje", "12-10"), ("motori", "12-17"))]
+        a, b = item("Senat ispituje: raketa Artemis i agencija NASA"), item("Nova posada za Artemis, raketa čeka, javlja NASA", "Portal B")
+        self.together(a, b)
+        groups = [{d.id for d in s.docs} for s in stories([*old, a, b])]
+        self.assertNotIn({a["id"], b["id"]}, groups, "with the history it is seen that these words are the subject")
+
     def test_undated_reports_are_not_called_close_in_time(self):
         self.apart(item("Potres magnitude 4,2 pogodio Petrinju", published=None), item("Petrinja se ponovno tresla: zabilježen potres jačine 4,2", "Portal B"))
 
@@ -187,6 +201,7 @@ class State(unittest.TestCase):
         self.assertIsNone(part(t, "growth")["value"])
         self.assertNotIn("falling", t["state_reason"])
         self.assertTrue(any("missing data, not less interest" in u for u in t["unknown"]))
+        self.assertIsNone(part(t, "corroboration")["value"], "the only source was down: finding no article says nothing")
         s = r["health"]["sources"]["wiki"]
         self.assertEqual((s["state"], s["asked"], s["failed"], s["last_good"]), ("unavailable", 10, 5, "2026-12-19T20:00:00Z"))
         self.assertIn("unavailable", to_markdown(r))
@@ -216,6 +231,11 @@ class Score(unittest.TestCase):
         for p in t["score_parts"]:
             self.assertEqual(bool(p["missing"]), p["value"] is None)
 
+    def test_a_search_phrase_without_reports_does_not_win_by_missing_parts(self):
+        phrase = item("plaća", "Google Trends", kind="search_trend", signals=[{"name": "search_traffic", "value": 200, "at_least": True, "unit": "searches"}])
+        t = one([phrase])
+        self.assertEqual((part(t, "corroboration")["value"], t["independent_publishers"]), (0, 0))
+
     def test_missing_parts_lower_confidence_and_can_leave_no_score(self):
         t = one([item("Neobična vijest o jednom vrtu", published=None)])
         self.assertEqual((t["score"], t["confidence"]), (None, "low"))
@@ -231,9 +251,9 @@ class Score(unittest.TestCase):
         def look(subject):
             asked.append(subject)
             return [signal("rising", change=1.0)]
-        items = [item("Uzgoj bukovača kod kuće"), item("Recept za fritule bake Marije"), item("Neobična vijest o jednom vrtu")]
+        items = [item("Uzgoj bukovača: savjeti koje daje Ivan Horvat"), item("Recept koji čuva Marija Kovač"), item("Kralj Charles o vrtu i bukovačama")]
         r = make_report(items, now=NOW, interests=["bukovače"], measure=1, look=look)
-        self.assertEqual((len(asked), r["topics"][0]["state"]), (1, "emerging"))
+        self.assertEqual((asked, r["topics"][0]["state"]), (["Ivan Horvat"], "emerging"))
         self.assertTrue(any("wider than this story" in u for u in r["topics"][0]["unknown"]))
 
         def broken(subject):
@@ -291,7 +311,7 @@ class PeopleChoose(unittest.TestCase):
             def observations(self, i): return []
             def runs(self): return []
         fake = types.ModuleType("topic_sources")
-        fake.Store, fake.SOURCES = Store, [{"id": "portala", "reliability": "publisher"}]
+        fake.Store, fake.load_sources = Store, lambda: [{"id": "portala", "reliability": "publisher"}]
         with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(sys.modules, {"topic_sources": fake}), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             tmp = Path(tmp)
             args = ["report", "--store", str(tmp), "--interest", "gljive", "--region", "HR", "--out", str(tmp / "out")]

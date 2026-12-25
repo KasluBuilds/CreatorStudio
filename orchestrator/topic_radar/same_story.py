@@ -7,6 +7,7 @@ from __future__ import annotations
 import datetime as dt
 import re
 import unicodedata
+from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from dataclasses import dataclass, field
 from itertools import combinations
@@ -16,9 +17,11 @@ from urllib.parse import parse_qsl, unquote, urlencode, urlsplit
 from source_reading.statements import stems
 
 CLOSE = dt.timedelta(days=3)            # PROPOSED, like every number here: two reports of one event are published this close together
+FOLLOW_UP = dt.timedelta(days=1)
 COPY_TITLE, COPY_TEXT = 0.8, 0.85       # share of words two texts have in common to count as one text
 MIN_SHARED, MIN_TITLE_SHARE = 3, 0.5    # rare words two reports share, and the part of the shorter title found in the other report
-RARE_COUNT, RARE_SHARE = 8, 0.02        # a word in more items than this says what the subject is, not which event
+MIN_BACKGROUND = 5                      # the same when every shared word comes back week after week
+RARE_COUNT, RARE_SHARE, RARE_MOST = 8, 0.02, 25      # a word in more items than this says what the subject is, not which event
 SHARED_HOSTS = {"news.google.com", "news.ycombinator.com", "reddit.com", "old.reddit.com", "youtube.com", "trends.google.com", "medium.com"}
 _TRACKING = re.compile(r"(?:utm_.*|at_.*|mc_[ce]id|fbclid|gclid|dclid|igshid|yclid|msclkid|cmpid|cmp|ocid|ref|ref_src|ref_url|source|src|smid|partner|spm|ns_.*|xtor|_ga|feature|rss|traffic_source)", re.I)
 _TOKEN = re.compile(r"[^\W\d_]+\d+\w*|\d+(?:[.,:]\d+)*|[^\W\d_]+(?:['’][^\W\d_]+)?")
@@ -175,19 +178,22 @@ def is_copy(a: Doc, b: Doc) -> bool:
     return min(len(a.summary), len(b.summary)) >= 12 and _share(a.summary, b.summary) >= COPY_TEXT and bool(a.title & b.title)
 
 
-def same_event(a: Doc, b: Doc, known: set[str]) -> tuple[str, ...]:
-    """The rare words two reports share when they are enough, else (). `known`: names seen as names anywhere, minus the words that are too common."""
+def same_event(a: Doc, b: Doc, rare_a: set[str], rare_b: set[str], background: set[str]) -> tuple[str, ...]:
+    """The rare words two reports share when they are enough, else (). `rare_a`, `rare_b`: their words that few others of these days have; `background`: words that
+    come back week after week, which alone ("NASA, Moon, Artemis") say what is spoken of and not what happened."""
     if not a.at or not b.at or apart(a, b):                # without both dates nobody can say that they are close in time
         return ()
-    shared = {w for w in a.words & b.words if w in known}
+    shared = rare_a & rare_b
     names, numbers = shared & (a.names | b.names), shared & (a.numbers | b.numbers)
     one_name = {pair for pair in a.next_to | b.next_to if shared.issuperset(pair)}
     count = len(shared) - min(len(one_name), max(0, len(names) - 1))
-    if count < MIN_SHARED or not (names or numbers) or not shared - names or not shared & a.title & b.title:
+    if count < (MIN_SHARED if shared - background else MIN_BACKGROUND) or not (names or numbers) or not shared - names or not shared & a.title & b.title:
         return ()
-    shorter = [len(x.title & known & y.words) / len(x.title & known) for x, y in ((a, b), (b, a)) if x.title & known]
+    shorter = [len(shared & t) / len(t) for t in (a.title & rare_a, b.title & rare_b) if t]
     if not shorter or max(shorter) < MIN_TITLE_SHARE or min(shorter) < MIN_TITLE_SHARE / 2:
         return ()
+    if abs(a.at - b.at) > FOLLOW_UP and set(publishers([a])) & set(publishers([b])) and min(shorter) < MIN_TITLE_SHARE:
+        return ()                                          # one publisher, days later: more likely the next piece about the subject than the same news
     return tuple(sorted(shared))
 
 
@@ -238,29 +244,38 @@ def stories(items: Sequence[Mapping]) -> list[Story]:
     head = {u: min(members, key=lambda i: _earliest(docs[i])) for u, members in units.items()}
     heads = sorted(head.values())
 
-    # Words in many items, or in items that lie many days apart, are the subject and not the event.
-    holds, by_day = defaultdict(set), defaultdict(set)
-    for i in heads:
+    # A word in many items of the same days is the subject and not the event. A word that comes back week after week is a background word.
+    holds: dict[str, list[str]] = defaultdict(list)
+    day = {i: docs[i].at.date().toordinal() if docs[i].at else 0 for i in heads}
+    for i in sorted(heads, key=lambda i: (day[i], i)):
         for w in docs[i].words - _COMMON:
-            holds[w].add(i)
-            if docs[i].at:
-                by_day[w].add(docs[i].at.date().toordinal())
-    limit = max(RARE_COUNT, int(RARE_SHARE * len(heads)))
-    span = 2 * CLOSE.days + 1
-    rare = {w for w, h in holds.items() if len(h) <= limit and len({d // span for d in by_day[w]}) <= 2}
+            holds[w].append(i)
+    all_days, span = sorted(day.values()), CLOSE.days
+
+    def around(days: list[int], d: int) -> int:
+        return bisect_right(days, d + span) - bisect_left(days, d - span)
+    limit = {d: min(max(RARE_COUNT, int(RARE_SHARE * around(all_days, d))), RARE_MOST) for d in set(all_days)}
+    rare: dict[str, set[str]] = {i: set() for i in heads}
+    background, shares, near = set(), defaultdict(int), set()
+    for w, having in holds.items():
+        days = [day[i] for i in having]
+        if len({d // (2 * span + 1) for d in days if d}) > 2:
+            background.add(w)
+        few = [i for i in having if around(days, day[i]) <= limit[day[i]]]
+        for n, i in enumerate(few):
+            rare[i].add(w)
+            for j in few[n + 1:]:
+                if day[j] - day[i] > span:
+                    break
+                shares[min(i, j), max(i, j)] += 1
 
     # 2. Copies of one text: every copy must be a copy of every other one.
-    texts, near = defaultdict(list), set()
+    texts = defaultdict(list)
     for i in heads:
         texts[frozenset(docs[i].title)].append(i)
     for same in texts.values():
         near.update(combinations(same, 2))
-    shares = defaultdict(int)
-    for w in rare:
-        for pair in combinations(sorted(holds[w]), 2):
-            shares[pair] += 1
-    near |= {p for p, n in shares.items() if n >= 2}
-    near = sorted(near)
+    near = sorted(near | {p for p, n in shares.items() if n >= 2})
     copies = {p for p in near if is_copy(docs[p[0]], docs[p[1]])}
     texts_of = _groups(heads, sorted(copies), lambda a, b: (min(a, b), max(a, b)) in copies)
     lead = {i: min(g, key=lambda x: _earliest(docs[x])) for g in texts_of for i in g}
@@ -270,7 +285,7 @@ def stories(items: Sequence[Mapping]) -> list[Story]:
     for a, b in near:
         x, y = sorted((lead[a], lead[b]))
         if x != y:
-            shared = same_event(docs[a], docs[b], rare)
+            shared = same_event(docs[a], docs[b], rare[a], rare[b], background)
             if len(shared) > len(found.get((x, y), ())):
                 found[x, y] = shared
     members = {lead[g[0]]: g for g in texts_of}

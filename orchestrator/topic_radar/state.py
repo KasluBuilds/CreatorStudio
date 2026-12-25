@@ -112,6 +112,6 @@ def state_of(docs: Sequence[Doc], copy_of: Mapping[str, str], signals: Sequence[
         return ESTABLISHED, f"{covered}, by {len(who)} publishers. That is the attention of editors; {need}", missing
     if days and (now.date() - days[-1]).days > LONG_DAYS:
         return WEAK, f"the newest report is from {days[-1]}; {need}", missing
-    if len(who) >= 2 or any(s.series for s in signals):
+    if len(who) >= 2 or any(p.count for s in signals for p in s.series):
         return NO_HISTORY, need + (f"; {covered}" if days else ""), missing
     return WEAK, f"{'one publisher' if who else 'no publisher reports it'} and nothing counted over days; {need}", missing

@@ -78,15 +78,25 @@ def health_of(runs: Sequence[Mapping]) -> dict:
 
 
 def subject(story: Story) -> str:
-    """What to ask the counters about: the searched phrase or the article name; else up to three names of the title; else its first telling words."""
+    """What to ask the counters about: the searched phrase, the article name, or two or three names of the title. "" when there is none: one name
+    alone ("Charles") or bent words of a headline would count another subject."""
     for kind in ("search_trend", "article_views"):
         for d in story.docs:
             if d.item["kind"] == kind:
                 return d.item["title"]
-    d = story.docs[0]
-    words = re.findall(r"[^\W_]{3,}", without_publisher(d.item["title"], d.item["publisher"]))
-    telling = [w for w in words if (s := folded_stems(w)) and not s & _COMMON]
-    return " ".join([w for w in telling if folded_stems(w) & d.names][:3] or telling[:3])
+    names = [w for w in re.findall(r"[^\W_]{3,}", without_publisher(story.docs[0].item["title"], "")) if folded_stems(w) & story.docs[0].names]
+    return " ".join(dict.fromkeys(names[:3])) if len(set(names)) > 1 else ""
+
+
+def _written(story: Story, most: int = 10) -> list[str]:
+    """The shared words as the texts write them, those of the titles first."""
+    seen: dict[str, str] = {}
+    for text in [d.item["title"] for d in story.docs] + [d.item["summary"] for d in story.docs]:
+        for w in re.findall(r"\d+(?:[.,]\d+)*|[^\W\d_]\w*", text):
+            for key in folded_stems(w) or {w.lower().replace(",", ".")}:
+                if key in story.shared:
+                    seen.setdefault(key, w)
+    return list(seen.values())[:most]
 
 
 def _topic(story: Story, *, observations, given: Sequence[Signal], measured_as: str, note: str, runs_health: Mapping, odd: set[str], now: dt.datetime, interests, region, reliability) -> dict:
@@ -94,7 +104,8 @@ def _topic(story: Story, *, observations, given: Sequence[Signal], measured_as: 
     first = docs[0]
     signals = [*given, *from_observations(docs, observations, now.date())]
     state, reason, missing_days = state_of(docs, copy_of, signals, now)
-    parts = scoring.parts(docs, copy_of, signals, now, interests=interests, region=region, reliability=reliability)
+    parts = scoring.parts(docs, copy_of, signals, now, interests=interests, region=region, reliability=reliability,
+                          blind=bool(runs_health) and 2 * sum(h["state"] in _BAD[1:] for h in runs_health.values()) >= len(runs_health))
     value, weight = scoring.total(parts)
     who = publishers(d for d in docs if d.id not in copy_of and d.item["kind"] in ("article", "paper"))
     level, why = scoring.confidence(parts, weight, signals, len(who))
@@ -112,7 +123,7 @@ def _topic(story: Story, *, observations, given: Sequence[Signal], measured_as: 
     if copy_of:
         unknown.append(f"{len(copy_of)} item(s) are the same address or a copy and count for no further publisher")
     if story.shared:
-        unknown.append(f"different reports were joined because they share {', '.join(story.shared[:10])}; check that they mean one event")
+        unknown.append(f"different reports were joined because they share {', '.join(_written(story))}; check that they mean one event")
     if note:
         unknown.append(note)
     if given and measured_as:
@@ -136,14 +147,15 @@ def _topic(story: Story, *, observations, given: Sequence[Signal], measured_as: 
 
 
 def _order(t: Mapping) -> tuple:
-    return (t["score"] is None, -(t["score"] or 0), -t["independent_publishers"], t["title"], t["id"])
+    newest = when(t["last_published"])
+    return (t["score"] is None, -(t["score"] or 0), -t["independent_publishers"], -(newest.timestamp() if newest else 0), t["title"], t["id"])
 
 
 def make_report(items: Iterable[Mapping], *, observations: Mapping[str, Sequence[Mapping]] | None = None, runs: Sequence[Mapping] = (), sources: Iterable[Mapping] = (),
                 signals: Mapping[str, Sequence] | None = None, interests: Sequence[str] = (), region: str = "", now: dt.datetime | None = None,
                 measure: int = 0, look: Callable[[str], Sequence[Signal]] | None = None, limit: int = MAX_TOPICS) -> dict:
     """`observations`: item id -> what was stored on each day. `signals`: topic id or item id -> signals of `trends`. `sources`: records with id and
-    reliability. With `measure`, `look(subject)` is asked about at most that many of the first topics; it is the only way to the network here."""
+    reliability. With `measure`, `look(subject)` is asked about at most that many of the first topics that have a name to ask about; it is the only way to the network here."""
     now = now or dt.datetime.now(dt.timezone.utc)
     if now.tzinfo is None:
         raise ValueError("now needs a time zone")
@@ -162,10 +174,11 @@ def make_report(items: Iterable[Mapping], *, observations: Mapping[str, Sequence
         return _topic(story, observations=observations or {}, given=[*mine, *more], measured_as=measured_as, note=note, runs_health=health, odd=odd, now=now,
                       interests=interests, region=region, reliability=reliability)
     topics = sorted(((build(s), s) for s in found), key=lambda x: _order(x[0]))
-    for n, (_, story) in enumerate(topics[:measure]):
-        asked, more, note = subject(story), (), ""
+    askable = [(n, story, asked) for n, (_, story) in enumerate(topics[:SHOWN]) if (asked := subject(story))]
+    for n, story, asked in askable[:measure]:
+        more, note = (), ""
         try:
-            more = [as_signal(s) for s in look(asked)] if asked else ()
+            more = [as_signal(s) for s in look(asked)]
         except (FetchError, ValueError, OSError) as exc:
             note = f"the outside counters could not be asked: {sanitize_text(exc, ERROR_MAX)}"
         topics[n] = (build(story, more, asked, note), story)
