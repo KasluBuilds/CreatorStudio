@@ -27,6 +27,7 @@ Write down what must not be cut. Nobody else in the picture, no music, nothing p
 ## 3. The run (from `orchestrator/`)
 
 ```powershell
+python -B -m upload_checks incoming ..\Incoming\real-test-1       # plays the file through, changes nothing: ok, look, unknown or refused, with the reason
 python -B -m creator_state incoming-inspect real-test-1          # changes nothing; look at frame rate, sound and warnings
 python -B -m production start ..\Incoming\real-test-1 --project real-test-1 --title "Real test 1" --no-run
 python -B -m production set real-test-1 language=hr captions=true whisper_model=<model file>
@@ -36,7 +37,12 @@ python -B -m production run real-test-1
 ```
 
 If the last command answers `STORY_NOT_PLANNABLE`, the message says how to mark the important moments; that is a normal question.
-Stop and report at any `VARIABLE_FRAME_RATE`, changed original or blocked stage. Do not work around it.
+Stop and report at any changed original or blocked stage. Do not work around it.
+
+A phone usually records with a changing frame rate (`VARIABLE_FRAME_RATE`). Then make a copy with a constant one, outside `Incoming/`, and start the
+project with the folder of the copy instead; the original is only read:
+`python -B -m upload_checks make-constant "..\Incoming\real-test-1\camera\<file>" --out "<another folder>"`. How such files are handled by default is
+still your decision (Q22).
 
 ## 4. What is measured
 
