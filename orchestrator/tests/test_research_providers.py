@@ -573,6 +573,7 @@ class WiderSearchTests(Base):
         for _ in range(2):
             p.search(SearchQuery("AI in mushroom covid-19"))
         self.assertEqual(self.clock.sleeps, [5.0])
+        self.assertEqual(c.searches[0]["words"], "mushroom covid-19")                       # what was really sent
         self.assertEqual(parse_qs(urlsplit(self.fake.calls[0][0]).query)["query"], ['mushroom "covid-19"'])
         for body, code in ((b"Please limit requests to one every 5 seconds or contact us.", "RATE_LIMITED"), (b"The specified phrase is too short.", "API_ERROR"),
                            (b"", "API_ERROR"), (b'{"articles": 3}', "BAD_RESPONSE")):
@@ -591,6 +592,9 @@ class WiderSearchTests(Base):
         p = SearxngProvider(self.client({}), "https://search.example.org/sub/")
         self.assertTrue(p._url(["a"], 3).startswith("https://search.example.org/sub/search?q=a&"))
         self.assertEqual(p._parse(b'{"results": []}'), [])
+        r = self.run_all({**MORE, "search.example.org": ok({**WEB, "unresponsive_engines": [["x", "timeout"]]})})
+        self.assertEqual((r.status, [(f["provider"], f["error"]) for f in r.failures]), ("partial", [("searxng", "INCOMPLETE")]))
+        self.assertIn("https://farm.example.org/x", [s["url"] for s in r.sources])
         with self.assertRaisesRegex(FetchError, "UNAVAILABLE"):
             p._parse(b'{"results": [], "unresponsive_engines": [["x", "timeout"]]}')
         r = self.run_all({**MORE, "search.example.org": Response(403)})

@@ -11,14 +11,19 @@ from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from urllib.parse import urljoin
 
+from research.sources import normalize_url
+
 from . import pdf
-from .language import detect
-from .web import Page, ReadError
+from .language import agree, detect
+from .web import Page, ReadError, site
 
 BLOCKS = {"p", "li", "td", "th", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "figcaption", "dd", "dt", "pre", "div", "section",
           "article", "main", "tr", "table", "ul", "ol", "body", "caption"}
 SKIP = {"script", "style", "noscript", "template", "svg", "nav", "footer", "aside", "form", "button", "select", "textarea", "iframe",
-        "object", "head", "math", "dialog", "cite"}
+        "object", "head", "math", "dialog", "del", "s", "strike"}
+LEFT_OUT = "[left out]"              # stands where a part of a sentence is missing; such a sentence is never quoted
+_IN_SENTENCES = {"math", "object", "button"}         # left out, but they can be a word or a number of a sentence
+_MARKS = re.compile(rf"(?:\s*{re.escape(LEFT_OUT)})+")
 VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
 _HIDDEN = re.compile(r"display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*0(?![.\d])|opacity\s*:\s*0(?:\.0*)?(?![.\d])|"
                      r"(?:left|top|right|text-indent)\s*:\s*-\d{4}", re.I)
@@ -71,12 +76,15 @@ class _Reader(HTMLParser):
         self.canonical: list[str] = []
         self.next: list[str] = []
         self.hidden = 0
+        self.cited: list[str] = []
+        self.raised = False                            # at the start of a <sup>
 
     def _flush(self):
-        text = re.sub(r"\s+", " ", "".join(self.now)).strip()
-        if text:
+        text, cited = (re.sub(r"\s+", " ", "".join(x)).strip() for x in (self.now, self.cited))
+        text = re.sub(rf"(?<=[.!?…]){_MARKS.pattern}|{_MARKS.pattern}$", "", _MARKS.sub(" " + LEFT_OUT, text)).strip()       # a button after a sentence is no loss
+        if text and text != cited:                     # a block that is only a <cite> names a work and says nothing
             self.blocks.append(text)
-        self.now = []
+        self.now, self.cited = [], []
 
     def handle_starttag(self, tag, attrs):
         a = {k: v or "" for k, v in reversed(attrs)}       # of a repeated attribute the first one counts, as in a browser
@@ -87,10 +95,9 @@ class _Reader(HTMLParser):
         if tag == "html":
             self.language = a.get("lang", "")
         if tag == "meta":
-            name = (a.get("property") or a.get("name") or a.get("itemprop") or "").lower()
+            name = (a.get("property") or a.get("name") or "").lower()       # not itemprop: that can belong to a comment on the page
             self.meta.setdefault(name, a.get("content", ""))
-            if not a.get("itemprop"):                      # that one can belong to a comment on the page
-                self.people.setdefault(name, []).append(a.get("content", ""))
+            self.people.setdefault(name, []).append(a.get("content", ""))
         if tag in ("link", "a") and a.get("href"):
             rel = a.get("rel", "").lower().split()
             if tag == "link" and "canonical" in rel and len(self.canonical) < 10:
@@ -101,6 +108,9 @@ class _Reader(HTMLParser):
             self.in_title = True
         if tag == "br":
             self.now.append(" ")
+        self.raised = tag == "sup" or self.raised and tag not in BLOCKS
+        if not self.skipping and (tag in _IN_SENTENCES or tag == "img" and "math" in a.get("class", "")) and (tag != "button" or "".join(self.now).strip()):
+            self.now.append(f" {LEFT_OUT} ")
         if tag in VOID:
             return
         if tag in BLOCKS:
@@ -128,6 +138,8 @@ class _Reader(HTMLParser):
             self._flush()
         if tag == "script":
             self.in_data = False
+        if tag == "sup":
+            self.raised = False
         if not self.open[tag]:
             return
         for t, _, hidden in reversed(self.stack):
@@ -148,7 +160,12 @@ class _Reader(HTMLParser):
         elif self.in_title:
             self.title.append(data)
         elif not self.skipping:
+            if self.raised and re.match(r"\s*[-+\u2212]?\d", data) and re.search(r"[\w)]$", "".join(self.now[-3:])):
+                data = "^" + data.lstrip()                  # 10<sup>6</sup> is not 106
+            self.raised = False
             self.now.append(data)
+            if self.open["cite"]:
+                self.cited.append(data)
 
 
 def _decode(page: Page) -> str:
@@ -180,7 +197,7 @@ def _statements(reader: _Reader) -> list[dict]:
             continue
         for x in d if isinstance(d, list) else [d]:
             if isinstance(x, dict):
-                out += [x, *(y for y in x["@graph"] if isinstance(y, dict))] if isinstance(x.get("@graph"), list) else [x]
+                out += [y for y in x["@graph"] if isinstance(y, dict)] if isinstance(x.get("@graph"), list) else [x]
     return out
 
 
@@ -211,12 +228,27 @@ def _name(value: str) -> str:
 _WORKS = re.compile(r"(?:Article|Posting|WebPage|Report|Book|Chapter|Thesis|CreativeWork|HowTo|Recipe)$")
 
 
+def _of_this_page(works: list[dict], addresses: set[str], base: str) -> list[dict]:
+    """The works that are this page and not one it links to or shows beside it: by their address, or, when only one work (besides
+    the page as such) is described and it names no address, that one. Otherwise none."""
+    def named(x):
+        whole = x.get("mainEntityOfPage")
+        found = [x.get("url"), *((whole.get("@id"), whole.get("url")) if isinstance(whole, dict) else (whole,))]
+        found = [v for v in found if isinstance(v, str) and v.strip()] or [v for v in [x.get("@id")] if isinstance(v, str) and "://" in v]
+        return {normalize_url(_join(base, v)) for v in found} - {""}
+    alone = [x for x in works if x.get("@type") != "WebPage"] or works
+    return [x for x in works if named(x) & addresses or len(alone) == 1 and x is alone[0] and not named(x)]
+
+
 def _about(reader: _Reader, address: str) -> dict:
     """What the page says about itself. Nothing is guessed: a value that is not stated is missing, and `came_from` names the place."""
     data = _statements(reader)
     known = {str(x["@id"]): x for x in data if "@id" in x and "name" in x}
     kinds = [(x, [t for t in (x.get("@type") if isinstance(x.get("@type"), list) else [x.get("@type")]) if isinstance(t, str)]) for x in data]
-    works = [x for x, types in kinds if not types or any(_WORKS.search(t) for t in types)]        # not a comment, a shop or a person
+    links = {_join(address, x) for x in reader.canonical} - {""}
+    here = {normalize_url(x) for x in (address, *(links if len(links) == 1 and site(next(iter(links))) == site(address) else ()))}
+    works = _of_this_page([x for x, types in kinds if not types or any(_WORKS.search(t) for t in types)], here, address)      # not a comment, a shop or a person
+    works.sort(key=lambda x: x.get("@type") == "WebPage")                      # what the article says about itself goes first
     out: dict = {"came_from": {}, "notes": []}
 
     def first(name, *places):
@@ -234,7 +266,7 @@ def _about(reader: _Reader, address: str) -> dict:
     def people(value):
         return tuple(dict.fromkeys(filter(None, map(_name, _names(value, known)))))[:20]
     first("published", *meta("article:published_time", "citation_publication_date", "citation_date", "dc.date", "dc.date.issued", "date",
-                             "datepublished", "pubdate", clean=_day), *stated("datePublished", data, _day))
+                             "datepublished", "pubdate", clean=_day), *stated("datePublished", works, _day))
     first("modified", *meta("article:modified_time", "og:updated_time", "datemodified", "dcterms.modified", clean=_day), *stated("dateModified", works, _day))
     first("authors", *((f"meta {n}", people(reader.people.get(n, []))) for n in ("citation_author", "author", "dc.creator", "article:author")),
           *stated("author", works, people))
@@ -242,9 +274,8 @@ def _about(reader: _Reader, address: str) -> dict:
           *meta("og:site_name", "application-name"))
     first("journal", *meta("citation_journal_title"))
     first("language", ("html lang", _code(reader.language)), *meta("og:locale", clean=_code), *stated("inLanguage", works, _code))
-    first("page_type", *(("JSON-LD @type", t) for _, types in kinds for t in types if t != "WebPage" and t.isascii() and len(t) < 60 and
+    first("page_type", *(("JSON-LD @type", t) for x, types in kinds if any(x is w for w in works) for t in types if t != "WebPage" and t.isascii() and len(t) < 60 and
                          (_WORKS.search(t) or t in ("QAPage", "DiscussionForumPosting"))))
-    links = {_join(address, x) for x in reader.canonical} - {""}
     if len(links) == 1:
         out["canonical"] = links.pop()
     elif links:
@@ -306,9 +337,9 @@ def extract(page: Page) -> Text:
     text = "\n\n".join(b for b in blocks if b)
     if len(text.split()) < MIN_WORDS:
         raise ReadError("NO_TEXT", "the page has almost no readable text (it may need a browser)" if not marks else
-                        "the PDF has almost no text: probably scanned pictures; read it yourself")
+                        f"the PDF has almost no text ({'; '.join(about['notes']) or 'probably scanned pictures'}); read it yourself")
     detected, notes = detect(text), about.pop("notes")
-    if detected and about.get("language") and about["language"].split("-")[0] != detected:
+    if not agree(about.get("language", ""), detected):
         notes.append(f"the page says its language is {about['language']}, its words look like {detected}")
     return Text(title, about.pop("language", ""), about.pop("published", None), text, hidden, detected=detected, notes=tuple(notes),
                 pages=tuple(marks), **about)

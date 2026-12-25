@@ -39,16 +39,19 @@ English question finds nothing on a Croatian page.
   request (15 MB for a PDF), 40 requests and 180 s per run, 1 s between requests to a host (or its `Crawl-delay`, at most 30 s). Host names with letters outside a-z are refused. No cookies, login, proxy
   or e-mail. 429 and 503 are asked at most three times, silence twice, as late as `Retry-After` says; a site that wants more than
   30 s is left alone for the rest of the run. `Reading.retries` counts them. Paywalls and refusals are not worked around.
-- **Text** (`extract.py`): menus, scripts, reference lists, footnote numbers and parts hidden by an attribute or a well-known class are left out; words are not changed. Rules in a
+- **Text** (`extract.py`): menus, scripts, reference lists, footnote numbers and parts hidden by an attribute or a well-known class are left out, and so is struck-out text (`<del>`, `<s>`); words are not changed. `10<sup>6</sup>` is kept as
+  `10^6`. Where a formula or a button stood inside a sentence the text says `[left out]`, and that sentence is never quoted. Rules in a
   style sheet are not evaluated, so text hidden that way can be read as visible. The
   date is the one the page states. Pages that need JavaScript give `NO_TEXT`.
-- **PDF** (`pdf.py`): at most 60 pages, taken apart in a separate process with a time limit, up to the list of references. A quote keeps
-  its page number. What was left out is in `notes`. A hyphen at the end of a line stays, so a word split there is not found by its stem.
+- **PDF** (`pdf.py`): at most 60 pages, taken apart in a separate process with limits (60 s, 800 MB), up to the list of references (known by its heading and by years
+  in the entries after it; an appendix behind it is not read). A quote keeps its page number, and `cut` marks one that does not begin or end like a sentence, because a page or column break may have cut it. What was left out is in `notes`. A hyphen at the end of a line stays, so a word split there is not found by its stem.
 - **About the page**: author, publisher, dates, language and main address come from meta tags, JSON-LD, `<html lang>` and
   `<link rel=canonical>`; `came_from` names the place. What the page does not state is taken from the index that found it, and marked so, or
-  stays empty. Only the language is worked out from the words when it is missing (hr, en, de; Serbian and Bosnian look like hr); it is then marked
+  stays empty. Of several objects in a data block only the one with this page's address counts, or the only one when it names no address; `itemprop`
+  attributes are not used. Only the language is worked out from the words when it is missing (hr, en, de; Bosnian and Montenegrin look like hr; a short Croatian text without a typically Croatian word gives nothing); it is then marked
   "detected" and not used for reading numbers. A main address counts only when it is https, on the same site and not the front page.
-- **One page, several addresses**: the same address, main address or text counts once (`SAME_PAGE`, `SAME_TEXT`).
+- **One page, several addresses**: the same address, main address or text counts once (`SAME_PAGE`, `SAME_TEXT`). A shared main address needs nearly the same text too.
+  A work whose title says that it was retracted is not quoted.
 - **Articles in parts**: `rel=next` is followed on the same host, at most 5 parts, only when the address is the first one plus a page number
   (many sites use `rel=next` for the next article). The parts count as requests. A part that failed for a passing reason is asked for again in the next run.
 - **Kind of source** (`kinds.py`): primary, academic, journalism, reference, commentary, social or unknown, with the reason. The address rules of
@@ -61,7 +64,8 @@ English question finds nothing on a Croatian page.
   They are other people's texts: keep them on this computer, quote briefly, name the source.
 
 - **Report** (`report.py`): each question with its quotes (source, author, publisher, date, place), where sources differ, what stayed open, what was
-  found and not read and why, and what a person must check. Every quote is compared with the stored page again; one that is not there word
+  found and not read and why, and what a person must check. It says how much of the search was made. Quotes with the same words on
+  two sites are named as probably one origin; a text that was reworded is not noticed. Every quote is compared with the stored page again; one that is not there word
   for word is left out and named. If a quote and the page with its checksum are both changed to match, that is not noticed. Search results are listed by title only, never quoted.
 
 ## Observed

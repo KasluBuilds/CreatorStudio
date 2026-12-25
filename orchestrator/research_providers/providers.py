@@ -155,6 +155,11 @@ class _ApiProvider:
     def __init__(self, client: Client) -> None:
         self._client = client
         self.facts: dict[str, dict] = {}       # hit url -> {"doi", "last_edited", "retracted", "cached_on"}
+        self.problem = ""                      # set by `_parse`: an answer that is usable but not whole
+
+    def _sent(self, words: list[str]) -> list[str]:
+        """The words this service is really asked for."""
+        return words
 
     def _url(self, words: list[str], rows: int) -> str:
         raise NotImplementedError
@@ -165,8 +170,9 @@ class _ApiProvider:
     def search(self, query: SearchQuery) -> list[RawHit]:
         entry = {"provider": self.name, "words": "", "status": "failed", "hits": 0, "from_cache": False}
         self._client.searches.append(entry)
-        words = query_words(query.text)
+        words = self._sent(query_words(query.text))
         entry["words"] = " ".join(words)
+        self.problem = ""
         rows = max(1, min(query.max_results, MAX_ROWS))
         got = self._client.fetch(self._url(words, rows), self._parse, accept=self.accept)
         pairs = got.value[:rows]
@@ -177,7 +183,7 @@ class _ApiProvider:
             by = {"provider": self.name, "channel": self.channel, "words": entry["words"]}
             if by not in known.setdefault("found_by", []):
                 known["found_by"].append(by)
-        entry.update(status="ok", hits=len(pairs), from_cache=got.cached_on is not None)
+        entry.update(status="ok", hits=len(pairs), from_cache=got.cached_on is not None, problem=self.problem)
         return [hit for hit, _ in pairs]
 
 
@@ -345,10 +351,14 @@ class GdeltNewsProvider(_ApiProvider):
     it was published, so the day goes to `seen_on` and `published` stays unknown."""
     name, channel, hosts = "gdelt-news", "news", frozenset({"api.gdeltproject.org"})
 
-    def _url(self, words: list[str], rows: int) -> str:
-        words = [w if w.isalnum() else f'"{w}"' for w in words if len(w) > 2]      # it refuses shorter words
+    def _sent(self, words: list[str]) -> list[str]:
+        words = [w for w in words if len(w) > 2]                                   # it refuses shorter words
         if not words:
             raise QueryRejected("QUERY_EMPTY", "GDELT needs a word of at least three letters")
+        return words
+
+    def _url(self, words: list[str], rows: int) -> str:
+        words = [w if w.isalnum() else f'"{w}"' for w in words]
         return "https://api.gdeltproject.org/api/v2/doc/doc?" + urlencode({
             "query": " ".join(words), "mode": "ArtList", "format": "json", "maxrecords": rows, "sort": "HybridRel"})
 
@@ -405,8 +415,10 @@ class SearxngProvider(_ApiProvider):
     def _parse(self, body: bytes) -> list[tuple[RawHit, dict]]:
         data = _json(body)
         rows = _records(data.get("results"))
-        if not rows and _list(data.get("unresponsive_engines")):
+        silent = len(_list(data.get("unresponsive_engines")))
+        if silent and not rows:
             raise FetchError("UNAVAILABLE", "no result, and at least one search engine did not answer the instance")
+        self.problem = f"{silent} search engine(s) did not answer the instance; there may be more results" if silent else ""
         return [(RawHit(_str(x.get("url")), _plain(x.get("title")), snippet=_plain(x.get("content")),
                         published=_date(_str(x.get("publishedDate"))[:10])), {}) for x in map(_dict, rows)]
 

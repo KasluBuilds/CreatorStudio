@@ -80,6 +80,25 @@ def check_url(url: str) -> str:
     raise ReadError("URL_NOT_ALLOWED", "a bare number address is not a source")
 
 
+_VARIANTS = {"www", "m", "mobile", "amp"}
+
+
+def site(url: str) -> str:
+    """Two pages of one site are one voice, also when one of them is made for a telephone."""
+    labels = (urlsplit(url).hostname or "").split(".")
+    return ".".join([x for x in labels[:-2] if x not in _VARIANTS] + labels[-2:])
+
+
+def _target(url: str, answer: Answer) -> str:
+    """Where a redirect leads. Headers arrive as Latin-1, while sites send UTF-8 in them."""
+    location = answer.headers.get("location") or "x:"
+    try:
+        location = location.encode("latin-1").decode("utf-8")
+    except UnicodeError:
+        pass
+    return check_url(urljoin(url, location))
+
+
 def public_address(host: str, resolve: Callable | None = None) -> str:
     """An address of `host`; refused when any of them is not public, so a name cannot lead into the home network."""
     try:
@@ -203,7 +222,7 @@ class Web:
             self._ask_robots(url)
             a = self._get(url, ", ".join((*TYPES, PDF) if self._pdf else TYPES), PDF_BYTES if self._pdf else MAX_BYTES)
             if a.status in _REDIRECTS:
-                url = check_url(urljoin(url, a.headers.get("location") or "x:"))
+                url = _target(url, a)
                 continue
             if a.status in (401, 402, 403, 407, 451):
                 raise ReadError("ACCESS_REFUSED", f"status {a.status}: the site does not give this page to us")
@@ -234,7 +253,7 @@ class Web:
                 a = self._get(target, "text/plain", ROBOTS_BYTES)
                 if a.status not in _REDIRECTS:
                     break
-                target = check_url(urljoin(target, a.headers.get("location") or "x:"))
+                target = _target(target, a)
             if a.status == 200:
                 rules.parse(a.body.decode("utf-8-sig", "replace").splitlines())
             elif 400 <= a.status < 500 and a.status != 429:      # the site has no rules (RFC 9309)

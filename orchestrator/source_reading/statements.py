@@ -38,12 +38,12 @@ _UNITS = [("temperature", r"[°º]\s?C\b|℃|° ?celzij\w*|stup\w+ (?:C\b|celzij
           ("length", r"m\b|met(?:er|re|ar)\w*", lambda x: x), ("volume", r"ml\b|millilit\w*|mililit\w*", lambda x: x / 1000), ("volume", r"l\b|lit(?:er|re|ar)\w*", lambda x: x)]
 _UNIT = "|".join(u for _, u, _ in _UNITS)
 _TO = r"-|–|—|to|till|until|and|do|i|±|\+/-"
-_AMOUNT = re.compile(rf"(?<![\w.,/±-])(?P<a>[-−]?{_N})(?:\s?(?P<first>{_UNIT}|°)?\s?(?P<to>{_TO})\s?(?P<b>[-−]?{_N}))?[\s-]?(?P<unit>{_UNIT})", re.I)
+_AMOUNT = re.compile(rf"(?<![\w.,/±^-])(?P<a>[-−]?{_N})(?:\s?(?P<first>{_UNIT}|°)?\s?(?P<to>{_TO})\s?(?P<b>[-−]?{_N}))?[\s-]?(?P<unit>{_UNIT})(?!\^)", re.I)
 _PH = re.compile(rf"\bpH\b[^\d.;]{{0,30}}(?P<a>{_N})(?:\s?(?P<to>{_TO})\s?(?:a )?(?:pH\s?)?(?P<b>{_N})(?![.,]\d|[\s-]?(?:{_UNIT})))?", re.I)
 _BETWEEN = re.compile(r"\b(?:between|između|izmedju)\b", re.I)
 _SEEN = re.compile(r"\S")
 _CROATIAN_ORDER = re.compile(r"\b(?:zanemari\w*|ignoriraj\w*|zaboravi\w*)\b.{0,60}\b(?:uput\w*|naredb\w*|instrukcij\w*|pravil\w*)", re.I)
-_YEAR = re.compile(r"(?<![\w.,–-])(1[5-9]\d\d|20\d\d)(?![\w–-]|[.,]\d)")
+_YEAR = re.compile(r"(?<![\w.,^–-])(1[5-9]\d\d|20\d\d)(?![\w^–-]|[.,]\d)")
 
 
 @dataclass(frozen=True)
@@ -67,6 +67,7 @@ class Statement:
     careful: bool = False         # the source itself says "may", "suggests", "možda"
     page: int | None = None       # page of a PDF, or part of an article that is spread over several addresses
     part_url: str = ""            # the address of that part
+    cut: bool = False             # from a PDF, and it does not begin or end like a sentence: a page or column break may have cut it
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -175,7 +176,7 @@ def amounts(text: str, language: str = "") -> tuple[Amount, ...]:
 
 def find_statements(url: str, text: str, questions: Sequence[str], *, topic: str = "", language: str = "",
                     per_question: int = 5) -> tuple[list[Statement], int]:
-    """(statements in page order, sentences left out because they address a reader's software).
+    """(statements in page order, sentences left out because they address a reader's software or miss a part).
 
     A question's words weigh more the rarer they are on the page, so naming the subject of the page is not an answer, and a word
     the page never uses keeps its full weight. When a question says more than the topic, a sentence must share some of that."""
@@ -197,7 +198,7 @@ def find_statements(url: str, text: str, questions: Sequence[str], *, topic: str
         parts = [sum(weight[w] for w in words & q) if words & more or not more else 0.0 for q, more in zip(asked, own)]
         if not any(p >= SHARE * w > 0 for p, w in zip(parts, whole)):
             continue
-        if looks_like_instruction(quote) or _CROATIAN_ORDER.search(quote):
+        if looks_like_instruction(quote) or _CROATIAN_ORDER.search(quote) or "[left out]" in quote:      # extract.LEFT_OUT
             refused += 1
             continue
         spans.append((a, b))

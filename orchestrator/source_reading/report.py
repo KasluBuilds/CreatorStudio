@@ -8,6 +8,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import os
+import re
 from collections import Counter
 from pathlib import Path
 from typing import Mapping
@@ -15,14 +16,15 @@ from typing import Mapping
 from research.safety import md_code, md_escape as e, sanitize_text
 
 from .kinds import COMMENTARY, SOCIAL, UNKNOWN
-from .reading import FETCHED, READ, Reading, load_page, place, site
+from .reading import FETCHED, READ, Reading, load_page, page_problem, place
 from .statements import Statement, holds
-from .web import ReadError, check_url
+from .web import ReadError, check_url, site
 
 SCHEMA = "source_reading.report/1"
 NOTE = ("Quotes found by matching words. Nobody has judged whether they are true, whether they answer the question, or whether the "
         "sources are right. Sources that agree are not proof.")
 _QUOTE_MAX = 1200
+_NO_PAGE = "no stored page"
 
 
 def build_report(reading: Reading | Mapping, folder: str | os.PathLike, *, found: Mapping | None = None, today: dt.date | None = None) -> dict:
@@ -34,6 +36,8 @@ def build_report(reading: Reading | Mapping, folder: str | os.PathLike, *, found
     quotes, refused = {}, []
     for s in r["statements"]:
         why = _wrong(s, sources.get(s["url"]), pages.get(s["url"]))
+        if why == _NO_PAGE:
+            why = page_problem(Path(folder) / Path(sources[s["url"]]["file"]).name)
         if why:
             refused.append({"id": s["id"], "url": s["url"], "reason": why})
         else:
@@ -50,12 +54,34 @@ def build_report(reading: Reading | Mapping, folder: str | os.PathLike, *, found
     not_read += [{"url": x["url"], "title": x.get("title", ""), "state": "found", "reason": "found, but never given to the reader"}
                  for x in (found or {}).get("sources", ()) if x["url"] not in known and _plain(x["url"]) not in known]
     out = {"schema": SCHEMA, "topic": r["topic"], "made_on": (today or dt.date.today()).isoformat(), "note": NOTE, "questions": questions,
-           "conflicts": conflicts, "unanswered": [q["question"] for q in questions if not q["quotes"]], "sources": [s for s in r["sources"] if s["state"] == READ],
+           "conflicts": conflicts, "same_words": _same_words(list(quotes.values())), "unanswered": [q["question"] for q in questions if not q["quotes"]], "sources": [s for s in r["sources"] if s["state"] == READ],
            "not_read": not_read, "quotes_left_out": refused,
-           "searches": {"status": found["status"], "failures": list(found["failures"]), "queries": list(found.get("queries", ()))} if found else None,
+           "searches": {"status": found["status"], "made": len(found.get("searches", ())), "planned": found.get("searches_planned"),
+                        "budget_exhausted": bool(found.get("budget_exhausted")), "failures": list(found["failures"]), "queries": list(found.get("queries", ()))} if found else None,
            "requests": r["requests"], "retries": r.get("retries", 0)}
     out["to_check"] = _to_check(out, quotes)
     return out
+
+
+def _same_words(quotes: list[Mapping]) -> list[dict]:
+    """Quotes on different sites with the same words, or of which one contains the other: probably one text that was passed on."""
+    words = [(q, f" {' '.join(re.findall(r'[^\W_]+', q['quote'].casefold()))} ") for q in quotes]
+    out = []
+    for i, (a, wa) in enumerate(words):
+        for b, wb in words[i + 1:]:
+            if site(a["url"]) != site(b["url"]) and (wa in wb or wb in wa):
+                out.append({"first": a["id"], "second": b["id"], "sites": [site(a["url"]), site(b["url"])]})
+    return out
+
+
+def _origins(quotes: list[Mapping], same: list[Mapping]) -> list[set[str]]:
+    """The sites of these quotes; sites that share words of the report count together."""
+    groups = [{x} for x in dict.fromkeys(site(q["url"]) for q in quotes)]
+    for pair in same:
+        joined = [g for g in groups if g & set(pair["sites"])]
+        if len(joined) > 1:
+            groups = [g for g in groups if g not in joined] + [set().union(*joined)]
+    return groups
 
 
 def _plain(url: str) -> str:
@@ -70,7 +96,7 @@ def _wrong(s: Mapping, source: Mapping | None, page: Mapping | None) -> str:
     if source is None:
         return "its source is not among the sources that were read"
     if page is None:
-        return "the stored page is missing, damaged or was changed"
+        return _NO_PAGE
     if page["final_url"] != s["url"]:
         return "the stored page belongs to another address"
     try:
@@ -84,7 +110,7 @@ def _quote(s: Mapping, source: Mapping) -> dict:
     return {"id": s["id"], "quote": s["quote"], "url": s.get("part_url") or s["url"], "place": f"{place(s)}characters {s['start']}-{s['end']} of the stored text",
             "page": s.get("page"), "title": source["title"], "authors": list(source.get("authors", ())), "publisher": source.get("publisher", ""),
             "published": source["published"], "modified": source.get("modified"), "retrieved_on": source["retrieved_on"], "kind": source.get("kind", UNKNOWN),
-            "careful": bool(s.get("careful")), "differs_from": []}
+            "careful": bool(s.get("careful")), "cut": bool(s.get("cut")), "differs_from": []}
 
 
 def _to_check(report: Mapping, quotes: Mapping[str, Mapping]) -> list[str]:
@@ -94,11 +120,17 @@ def _to_check(report: Mapping, quotes: Mapping[str, Mapping]) -> list[str]:
         out.append(f"Read each of the {len(quotes)} quote(s) at its source: does it answer the question, and under which conditions is it true?")
     out += [f"The sources differ about {d['what']}: read {d['first']} and {d['second']} and decide, or say that both exist." for d in report["conflicts"]]
     for q in report["questions"]:
-        sites = {site(x["url"]) for x in q["quotes"]}
-        if len(sites) == 1:
-            out.append(f"Only one site ({sites.pop()}) says something about: {q['question']}")
+        origins = _origins(q["quotes"], report["same_words"])
+        if len(origins) == 1:
+            sites = sorted(origins[0])
+            out.append((f"Only one site ({sites[0]}) says" if len(sites) == 1 else f"Probably only one origin ({' and '.join(sites)} use the same words) says") +
+                       f" something about: {q['question']}")
         if q["quotes"] and all(x["kind"] in (SOCIAL, COMMENTARY, UNKNOWN) for x in q["quotes"]):
             out.append(f"No source of an established reliable kind says something about: {q['question']}")
+    out += [f"The same words on {d['sites'][0]} and {d['sites'][1]} ({d['first']}, {d['second']}): probably one origin, not two sources." for d in report["same_words"]]
+    cut = [i for i, x in quotes.items() if x["cut"]]
+    if cut:
+        out.append(f"Perhaps cut by a page or column break, read the whole sentence in the PDF: {', '.join(cut)}")
     out += [f"No answer was found: {q}" for q in report["unanswered"]]
     for s in report["sources"]:
         missing = [name for name, value in (("author", s.get("authors")), ("publisher", s.get("publisher")), ("date", s["published"] or s.get("modified")),
@@ -108,12 +140,20 @@ def _to_check(report: Mapping, quotes: Mapping[str, Mapping]) -> list[str]:
         out += [f"{s['title'] or s['url']}: {n}" for n in s.get("notes", ())]
     if report["quotes_left_out"]:
         out.append(f"{len(report['quotes_left_out'])} quote(s) were left out because the stored page no longer shows them. Read the sources again.")
-    if report["searches"] and report["searches"]["failures"]:
-        names = Counter(f["provider"] or "query" for f in report["searches"]["failures"])
-        out.append(f"The search was incomplete ({', '.join(f'{k}: {n}' for k, n in names.items())}): there may be more sources.")
+    if report["searches"] and _incomplete(report["searches"]):
+        out.append(f"The search was incomplete ({_incomplete(report['searches'])}): there may be more sources.")
     if not quotes:
         out.append("No source gave a quote. This report says nothing about the topic.")
     return out
+
+
+def _incomplete(s: Mapping) -> str:
+    """What is missing in the search, or "" when it was whole."""
+    names = Counter(f["provider"] or "query" for f in s["failures"])
+    fewer = s["planned"] is not None and s["made"] < s["planned"]
+    parts = [f"{s['made']} of {s['planned']} searches were made"] * fewer + ["the limit of the run was reached"] * s["budget_exhausted"] + \
+            [f"problems with {', '.join(f'{k}: {n}' for k, n in names.items())}"] * bool(names)
+    return "; ".join(parts) or ("" if s["status"] in ("ok", "empty") else f"status {s['status']}")
 
 
 def to_markdown(report: Mapping) -> str:
@@ -123,6 +163,10 @@ def to_markdown(report: Mapping) -> str:
                  " and ".join([f"published {x['published']}"] * bool(x["published"]) + [f"changed {x['modified']}"] * bool(x["modified"])) or "date not stated", f"read {x['retrieved_on']}"]
         return "; ".join(e(p, 400) for p in parts)
     out = [f"# {e(report['topic']) or 'Research'}", "", f"> {report['note']}", ""]
+    s = report["searches"]
+    if s:
+        missing = _incomplete(s)
+        out += [f"**Search: {e(s['status'])}.** " + (f"Incomplete: {e(missing, 500)}." if missing else "Every planned search was made."), ""]
     for q in report["questions"]:
         out += [f"## {e(q['question'], 500)}", ""]
         if not q["quotes"]:
@@ -133,6 +177,8 @@ def to_markdown(report: Mapping) -> str:
                     f"  - {e(x['title']) or 'no title'} ({x['kind']}); {who(x)}", f"  - {e(x['id'])}, {x['place']}, {md_code(x['url'])}"]
             if x["careful"]:
                 out.append("  - the source itself words this carefully")
+            if x["cut"]:
+                out.append("  - a page or column break may have cut this sentence")
             if x["differs_from"]:
                 out.append(f"  - DIFFERS from {', '.join(x['differs_from'])}")
         out.append("")

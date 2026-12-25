@@ -22,8 +22,9 @@ from research.sources import make_source, normalize_url, parse_partial_date
 
 from .extract import extract
 from .kinds import source_kind
+from .language import agree
 from .statements import Difference, Statement, differences, find_statements, stems
-from .web import PDF, ReadError, Web, check_url
+from .web import PDF, ReadError, Web, check_url, site
 
 PAGE_SCHEMA = "source_reading.page/2"
 RESULT_SCHEMA = "source_reading.result/1"
@@ -47,7 +48,7 @@ class SourceState:
     text_sha256: str = ""
     file: str = ""                         # name of the stored page inside the folder
     statements: int = 0
-    left_out: int = 0                      # hidden parts and sentences written for software, not for a reader
+    left_out: int = 0                      # hidden parts, sentences written for software, and sentences with a missing part (a formula)
     retracted: bool = False
     kind: str = "unknown"                  # primary, academic, journalism, reference, commentary, social, unknown
     kind_reason: str = ""
@@ -90,6 +91,7 @@ def read_sources(sources: Iterable[Mapping | str], questions: Sequence[str], fol
     states: list[SourceState] = []
     found: list[Statement] = []
     seen: dict[str, str] = {}              # address as given, text hash, or address without its accidents -> the source it belongs to
+    texts: dict[str, dict[str, int]] = {}  # source -> its blocks and their lengths
     opened = 0
     for item in sources:
         d = {"url": item} if isinstance(item, str) else dict(item)
@@ -125,13 +127,27 @@ def read_sources(sources: Iterable[Mapping | str], questions: Sequence[str], fol
         except Exception as exc:  # noqa: BLE001 - one odd page never costs the others
             states.append(SourceState(url[:500], title, FAILED, f"PAGE_NOT_READABLE: {type(exc).__name__}", **listed))
             continue
-        addresses = {normalize_url(x) for x in (url, page["final_url"], page["canonical"]) if x}
+        if _RETRACTED.search(page["title"]) or _RETRACTED.search(title):
+            states.append(SourceState(url, title or sanitize_text(page["title"], TITLE_MAX), FAILED, "RETRACTED: its title says that it was withdrawn; nothing is taken from it",
+                                      retracted=True, **listed))
+            continue
+        addresses = {normalize_url(x) for x in (url, page["final_url"])}
         same = next((seen[x] for x in sorted(addresses) if x in seen), None)
+        blocks = {b: len(b) for b in page["text"].split("\n\n")}
+        main = normalize_url(page["canonical"]) if page["canonical"] else ""
+        if not same and main in seen:
+            if _alike(blocks, texts[seen[main]]):
+                same = seen[main]
+            else:                                            # some sites name one main address for many articles
+                page = {**page, "canonical": "", "notes": [*page["notes"], f"it names the same main address as {seen[main]}, but its text is another one; both were kept"]}
+        elif main:
+            addresses.add(main)
         if same or page["text_sha256"] in seen:
             why = f"SAME_PAGE: the same page as {same}" if same else f"SAME_TEXT: identical to {seen[page['text_sha256']]}"
             states.append(SourceState(url, title, FAILED, f"{why}; one origin counts once", **listed))
             continue
         seen.update({x: url for x in (*addresses, page["text_sha256"])})
+        texts[url] = blocks
         got, refused = find_statements(page["final_url"], page["text"], questions, topic=topic, language=page["numbers_language"])
         got = [_placed(s, page) for s in got]
         found += got
@@ -143,8 +159,19 @@ def read_sources(sources: Iterable[Mapping | str], questions: Sequence[str], fol
                    web.retries)
 
 
+_RETRACTED = re.compile(r"^\W*(?:retracted|withdrawn)(?: (?:article|paper|publication|study))?\s*[:\]\u2013\u2014-]|^\W*retracted (?:article|paper)\b|"
+                        r"\bretraction (?:note|notice)\b|^\W*retraction\s*:", re.I)
+
+
+def _alike(a: Mapping[str, int], b: Mapping[str, int]) -> bool:
+    """Whether the shorter text is nearly all in the other one."""
+    return sum(n for x, n in a.items() if x in b) >= 0.8 * min(sum(a.values()), sum(b.values()))
+
+
 def _placed(s: Statement, page: Mapping) -> Statement:
-    """The statement with the page of the PDF or the part of the article it stands on."""
+    """The statement with the page of the PDF or the part of the article it stands on, and whether it looks cut."""
+    if page["content_type"] == PDF:
+        s = replace(s, cut=not re.match(r"[\"'“„«(\[]*[^\W\d_a-zčćžšđäöüß]", s.quote) or not re.search(r"[.!?…:][\"'”’»)\]]*$", s.quote))
     here = [x for x in page["parts"] if x[0] <= s.start][-1:] if len(page["parts"]) > 1 or page["content_type"] == PDF else []
     return replace(s, page=here[0][1], part_url=here[0][2]) if here else s
 
@@ -177,12 +204,6 @@ def _described(url: str, title: str, listed: Mapping, page: Mapping) -> SourceSt
                        canonical=page["canonical"], came_from=origin, notes=tuple(notes), content_type=page["content_type"])
 
 
-def site(url: str) -> str:
-    """Two pages of one site are one voice."""
-    host = urlsplit(url).hostname or ""
-    return host[4:] if host.startswith("www.") else host
-
-
 def _main_address(stated: str, final_url: str) -> tuple[str, str]:
     """(the main address a page names, or "", a note when it was not used). Only https on the same site counts: another site
     could otherwise pass itself off as this one, or the other way round."""
@@ -199,7 +220,8 @@ def _main_address(stated: str, final_url: str) -> tuple[str, str]:
     return address, ""
 
 
-_MARKED = re.compile(r"(?:/(?:page|p|stranica|seite)[/-]?|[?&](?:page|p|pg|paged|stranica|str|seite)=)(\d{1,3})(?=/?$|&)", re.I)
+# not "p": in WordPress ?p=2 is the post with that number
+_MARKED = re.compile(r"(?:/(?:page|stranica|seite)[/-]?|[?&](?:page|pg|paged|stranica|str|seite)=)(\d{1,3})(?=/?$|&)", re.I)
 _BARE = re.compile(r"/(\d{1,3})/?$")
 
 
@@ -258,7 +280,7 @@ def _fetch(url: str, web: Web, today: dt.date) -> dict:
         origin["language"] = "detected by counting small words; the page does not say"
     if text.journal and not text.publisher:
         origin["publisher"] = f"{origin['journal']} (the journal)"
-    contradiction = text.language and text.detected and text.language.split("-")[0] != text.detected
+    contradiction = not agree(text.language, text.detected)
     return {"schema": PAGE_SCHEMA, "requested_url": url, "final_url": got.final_url, "retrieved_on": today.isoformat(),
             "content_type": got.content_type, "body_sha256": hashlib.sha256(got.body).hexdigest(), "title": text.title,
             "language": text.language or text.detected, "numbers_language": "" if contradiction else text.language,        # "1,000" is only read when sure
@@ -292,6 +314,16 @@ def _page(url: str, folder: Path, web: Web, today: dt.date) -> tuple[dict, str]:
         Path(tmp).unlink(missing_ok=True)
         raise
     return page, name
+
+
+def page_problem(path: str | os.PathLike) -> str:
+    """Why `load_page` gives nothing."""
+    try:
+        old = json.loads(Path(path).read_text(encoding="utf-8")).get("schema")
+    except (OSError, ValueError, AttributeError, RecursionError):
+        old = None
+    return "the page was stored in an old format by an earlier version; read the source again" if isinstance(old, str) and old != PAGE_SCHEMA else \
+        "the stored page is missing, damaged or was changed"
 
 
 def load_page(path: str | os.PathLike) -> dict | None:
@@ -340,6 +372,7 @@ def to_packet(reading: Reading, *, audience: str = "", language: str = "hr", top
         text = sanitize_text(s.quote, 1000)
         b.add_claim(s.id, text, ClaimKind.FACT, cites=[b.cite(ids[s.url], locator=f"{place(s)}characters {s.start}-{s.end} of the stored text", note="quote found by a program; not reviewed")],
                     caveats=(["the source itself words this carefully"] if s.careful else []) +
+                    (["a page or column break may have cut this sentence"] if s.cut else []) +
                     ([] if text == s.quote else ["shortened or changed for safety; the exact words are in the stored page"]))
     for d in reading.differences:
         b.add_uncertainty(Uncertainty(f"Sources differ ({d.what}): {names[d.first]} and {names[d.second]}. {d.note}", UncertaintyKind.DISAGREEMENT, [d.first, d.second]))

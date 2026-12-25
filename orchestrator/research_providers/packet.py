@@ -175,6 +175,7 @@ def _run(topic: str, questions: Iterable[str], transport: Optional[Transport], b
             exhausted = True
             break
 
+    failures += [{"provider": e["provider"], "error": "INCOMPLETE", "message": e["problem"]} for e in client.searches if e.get("problem")]
     sources = _apply_facts(agent.catalog.sources, providers, rejected)
     planned = len(queries) * len(providers)
     if not any(e["status"] == "ok" for e in client.searches):
@@ -239,7 +240,7 @@ def _unverified(status: str, count: int, failures: list[dict], exhausted: bool) 
     elif not count:
         out.append("The searches returned no usable source. That is not evidence that none exists.")
     down = dict.fromkeys(f["provider"] for f in failures if f["provider"] and f["provider"] != "cache")
-    out += [f"Incomplete search: {name} failed for at least one query." for name in down]
+    out += [f"Incomplete search: {name} failed or was cut short for at least one query." for name in down]
     out += [f"Incomplete search: {m}." for m in dict.fromkeys(f["message"] for f in failures if not f["provider"])]
     if exhausted:
         out.append("Incomplete search: the budget of this run was used up.")

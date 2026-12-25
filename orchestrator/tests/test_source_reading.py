@@ -189,6 +189,10 @@ class WebTests(Case):
                     self.assertEqual(transport.get("https://a.org/x", {}, timeout_s=5, max_bytes=1000).body, b"full")
             self.assertLess(time.monotonic() - started, 4)
 
+    def test_a_redirect_with_raw_letters(self):
+        w = web({"https://a.hr/x": Answer(301, {"location": "/\u010dlanak".encode().decode("latin-1")}), "https://a.hr/%C4%8Dlanak": html("x")})
+        self.assertEqual(w.page("https://a.hr/x").final_url, "https://a.hr/%C4%8Dlanak")
+
     def test_addresses_are_made_ready_for_storing(self):
         self.assertEqual(check_url("https://hr.wikipedia.org/wiki/Bukova\u010da"), "https://hr.wikipedia.org/wiki/Bukova%C4%8Da")
         for url in ("https://a.org/x?to" + "ken=abcdefgh", "https://a.org/" + "x" * 2100):
@@ -223,6 +227,19 @@ class ExtractTests(Case):
         self.assertIn("Main words.", t)
         for word in ("off", "reader", "clear", "twice", "deep"):
             self.assertNotIn(word, t.split())
+
+    def test_a_sentence_never_says_what_the_page_does_not(self):
+        """Review of pull request 297, B4."""
+        shown = {"It needs 10<sup>6</sup> spores.": "It needs 10^6 spores.", "It needs 10<sup><i>-6</i></sup> g.": "It needs 10^-6 g.", "On the 1<sup>st</sup> day.": "On the 1st day.",
+                 "Keep it at <del>25</del> 18 °C, <s>dark</s> light.": "Keep it at 18 °C, light.", "It does <cite>not</cite> need it.": "It does not need it.",
+                 "From <math><mn>15</mn></math> to 30 °C.": "From [left out] to 30 °C.", "From <img class='mwe-math-image' alt='15'> to 30 °C.": "From [left out] to 30 °C.",
+                 "Grow <button>oyster</button> mushrooms.": "Grow [left out] mushrooms.", "A whole sentence. <button>Share</button>": "A whole sentence.", "<button>Play</button> The film.": "The film."}
+        for body, want in shown.items():
+            with self.subTest(body):
+                self.assertIn(want, self.text(html(body)).text.split("\n\n"))
+        whole = "Oyster mushrooms start fruiting at a temperature from [left out] to 30 °C."
+        self.assertEqual(find_statements("https://a.org", whole, Q), ([], 1))
+        self.assertEqual(([a.what for a in amounts("10^6 days at 5 m^2 and 20^0 kg")]), [])
 
     def test_a_hidden_part_whose_end_may_be_left_out_ends_with_its_parent(self):
         for part in (b"<table><tbody hidden><tr><td>gone</table>", b"<ul><li hidden>gone</ul>", b"<select><option hidden>gone<option>also</select>"):
@@ -507,6 +524,34 @@ class AboutTests(Case):
         two = self.about("<link rel=canonical href='/a'><link rel=canonical href='/b'>")
         self.assertEqual((two.canonical, len(two.notes)), ("", 1))
 
+    def ld(self, *things, url="https://a.org/x"):
+        t = self.about(f"<script type='application/ld+json'>{json.dumps(things)}</script>", url=url)
+        return t.published, t.authors
+
+    def test_only_the_work_that_is_this_page_counts(self):
+        """Review of pull request 297, B2."""
+        def news(url, name, year, key="url"):
+            return {"@type": "NewsArticle", key: url, "author": {"name": name}, "datePublished": f"{year}-01-01"}
+        other, right = news("https://a.org/other", "Other Person", 2001), news("https://a.org/x/?utm_source=y", "Right Person", 2020)
+        self.assertEqual(self.ld({"@type": "Comment", "datePublished": "2011-01-01"}, {"@type": "Article", "headline": "x"}), (None, ()))
+        self.assertEqual(self.ld(other, right), ("2020-01-01", ("Right Person",)))
+        for things in ((other,), (other, news("https://b.org/x", "Third", 2002)), (news(None, "A", 2001), news(None, "B", 2002))):
+            self.assertEqual(self.ld(*things), (None, ()))
+        for key, url in (("mainEntityOfPage", {"@id": "https://a.org/x"}), ("mainEntityOfPage", "https://www.a.org/x"), ("@id", "https://a.org/x#article"), ("@id", "#article")):
+            self.assertEqual(self.ld(news(url, "Right Person", 2020, key), {"@type": "WebPage", "@id": "https://a.org/x", "datePublished": "1999-01-01"})[0], "2020-01-01")
+        t = self.about(body=("<span itemprop='comment' itemscope><meta itemprop='datePublished' content='2012-02-02'><meta itemprop='dateModified' content='2012-02-02'>Nice</span>",))
+        self.assertEqual((t.published, t.modified), (None, None))
+
+    def test_languages_that_look_like_croatian(self):
+        sl = ("Bukov ostrigar je goba, ki raste na lesu listavcev. Za rast potrebuje temperaturo od 15 do 20 stopinj in visoko vlago. Na slami se goji od jeseni do pomladi, ker je takrat hladno. "
+              "Goba je užitna in se uporablja v kuhinji.")
+        cs = "Hlíva je houba, která roste na dřevě. Na slámě se pěstuje od podzimu do jara. Houba je jedlá a používá se v kuchyni. Od té doby se pěstuje na celém světě a za rok je sklizeň."
+        sr = ("Bukovača je gljiva koja raste na drvetu i nije otrovna. Za rast je potrebna temperatura od 15 do 20 stepeni, a slama se može koristiti kao podloga. Ako je vlažno, brzo raste, "
+              "ali kada su vreće pune, one se zatvore i nisu više otvarane.")
+        self.assertEqual([detect(x) for x in (sl, cs, sr)], ["", "", ""])
+        bs = sr + " Prije toga je važno znati gdje je mjesto za uzgoj."
+        self.assertEqual([detect(bs), self.about(body=(bs,) * 3, lang="sr").notes, self.about(body=(bs,) * 3, lang="bs-BA").notes], ["hr", (), ()])
+
     def test_language_by_small_words(self):
         hr = "Bukovača se najbolje uzgaja na slami koja je prije toga prokuhana, jer su u njoj inače i druge gljive. Ako nije dovoljno vlažna, neće rasti."
         en = "The mushroom is grown on straw that has been boiled, and it is important to keep it wet for the first days of growth."
@@ -557,6 +602,19 @@ class ArticleTests(ResearchCase):
             self.assertIn(word, s.notes[0])
         self.assertNotIn("https://a.org/main?utm_source=news", [u for u, _ in self.web._transport.calls])
 
+    def test_one_main_address_for_different_articles(self):
+        head = "<link rel=canonical href='https://a.org/blog'>"
+        got = self.read({"https://a.org/blog/1x": html(A, head=head), "https://a.org/blog/2x": html(B + " And this article goes on with other words of its own.", head=head)})
+        self.assertEqual([s.state for s in got.sources], ["read", "read"])
+        self.assertIn("same main address", got.sources[1].notes[0])
+
+    def test_a_withdrawn_work_is_known_by_its_title(self):
+        page = html(A).replace(b"Oyster &amp; straw", b"RETRACTED ARTICLE: Oyster growth")
+        got = self.read({"https://a.org/1": page, "https://b.org/1": html(B)}, ["https://a.org/1", {"url": "https://b.org/1", "title": "[Retracted] On straw"}])
+        self.assertEqual([(s.state, s.retracted) for s in got.sources], [("failed", True)] * 2)
+        got = self.read({"https://c.org/1": html(A)}, [{"url": "https://c.org/1", "title": "Retracted mating in fungi"}])
+        self.assertEqual(got.sources[0].state, "read")
+
     def test_a_page_that_failed_does_not_block_its_twin(self):
         got = self.read({"https://www.a.org/1": Answer(500), "https://a.org/1": html(A)})
         self.assertEqual([s.state for s in got.sources], ["failed", "read"])
@@ -580,7 +638,7 @@ class ArticleTests(ResearchCase):
             self.assertIn("first 5 parts", got.sources[0].notes[0])
 
     def test_the_next_article_is_not_the_next_part(self):
-        for link, number, want in (("https://a.org/story/2", 2, True), ("https://a.org/story?page=2", 2, True), ("https://a.org/story/page/2/", 2, True), ("https://a.org/story/3", 2, False),
+        for link, number, want in (("https://a.org/story/2", 2, True), ("https://a.org/story?page=2", 2, True), ("https://a.org/story/page/2/", 2, True), ("https://a.org/story?p=2", 2, False), ("https://a.org/story/3", 2, False),
                                    ("https://a.org/other-story", 2, False), ("https://b.org/story/2", 2, False), ("https://a.org/story-2", 2, False), ("https://a.org/other/2", 2, False)):
             with self.subTest(link=link):
                 self.assertIs(_continues("https://a.org/story", link, number), want)
@@ -658,6 +716,29 @@ class PdfTests(ResearchCase):
         got = self.read({"https://a.org/x.pdf": Answer(200, PDF_HEAD, b"%PDF")}, pdf=False)
         self.assertRegex(got.sources[0].reason, "TYPE_NOT_READABLE.*pymupdf is not installed")
 
+    def test_a_line_that_says_references_is_not_always_the_end(self):
+        fill = "This document was made up for a test of the reader and says nothing else about the matter."
+        got = self.one(pages_of([fill], ["References"], [A], [fill + " It ends here."]))
+        self.assertEqual(([s.quote for s in got.statements], got.sources[0].notes), ([A], ()))
+        with mock.patch("source_reading.pdf.read_pages", return_value=pages_of(["Too short."], ["References"], ["Test A: On oyster mushrooms, 1999."])):
+            with self.assertRaisesRegex(ReadError, "almost no text .stopped at the list of references on page 2"):
+                extract(Page("https://a.org/y", "https://a.org/y", "application/pdf", None, b""))
+
+    def test_a_sentence_over_a_page_break_is_marked(self):
+        fill = "This document was made up for a test of the reader and says nothing else about the matter."
+        got = self.one(pages_of([fill, "Oyster mushrooms show no fruiting at a"], ["temperature between 25 and 30 °C, when fruiting is stopped by heat.", A]))
+        self.assertEqual([(s.quote[:11], s.cut) for s in got.statements], [("temperature", True), ("Oyster mush", False)])
+        report = build_report(got, self.dir / "pages")
+        self.assertIn(got.statements[0].id, next(x for x in report["to_check"] if "cut by a page" in x))
+        self.assertIn("may have cut this sentence", to_markdown(report))
+        self.assertIn("may have cut", json.dumps(to_packet(got)))
+
+    def test_a_file_that_unpacks_to_too_much_is_stopped(self):
+        with mock.patch.object(pdf, "MAX_MEMORY", 100 << 20), mock.patch.object(pdf, "_CHILD", "import json\nx = b'x' * (200 << 20)\nsys.stdout.write(json.dumps({'error': ''}))"):
+            self.code("PAGE_NOT_READABLE", pdf.read_pages, b"")
+        with mock.patch.object(pdf, "MAX_MEMORY", 400 << 20), mock.patch.object(pdf, "_CHILD", "import json\nx = b'x' * (100 << 20)\nsys.stdout.write(json.dumps({'error': ''}))"):
+            self.assertEqual(pdf.read_pages(b""), {"error": ""})
+
     def test_a_reader_that_hangs_or_dies_costs_one_source(self):
         with mock.patch.object(pdf, "_CHILD", "import time; time.sleep(60)"), mock.patch.object(pdf, "MAX_SECONDS", 0.5):
             self.code("PAGE_NOT_READABLE", pdf.read_pages, b"")
@@ -724,6 +805,39 @@ class ReportTests(ResearchCase):
         r = self.report(saved)
         self.assertEqual((r["unanswered"], len(r["quotes_left_out"])), (list(self.ASKED), 2))
         self.assertIn("says nothing about the topic", " ".join(r["to_check"]))
+
+    def test_a_search_that_was_cut_short_is_said_without_a_failure(self):
+        """Review of pull request 297, B1."""
+        whole = {**self.FOUND, "status": "ok", "failures": [], "searches": [{}] * 25, "searches_planned": 25, "budget_exhausted": False}
+        r = self.report(found=whole)
+        self.assertFalse(any("search was incomplete" in x for x in r["to_check"]))
+        self.assertIn("Every planned search was made", to_markdown(r))
+        r = self.report(found={**whole, "status": "partial", "searches": [{}] * 20, "budget_exhausted": True})
+        self.assertEqual((r["searches"]["made"], r["searches"]["planned"], r["searches"]["budget_exhausted"]), (20, 25, True))
+        for text in (" ".join(r["to_check"]), to_markdown(r)):
+            self.assertIn("20 of 25 searches were made; the limit of the run was reached", text)
+        self.assertIn("**Search: partial.**", to_markdown(r))
+        self.assertIn("incomplete (status partial)", " ".join(self.report(found={**whole, "status": "partial"})["to_check"]))
+
+    def test_one_text_on_two_sites_is_one_origin(self):
+        """Review of pull request 297, B3."""
+        again = html(A.replace("mushrooms need", "Mushrooms  need"), "Read more on our site about other topics today.")
+        for first, second, warning in (("https://a.org/1", "https://b.org/1", "Probably only one origin (a.org and b.org use the same words)"),
+                                       ("https://en.wikipedia.org/wiki/O", "https://en.m.wikipedia.org/wiki/O", "Only one site (en.wikipedia.org)")):
+            with self.subTest(second):
+                r = self.report(self.read({first: html(A), second: again}))
+                self.assertEqual(len(r["questions"][0]["quotes"]), 2)
+                self.assertIn(warning, " ".join(r["to_check"]))
+        r = self.report(self.read({"https://a.org/1": html(A), "https://b.org/1": again}))
+        self.assertIn("The same words on a.org and b.org", " ".join(r["to_check"]))
+        r = self.report(self.read({"https://a.org/1": html(A), "https://b.org/1": again, "https://c.org/1": html(B)}))
+        self.assertFalse(any("only one" in x.lower() for x in r["to_check"]))
+
+    def test_a_page_in_the_old_format_is_called_that(self):
+        reading = self.read({"https://a.org/1": html(A)})
+        page = self.dir / "pages" / reading.sources[0].file
+        page.write_text(page.read_text(encoding="utf-8").replace("source_reading.page/2", "source_reading.page/1"), encoding="utf-8")
+        self.assertIn("old format", self.report(reading)["quotes_left_out"][0]["reason"])
 
     def test_no_source_at_all(self):
         r = self.report(self.read({"https://d.org/1": Answer(403)}))
