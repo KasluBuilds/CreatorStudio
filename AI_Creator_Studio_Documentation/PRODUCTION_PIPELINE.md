@@ -16,7 +16,9 @@ python -B -m production run <slug>                                   # continues
 python -B -m production status <slug>
 ```
 
-`start` catalogues the footage in place. Originals are only read, and their content hash is checked again at the end.
+`start` first plays every recording through (`upload_checks`; `--quick` reads only the headers) and says what is damaged, silent or unusual. It stops before anything is created when a main
+recording (a video with picture and sound, or the ones in `dialogue_sources`) is refused; `--anyway` goes on. Other broken files are only named. The result is kept in `analysis/footage_check.json` and in the report.
+Then it catalogues the footage in place. Originals are only read, and their content hash is checked again at the end.
 
 `run` ends in one of three ways:
 
@@ -30,6 +32,7 @@ python -B -m production status <slug>
 
 | Code | Question |
 |---|---|
+| `FOOTAGE_REFUSED` | A main recording is damaged, has a changing frame rate or was not finished. Nothing was catalogued; the lines above it say what to do. |
 | `NO_SPEECH_ENGINE` | A configured engine cannot run; the message names the reason of each. |
 | `NO_TRANSCRIPT` | Set `speech_engines=["jarvis.engine.json"]` for an engine of another project (`orchestrator/transcription_engines/ENGINE_PROTOCOL.md`), `whisper_model=<local model file>`, or `transcripts={"clip.mp4": "clip.srt"}`. Croatian recognition is to come from the J.A.R.V.I.S. project; it does not exist yet. The first engine that can run is used, and the report names those passed over. |
 | `TRANSCRIPT_INVALID` | The transcript file is missing, damaged or does not fit the recording. |
@@ -37,7 +40,9 @@ python -B -m production status <slug>
 | `NO_PICTURE` | A recording with sound only cannot be edited yet. |
 | `DISK_SPACE` | Rendering would probably fill the drive. The need is estimated from length and size. |
 | `SPEAKER_UNKNOWN` | Who speaks? Only a person may say so, and nothing counts as the creator's words before that. |
-| `STORY_NOT_PLANNABLE` | The planner found no moment to build on. Fill in a copy of `analysis/moments-to-mark.json` and set `annotations=<file>`. A Claude session may propose the marks with `annotator` set to `model:<name>`; the pipeline itself calls no language model. |
+| `STORY_NOT_PLANNABLE` | The planner found no moment to build on. Correct a copy of `analysis/moments-to-mark.json` and set `annotations=<file>`. Word rules (`story_signals`) have filled in the likely rows as suggestions (`model:` as annotator); a row counts as yours only with `human:<name>`. The pipeline itself calls no language model. |
+| `RESEARCH_SETTINGS` | A research setting cannot be used: the topic, the language, a service name or the search address. |
+| `PRICES_INVALID` | The price list cannot be read. |
 | `RESOLVE_UNCERTAIN` | A Resolve step may or may not have happened. Look, record the answer, then continue. It is never repeated blindly. |
 | `OUTPUT_CHANGED` and other audit codes | A finished result was changed or removed afterwards. |
 
@@ -47,15 +52,15 @@ python -B -m production status <slug>
 |---|---|---|
 | ingest | `creator_state` | inventory with hashes |
 | understand | `media_analysis`, `transcription_engines`, `speaker_attribution` | transcript, quiet gaps, shot boundaries, who speaks |
-| research | `research_providers`, `source_reading` | sources for `research_topic`, opened within limits and `robots.txt`; quotes that match `research_questions`, differences between sources, unanswered questions. Every fact stays `unverified`. Skipped without a topic |
-| creative_plan | `creative_director`, `editor` | story brief, draft edit plan, list of asset needs |
+| research | `research_providers`, `source_reading` | sources for `research_topic` (also in the wordings of `research_forms`, and from `research_also` and `research_search`), opened within limits and `robots.txt`; quotes that match `research_questions`, differences between sources, unanswered questions; readable in `research/report.md`. Every fact stays `unverified`. Skipped without a topic |
+| creative_plan | `story_signals`, `creative_director`, `editor` | what word rules notice in the transcript (`analysis/story_signals.md`), story brief, draft edit plan, list of asset needs |
 | asset_acquisition | `asset_sources` | manifest of usable assets. Files from outside need a named person's attestation; unmet needs are reported, not faked |
 | plan_validation | `editor`, `edit_plan` | the validated edit plan and the reason for every edit decision |
 | resolve_assembly | `timeline_assembly` | backend `resolve` only: the timeline, read back and compared with the plan. Skipped with a reason for backend `local` |
 | review_iteration | `local_render` or Resolve, `quality_control` | review copy, checked and corrected up to `max_qc_rounds` renders |
-| long_form_delivery | the same | `final_exports/long_form.mp4`. It gets there only after passing the final check; a refused file stays in `review_renders/`. When an earlier stage is done again, the old deliverables move to `superseded/<time>/` |
-| short_form | `short_form`, `local_render`, `quality_control` | vertical shorts; an idea without its own hook, payoff or context is refused with the reason, and a short that fails its check stays in `review_renders/` |
-| completion | `creator_state` | proof that the originals are unchanged, and `REPORT.md` |
+| long_form_delivery | the same, `upload_checks` | `final_exports/long_form.mp4` and how it fits YouTube (`platform_checks.json`; a misfit is a warning). It gets there only after passing the final check; a refused file stays in `review_renders/`. When an earlier stage is done again, the old deliverables move to `superseded/<time>/` |
+| short_form | `short_form`, `subject_detection`, `local_render`, `quality_control`, `upload_checks` | vertical shorts, each compared with the limits of its platforms; an idea without its own hook, payoff or context is refused with the reason, and a short that fails its check stays in `review_renders/` |
+| completion | `creator_state`, `costs` | proof that the originals are unchanged, `costs/summary.txt` and `REPORT.md` |
 
 ## Two backends
 
@@ -64,8 +69,8 @@ python -B -m production status <slug>
 
 ## Which words are kept
 
-- With `annotations`, the edit follows the story plan built on the moments a person or model marked.
-- Without them everything the creator said is kept in recording order, and only measured dead air and exact restarts are removed. Word heuristics alone may not throw speech away.
+- With `annotations` that a person made or confirmed (`human:<name>`), the edit follows the story plan built on them.
+- Without such a mark everything the creator said is kept in recording order, and only measured dead air and exact restarts are removed. Word rules or a model's suggestions alone may not throw speech away.
 - A line is left out when nobody has said who speaks, when statements name two speakers for it, or when the picture ends before it does. The report names each such line, and also every line of the creator that the story plan did not choose.
 - The edges of every recognised line are moved to where the measured sound begins and ends, so a pause that the recogniser counted to a sentence can be shortened. The saved transcript is not changed. A pause or a restart in the middle of a line is only suggested in `REPORT.md`, because there are no word times.
 - Words are never written or reordered inside a sentence. Captions quote the transcript, and the report says how many lines nobody has reviewed.
@@ -74,7 +79,17 @@ python -B -m production status <slug>
 
 - `outline=<file>` compares the outline written before filming (`outline` package) with the transcript. The report names what was planned and not found. The edit is not changed.
 - `preferences=<folder>` applies what the creator said about earlier videos (`creator_preferences`): pauses, music, titles, captions, length of shorts and more. The report names each changed
-  setting and the feedback behind it. A value set for the project itself, such as `captions=false`, always wins. New feedback plans the edit again at the next run.
+  setting and the feedback behind it. A value set for the project itself, such as `captions=false`, always wins. New feedback plans the edit again at the next run. The report also says which feedback was not used and why.
+
+## People in the picture
+
+A short keeps the part of the picture where something moves. `people_model=<file>` finds visible faces instead and falls back to movement where there is none. The file is optional, is not in the
+repository and is never downloaded: `orchestrator/subject_detection/README.md` names it (YuNet, 230 KB, MIT licence, checked by its checksum) and the two Python packages it needs. When any of this is missing, or the
+detector fails, the report says so and the shorts are made from movement. `analysis/framing.json` holds how many ranges each way answered. Nobody is identified. Whether to install the model is a decision for Lukas.
+
+## Cost
+
+Every run writes the work it did into `costs/ledger.jsonl`. Without `prices=<file>` (`orchestrator/costs/README.md`) no amount is known, and the report says that; unknown is never shown as zero.
 
 ## Pictures from outside
 
