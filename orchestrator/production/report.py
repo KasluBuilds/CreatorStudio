@@ -86,7 +86,8 @@ def _research_lines(ctx: Context, state: dict) -> list[str]:
         return []
     r = ctx.read_json("research/report.json")
     n = sum(len(q["quotes"]) for q in r["questions"])
-    return ["", "## Research", "", f"- {n} quote(s) from {len(r['sources'])} source(s): `research/report.md`. Nobody has checked them; {len(r['to_check'])} point(s) to check are listed there"]
+    return ["", "## Research", "", f"- {n} quote(s) from {len(r['sources'])} source(s): `research/report.md`. Nobody has checked them; {len(r['to_check'])} point(s) to check are listed there"] + (
+        ["- Sources to name in the description of the video: `research/sources.txt`"] if ctx.cfg.research_package else [])
 
 
 def _cost_lines(ctx: Context) -> list[str]:

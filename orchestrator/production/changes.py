@@ -16,7 +16,7 @@ USED = "production_used.json"
 SUPERSEDED = "superseded"
 # The settings each stage reads. Together they name every setting (test_production checks that).
 READS = {"understand": ("language", "speech_engines", "whisper_model", "transcripts", "dialogue_sources"),
-         "research": ("research_topic", "research_questions", "research_forms", "research_also", "research_search", "audience"),
+         "research": ("research_topic", "research_questions", "research_forms", "research_also", "research_search", "research_package", "audience"),
          "creative_plan": ("central_idea", "audience_promise", "judged_by", "annotations", "dna_store", "width", "height", "outline"),
          "asset_acquisition": ("asset_library", "asset_attestations", "external_assets", "private_terms"),
          "plan_validation": ("captions", "backend", "preferences"),
@@ -24,14 +24,16 @@ READS = {"understand": ("language", "speech_engines", "whisper_model", "transcri
          "review_iteration": ("max_qc_rounds",),
          "short_form": ("shorts", "people_model"),
          "completion": ("prices",)}
-FILES = ("speech_engines", "transcripts", "annotations", "asset_attestations", "outline", "preferences", "prices", "people_model")
+FILES = ("speech_engines", "transcripts", "annotations", "asset_attestations", "outline", "preferences", "prices", "people_model", "research_package")
 DELIVERIES = (("long_form_delivery", ("final_exports/long_form.mp4", "final_exports/delivery.json")),
               ("short_form", ("short_form",)), ("completion", ("REPORT.md",)))
 
 
 def _hash(p: Path) -> str | None:
-    p = p / "feedback.jsonl" if p.is_dir() else p              # a preferences store is a folder with this one file
-    return hashlib.sha256(p.read_bytes()).hexdigest() if p.is_file() else None
+    """A folder is a preferences store or a research package: of these only the files that matter count."""
+    files = [p / n for n in ("feedback.jsonl", "package.json", "outline.json")] if p.is_dir() else [p]
+    data = [f.read_bytes() for f in files if f.is_file()]
+    return hashlib.sha256(b"".join(data)).hexdigest() if data else None
 
 
 def _print_of(cfg: ProductionConfig, stage: str) -> dict:

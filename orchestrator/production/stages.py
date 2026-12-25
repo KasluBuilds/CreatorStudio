@@ -34,6 +34,7 @@ READING, COVERAGE = "research/reading.json", "analysis/outline_coverage.json"
 SIGNALS, SIGNALS_TEXT = "analysis/story_signals.json", "analysis/story_signals.md"
 PLATFORM_CHECKS = "platform_checks.json"
 FRAMING = "analysis/framing.json"
+PACKAGE, POINTS, SOURCES_TEXT = "research/package.json", "research/talking_points.md", "research/sources.txt"
 COSTS, COSTS_TEXT = "costs/summary.json", "costs/summary.txt"
 
 
@@ -238,7 +239,39 @@ def understand(ctx: Context) -> StageResult:
                        f"{len(segs) - raw} reviewed")
 
 
+def _take_over(ctx: Context) -> StageResult:
+    """The research a person has already built, read and chosen from. It is checked against its own stored pages and copied; nothing is searched."""
+    from research_package import check
+    folder = Path(ctx.cfg.research_package)
+    how = "build the package again (python -B -m research_package build), or set research_package=null"
+    try:
+        package = json.loads((folder / "package.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise NeedsInput("RESEARCH_PACKAGE_MISSING", f"there is no finished research package in {folder.name} ({type(exc).__name__})", how) from exc
+    problems = check(package, folder)
+    if problems:
+        raise NeedsInput("RESEARCH_PACKAGE_DAMAGED", "the research package does not agree with its own pages: " + "; ".join(f"{p.code} {p.where}: {p.message}" for p in problems[:5]), how)
+    copied = {RESEARCH: "research/research_packet.json", READING: "research/reading.json", "research/report.json": "research/report.json", "research/report.md": "research/report.md",
+              PACKAGE: "package.json", POINTS: "talking_points.md", SOURCES_TEXT: "sources.txt"}
+    if not (folder / copied[RESEARCH]).is_file():
+        raise NeedsInput("RESEARCH_PACKAGE_EMPTY", "the search for this package found nothing, so there is no research to take over", how)
+    for rel, there in copied.items():
+        shutil.copyfile(folder / there, ctx.path(rel))
+    shutil.copytree(folder / "research/pages", ctx.dir / "research/pages", dirs_exist_ok=True)
+    for x in package["conflicts"]:
+        if x["close"]:
+            ctx.warn(f"sources differ: read both before saying either ({' / '.join(s['quote'][:80] for s in x['sides'])})")
+    answered = {q for c in package["claims"] for q in c["key_for"]}
+    for q in package["questions"]:
+        if q["id"] not in answered:
+            ctx.warn(f"no source that was read answers: {q['text']}")
+    return StageResult(tuple(rel for rel in copied if (ctx.dir / rel).stat().st_size), f"research package of {package['choice']['chosen_by']} taken over: {len(package['claims'])} quote(s) from "
+                       f"{len({c['source'] for c in package['claims']})} source(s); nobody has checked them")
+
+
 def research(ctx: Context) -> StageResult:
+    if ctx.cfg.research_package:
+        return _take_over(ctx)
     if not ctx.cfg.research_topic:
         return StageResult(summary="no research topic was set for this project", skipped=True)
     from research_providers import InputRejected, build_packet
@@ -325,7 +358,7 @@ def creative_plan(ctx: Context) -> StageResult:
         if not Path(ctx.cfg.dna_store).is_dir():
             raise NeedsInput("DNA_STORE_MISSING", "dna_store is not a folder", "correct dna_store in production.json")
         dna = CreatorProfileView.from_export(DNAStore(ctx.cfg.dna_store).export())
-    packet = ResearchContext.from_packet(ctx.read_json(RESEARCH)) if (ctx.dir / RESEARCH).exists() and ctx.cfg.research_topic else None
+    packet = ResearchContext.from_packet(ctx.read_json(RESEARCH)) if (ctx.dir / RESEARCH).exists() and (ctx.cfg.research_topic or ctx.cfg.research_package) else None
     kw = {"mode": "both", "dna": dna, "research": packet, "brief_id": f"{ctx.dir.name}-brief"}
     try:
         brief = CreativeDirector().plan(_material(ctx), **kw)

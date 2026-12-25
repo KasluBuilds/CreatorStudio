@@ -473,5 +473,71 @@ class EndToEndTests(unittest.TestCase):
             self.assertEqual((v["width"], v["height"]), (1080, 1920))
 
 
+class FromSourcesToTheProject(unittest.TestCase):
+    """The chain before the footage: collected items, one topic from several reports, a person's choice, a research package, the project's research.
+    Made-up feeds and pages; everything between them is the real code. No network."""
+
+    def test_the_whole_chain(self):
+        import datetime as dt
+        import test_research_package as R
+        import test_topic_sources as T
+        import topic_radar
+        from creative_director.inputs import ResearchContext
+        from production import stages
+        from research_package import build
+        from source_reading import Web
+        from topic_sources import Store, collect
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # 1. two publishers report the same thing, a third one something else, a fourth is out of order
+            told = "Oyster mushroom cultivation at home doubles in Zagreb"
+            pages = {"https://a.example.org/feed": T.rss(T.entry(told, R.A)), "https://b.example.org/feed": T.rss(T.entry(told + ", growers say", R.B)),
+                     "https://c.example.org/feed": T.rss(T.entry("Telescope finds a quiet galaxy", "https://sky.example.org/1")), "https://d.example.org/feed": b"<html>"}
+            now = [0.0]
+            net = Web(T.FakeNet(pages), clock=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0] + s), pdf=False)
+            sources, store = [T.source(x) for x in "abcd"], Store(root / "store")
+            run = collect(store, sources, web=net, now=lambda: T.NOW)
+            self.assertEqual([run["sources"][x]["state"] for x in "abcd"], ["operational"] * 3 + ["unavailable"])
+            # 2. one topic from both reports; one day of history gives no growth
+            items = store.items()
+            report = topic_radar.make_report(items, observations={i["id"]: store.observations(i["id"]) for i in items}, runs=store.runs(), sources=sources,
+                                             interests=["oyster mushroom cultivation"], now=T.NOW)
+            top = report["topics"][0]
+            self.assertEqual((len(report["topics"]), len(top["items"]), top["independent_publishers"]), (2, 2, 1))     # nearly the same title: a copy is no second voice
+            self.assertNotIn(top["state"], ("emerging", "established", "evergreen"))
+            # 3. a program may not choose, a person may
+            ask = (report, top["id"], "at home without equipment", "beginners", [R.SUBSTRATE, R.HEAT])
+            with self.assertRaises(ValueError):
+                topic_radar.choose(*ask, by="model:x")
+            choice = topic_radar.choose(*ask, by="human:tester", now=T.NOW)
+            # 4. the package, and a project that starts from it
+            folder = root / "package"
+            made = build(choice, folder, transport=R.Search(), web=R.web(dict(R.PAGES)), now=R.NOW)
+            self.assertTrue(made["claims"] and made["conflicts"])
+            cfg = cli._settings(["shorts=false"], cli._from_package(str(folder)))
+            self.assertEqual((cfg.audience, cfg.judged_by, Path(cfg.outline)), ("beginners", "human:tester", folder.resolve() / "outline.json"))
+            project = Project.create(root / "Projects", "Mushrooms")
+            ctx = stages.Context(project, cfg, Services(research_transport=object(), source_web=self.fail), "research")     # nothing is searched again
+            result = stages.research(ctx)
+            for rel in result.outputs:
+                self.assertTrue((project.dir / rel).stat().st_size, rel)
+            self.assertIn("human:tester", result.summary)
+            self.assertTrue(any("sources differ" in n for n in ctx.notes), ctx.notes)
+            facts = ResearchContext.from_packet(ctx.read_json("research/research_packet.json"))
+            self.assertTrue(facts)
+            urls = {c["url"] for c in ctx.read_json("research/package.json")["claims"]}
+            self.assertTrue(urls and urls <= {R.A, R.B, R.W})
+            self.assertTrue(all(u in (project.dir / "research/sources.txt").read_text(encoding="utf-8") for u in urls))
+            # 5. a page that was changed afterwards is noticed, and a folder without a package is a question
+            page = next((folder / "research/pages").glob("*.json"))
+            page.write_text(page.read_text(encoding="utf-8").replace("straw", "gold"), encoding="utf-8")
+            for bad, code in ((cfg, "RESEARCH_PACKAGE_DAMAGED"), (cli._settings([f"research_package={root.as_posix()}"], cfg), "RESEARCH_PACKAGE_MISSING")):
+                with self.subTest(code), self.assertRaises(stages.NeedsInput) as cm:
+                    stages.research(stages.Context(project, bad, Services(), "research"))
+                self.assertEqual(cm.exception.code, code)
+            with self.assertRaises(cli.ConfigError):
+                cli._from_package(str(root))
+
+
 if __name__ == "__main__":
     unittest.main()
