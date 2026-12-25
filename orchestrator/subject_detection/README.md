@@ -2,7 +2,7 @@
 
 Finds visible faces in a recording and follows them under anonymous numbers, so that an upright cut can keep people in the picture. Status:
 **implemented; tested with a made-up detector on generated clips, and tried once with the real model on clips made from one public-domain portrait. Not used on real
-footage, and not yet called by `production`.**
+footage; `production` calls it for the shorts when `people_model` is set.**
 
 ```
 python -B -m subject_detection "<video>" --model <file> [--from S] [--to S] [--json]
