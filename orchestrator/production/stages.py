@@ -31,6 +31,7 @@ RESERVE_BYTES = 1_000_000_000
 BYTES_PER_PIXEL_SECOND = 1.0  # about twice the largest rate seen (0.5 for a 1080p test recording)
 NAMED = 40                    # unused lines named one by one in the report
 READING, COVERAGE = "research/reading.json", "analysis/outline_coverage.json"
+MOMENTS_WRITTEN = "analysis/moments-written.json"      # the checksum of the file as the pipeline wrote it
 SIGNALS, SIGNALS_TEXT = "analysis/story_signals.json", "analysis/story_signals.md"
 PLATFORM_CHECKS = "platform_checks.json"
 FRAMING = "analysis/framing.json"
@@ -84,6 +85,7 @@ def _preferred(ctx: Context, settings: dict) -> dict:
     if not ctx.cfg.preferences:
         return settings
     from creator_preferences import PreferenceError, Store, apply, preferences
+    from creator_preferences.learn import ASPECTS
     if not Path(ctx.cfg.preferences).is_dir():
         raise NeedsInput("PREFERENCES_MISSING", "preferences is not a folder", "correct preferences in production.json, or set it to null")
     try:
@@ -91,6 +93,7 @@ def _preferred(ctx: Context, settings: dict) -> dict:
     except PreferenceError as exc:
         raise NeedsInput("PREFERENCES_DAMAGED", str(exc), "correct the file named above, or set preferences=null") from exc
     fixed = ["editor.captions"] if ctx.cfg.captions is not None else []
+    found = [p for p in found if p.aspect not in ASPECTS or ASPECTS[p.aspect].target in settings]      # the others belong to another stage
     out, changes, left = apply(found, settings, fixed)
     for target in settings:
         ctx.write_json(f"edit_plans/preferences-{target}.json", {
@@ -332,18 +335,28 @@ def _signals(ctx: Context) -> list[dict]:
     ctx.path(SIGNALS_TEXT).write_text(to_markdown(s), encoding="utf-8")
     # A person who confirms a suggestion only changes the annotator; the mark must then weigh as much as one made by hand.
     rows = [r | {"confidence": 0.9, "rule_confidence": r["confidence"]} if r["kind"] else r for r in suggest_marks(s, all_lines=True)]
-    try:
-        there = json.loads((ctx.dir / MOMENTS).read_text(encoding="utf-8-sig"))
-        touched = any(str(r["annotator"]).startswith("human:") and r["annotator"] != "human:<name>" for r in there)
-    except FileNotFoundError:
-        touched = False
-    except (OSError, ValueError, KeyError, TypeError):
-        touched = True                      # somebody is writing in it
-    if touched:
-        ctx.warn(f"{MOMENTS} was filled in by a person and is left as it is")
+    if _by_a_person(ctx):
+        ctx.warn(f"{MOMENTS} was changed by a person and is left as it is")
     else:
         ctx.write_json(MOMENTS, rows)
+        ctx.write_json(MOMENTS_WRITTEN, {"sha256": hashlib.sha256((ctx.dir / MOMENTS).read_bytes()).hexdigest()})
     return rows
+
+
+def _by_a_person(ctx: Context) -> bool:
+    """Whether the file of moments is anything else than what the pipeline last wrote. When that is not known, any mark in it counts."""
+    try:
+        there = (ctx.dir / MOMENTS).read_bytes()
+    except FileNotFoundError:
+        return False
+    try:
+        return ctx.read_json(MOMENTS_WRITTEN)["sha256"] != hashlib.sha256(there).hexdigest()
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    try:
+        return any(r["kind"] for r in json.loads(there.decode("utf-8-sig")))
+    except (ValueError, KeyError, TypeError):
+        return True
 
 
 def creative_plan(ctx: Context) -> StageResult:
@@ -663,8 +676,9 @@ def _face_hints(ctx: Context):
     make = ctx.services.face_detector or FaceDetector
     try:
         detector = make(ctx.cfg.people_model)
-    except Unavailable as exc:
-        ctx.warn(f"people detection is not available, the shorts are framed from movement: {exc}")
+    except Exception as exc:  # noqa: BLE001 - Unavailable, or the runtime fails while it loads the model
+        why = str(exc) if isinstance(exc, Unavailable) else f"{type(exc).__name__}: {exc}"
+        ctx.warn(f"people detection is not available, the shorts are framed from movement: {why}")
         return lambda s, a, b: []
     broken = []
 

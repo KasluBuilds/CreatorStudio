@@ -25,7 +25,7 @@ READS = {"understand": ("language", "speech_engines", "whisper_model", "transcri
          "short_form": ("shorts", "people_model"),
          "completion": ("prices",)}
 FILES = ("speech_engines", "transcripts", "annotations", "asset_attestations", "outline", "preferences", "prices", "people_model", "research_package")
-DELIVERIES = (("long_form_delivery", ("final_exports/long_form.mp4", "final_exports/delivery.json")),
+DELIVERIES = (("long_form_delivery", ("final_exports/long_form.mp4", "final_exports/delivery.json", "final_exports/platform_checks.json")),
               ("short_form", ("short_form",)), ("completion", ("REPORT.md",)))
 
 
@@ -80,11 +80,13 @@ def remember(project: Project, cfg: ProductionConfig, stage: str) -> None:
 def reopen_changed(project: Project, cfg: ProductionConfig) -> str | None:
     """Reopen the earliest finished stage whose settings are not the ones it was done with. Returns what was reopened and why."""
     used, state = _load(project), project.load_state()["stages"]
+    usual = ProductionConfig()                  # a setting that did not exist when the stage was done had its usual value
     for stage in schema.STAGE_IDS:
         if stage not in used or state[stage]["status"] not in schema.DONE_STATUSES:
             continue
         now = _print_of(cfg, stage)
-        names = [n for n in now if not _same(used[stage].get(n), now[n], n)]
+        before = _print_of(usual, stage) | used[stage]
+        names = [n for n in now if not _same(before[n], now[n], n)]
         if names:
             why = f"settings changed since this stage was finished: {', '.join(names)}"
             project.reopen_stage(stage, why)
