@@ -1307,6 +1307,19 @@
         "AI_Creator_Studio_Documentation/ROADMAP.md",
         "AI_Creator_Studio_Documentation/REAL_FOOTAGE_TEST.md"
       ]
+    },
+    "AGR-RSR-005-01": {
+      "description": "Owner agreement for T-RSR-005: this task may edit only its owned paths.",
+      "task_ids": [
+        "T-RSR-005"
+      ],
+      "paths": [
+        "orchestrator/source_reading/statements.py",
+        "orchestrator/tests/test_source_reading_numbers.py",
+        "orchestrator/costs/README.md",
+        "orchestrator/story_signals/README.md",
+        "orchestrator/subject_detection/README.md"
+      ]
     }
   },
   "tasks": [
@@ -5830,6 +5843,42 @@
       "lease": {
         "acquired": "2026-12-25T14:02:12+00:00",
         "expires": "2026-12-26T14:02:12+00:00"
+      }
+    },
+    {
+      "id": "T-RSR-005",
+      "title": "Questions for a size or a count need a quote with a number; three READMEs say that production calls them",
+      "description": "Found with the first real topic: \"How large is the mistletoe genome?\" got no quote with the size although three stored pages state it. Part of Lukas's mission of 2026-12-25 afternoon (coordination/mission-2026-12-25-pm/MISSION.md).",
+      "owner": "claude:repository-coordinator",
+      "branch": "task/t-rsr-005-numbers",
+      "worktree": "../CreatorStudio-worktrees/t-rsr-005-numbers",
+      "status": "ACTIVE",
+      "depends_on": [],
+      "exclusive_resources": [],
+      "integration_agreements": [
+        "AGR-RSR-005-01"
+      ],
+      "owned_paths": [
+        "orchestrator/source_reading/statements.py",
+        "orchestrator/tests/test_source_reading_numbers.py",
+        "orchestrator/costs/README.md",
+        "orchestrator/story_signals/README.md",
+        "orchestrator/subject_detection/README.md"
+      ],
+      "acceptance_criteria": [
+        "A question for a size or a count is answered by sentences that state a number, not by sentences that repeat its size word",
+        "A year alone is no size",
+        "Other questions select the same quotes as before"
+      ],
+      "test_requirements": [
+        "cd orchestrator && python -B -I -m unittest discover -s tests -p test_source_reading_numbers.py",
+        "cd orchestrator && python -B -I -m unittest discover -s tests -p test_source_reading.py",
+        "independent review of the exact diff"
+      ],
+      "integration_notes": "Claimed 2026-12-25 under Lukas's mission of 2026-12-25 afternoon (coordination/mission-2026-12-25-pm/MISSION.md). Public sources and fixtures only; no real footage, no live Resolve, no paid service.",
+      "lease": {
+        "acquired": "2026-12-25T17:46:59+00:00",
+        "expires": "2026-12-26T17:46:59+00:00"
       }
     }
   ]
