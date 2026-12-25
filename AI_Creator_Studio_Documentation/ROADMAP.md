@@ -1,6 +1,6 @@
 # Implementation Roadmap
 
-**Status date:** 2026-12-25 (Phase 1 reconciled with the live run of 2026-11; Phases 4 to 8 with the pipeline of 2026-12-24). This roadmap is a recommended sequence, not a claim that unlisted work has been completed.
+**Status date:** 2026-12-25 (Phase 1 reconciled with the live run of 2026-11; Phases 2 to 8 with the packages merged on 2026-12-25). This roadmap is a recommended sequence, not a claim that unlisted work has been completed.
 
 **Status authority (2026-11-09):** current milestone status, evidence and progress percentages are recorded in `PROJECT_STATUS.json` (milestone ids `M-XXX-NN`, indexed at the end of this file). The checkboxes in this file are narrative and can lag it; if they disagree, the status file wins and the disagreement should be corrected here.
 
@@ -45,7 +45,7 @@ Requested by the user as "Phase 1" on 2026-11-08. The numbered phases below were
 
 `orchestrator/resolve_executor/` (M-RSV-02). `[~]` below means: exercised live once on disposable projects with generated media (26 of 26 checks, `E-RSV-LIVE-0001`), never on real footage.
 
-- [~] Build a small disposable test project and test MCP read operations.
+- [~] Build a small disposable test project and test read operations. (Through the bridge, not through the MCP tools.)
 - [~] Validate exact source in/out frame semantics; explain the observed 95/100-frame result.
 - [~] Test multiple video/audio tracks and synchronization. (Placed in sync, not linked.)
 - [~] Test transforms, crop, positioning and rotation. (Checked by read-back, not by pixels.)
@@ -61,6 +61,7 @@ Package-level foundation implemented 2026-11-08 in `orchestrator/media_analysis/
 
 - [x] Create project manifest and media inventory (`source_manifest.json`, hybrid ingestion: originals referenced in place; `INGESTION.md`). Tested on synthetic media only.
 - [~] Add proxy/analysis copy workflow. (Video proxies: explicit `proxy-make`/`managed-copy`, validated only on tiny synthetic clips. Audio analysis copies: registry with provenance, reuse and stale detection implemented in `media_analysis.proxies`, synthetic only.)
+- [~] Check files before ingestion. (`upload_checks incoming`: plays every file through and says ok, look, unknown or refused; `make-constant` makes a copy with a constant frame rate. Generated media only.)
 - [ ] Run ingestion on a real sample of the user's footage (with permission) and review the report.
 - [~] Decide variable-frame-rate handling and image metadata fallback without ffprobe. (VFR is *detected and flagged* and analysis records use seconds, not frame numbers; the handling decision — conform, proxy or flag only — is still open, Q22.)
 - [~] Add transcription with time alignment. (Segment/word timestamp format, replaceable provider interface, unavailable/fixture providers and the human review layer exist. **No transcription engine is installed or chosen** — Q11; a decision brief is in this phase’s report. Not usable on real speech yet.)
@@ -87,7 +88,7 @@ Implemented 2026-11-08 in `orchestrator/creator_dna/` (details: `CREATOR_DNA.md`
 - [x] Add incremental learning and correction mechanism (library level: append-only log, idempotent ingest, confirm/reject/correct/reopen). 
 - [x] Evidence contract with Phase 2: unverified ASR restricted, human-reviewed transcripts, optional visual confidence, audio metric contract, source provenance.
 - [x] Speaker attribution and Creator DNA eligibility (Phase 2.3, `orchestrator/speaker_attribution/`, schema v3): identity, delivery context, attribution evidence, explicit eligibility decisions with reasons, human confirmation/correction, and a Creator DNA store that refuses footage evidence without an eligible-creator attribution. Library level, synthetic data only; **no attribution provider exists** (unknown stays unknown), no CLI, nothing run on real footage.
-- [~] Learn from feedback on finished videos. (`creator_preferences`: the creator's remarks on pauses, music, captions, length of shorts and more become settings for the next video, with the reason and a way to withdraw or erase them. Synthetic feedback only.)
+- [~] Learn from feedback on finished videos. (`creator_preferences`: the creator's remarks on pauses, music, captions, length of shorts and more become settings for the next video, with the reason and a way to withdraw or erase them. A readable profile with confidence and conflicts, and commands to confirm, reject or limit a setting. Synthetic feedback only.)
 - [ ] Creator-facing way to review transcripts, confirm speakers and confirm/correct traits (Q30, Q39).
 - [ ] Decide where DNA learning sits in the stage sequence and where the profile lives (Q31, Q32).
 - [ ] Decide the attribution defaults and policies (Q37–Q43), and how the creator says "this is me" without recording special samples (Q39).
@@ -103,8 +104,8 @@ Implemented 2026-11-08 in `orchestrator/creator_dna/` (details: `CREATOR_DNA.md`
 
 Foundations: `orchestrator/research/` (M-RSR-01) and `orchestrator/assets/` (M-AST-01). Since 2026-12-24 live providers exist (`research_providers`, `asset_sources`); `production` uses them. `[~]` below means: implemented and tested on synthetic media, not on real footage. M-RSR-02 and M-AST-02 stay open.
 
-- [~] Implement Research Agent and source-quality rules. (Searches public sources, rates them by rule, opens them within limits and `robots.txt`, and takes exact quotes, `source_reading`. Shows where sources differ. No PDFs, no general web search; a quote counts as checked only when a named person checked it.)
-- [~] Add topic/trend discovery and research briefs. (Topic search, and an outline of what a recording should cover, `outline`; no trends.)
+- [~] Implement Research Agent and source-quality rules. (Searches public sources, rates them by rule, opens them within limits and `robots.txt`, and takes exact quotes, `source_reading`. Shows where sources differ. News and optional general search, PDFs when `pypdf` is installed, a readable report. General search needs a service Lukas chooses; a quote counts as checked only when a named person checked it.)
+- [~] Add topic/trend discovery and research briefs. (Topic search, and an outline of what a recording should cover, `outline`; `trends` measures interest from Wikipedia, news and Hacker News and invents no reason for a rise. The pipeline does not call `trends` yet.)
 - [~] Implement Asset Agent. (Own library, drawn cards and charts, Wikimedia Commons; no generated images.)
 - [~] Add rights/provenance manifest and automated rejection rules. (Outside files need a named person's attestation; no real file has been attested.)
 - [ ] Create asset library indexing.
@@ -114,7 +115,7 @@ Foundations: `orchestrator/research/` (M-RSR-01) and `orchestrator/assets/` (M-A
 `orchestrator/creative_director/` (M-CRD-01) is an offline story-brief foundation. The edit-plan contract is `orchestrator/edit_plan/` and the editor is `orchestrator/editor/` (M-EDT-01). `[~]` below means: implemented and tested on synthetic media, not on real footage.
 
 - [~] Define validated edit-plan JSON schema. (`edit-plan/0.2`)
-- [~] Build Creative Director workflow. (Runs inside the pipeline; moments come from a person, a model in a session, or weak word heuristics.)
+- [~] Build Creative Director workflow. (Runs inside the pipeline; moments come from a person, a model in a session, or weak word heuristics. `story_signals` explains why a line may matter and asks when two takes differ; 5 of 12 key lines found in held-out made-up transcripts; not called by the pipeline yet.)
 - [~] Build Editor planning workflow.
 - [~] Add source-range/frame validation.
 - [~] Add track/operation capability validation.
@@ -139,8 +140,8 @@ Quality control (`quality_control`) and the pipeline (`production`, guide: `PROD
 
 - [~] Identify independent short-form moments.
 - [~] Create hook/context/payoff structure per cutdown. (Chosen, not created: an idea without them is refused.)
-- [~] Add vertical reframing and safe-area checks. (The place of the subject is estimated from movement when the camera stands still; people are not recognised.)
-- [ ] Export TikTok/Reels/Shorts variants. (One 1080x1920 file for all three.)
+- [~] Add vertical reframing and safe-area checks. (The place of the subject is estimated from movement when the camera stands still; `subject_detection` finds and follows people without identifying anybody, with an optional model file; not called by the pipeline yet.)
+- [ ] Export TikTok/Reels/Shorts variants. (One 1080x1920 file for all three. `upload_checks` compares a finished file with the limits of each platform; it uploads nothing.)
 - [~] Verify every short stands alone. (Word rules only.)
 - [ ] Add selective long-form promotional variants.
 
@@ -148,8 +149,8 @@ Quality control (`quality_control`) and the pipeline (`production`, guide: `PROD
 
 - [~] Add crash recovery and resumable jobs. (State, checkpoints and resume detection exist — see "State foundation"; `production run` continues an interrupted project and redoes what a changed setting affects, synthetic-tested.)
 - [~] Add versioned project backups and rollback. (State checkpoints exist; rollback of Resolve projects and media is not built.)
-- [ ] Add job dashboard/status reporting.
-- [ ] Add performance and cost measurement.
+- [ ] Add job dashboard/status reporting. (Built, #306; not merged, because reading the state file can disturb a running production on Windows.)
+- [~] Add performance and cost measurement. (Time per stage in the report; `costs` keeps a ledger with prices a person enters; not called by the pipeline yet.)
 - [ ] Add regression tests for Resolve version changes.
 - [ ] Run multiple complete productions and refine from results.
 

@@ -4,7 +4,7 @@
 
 # Session handoff
 
-Status record dated **2026-12-24**. Baseline commit **`93a9a829e073`** on `main`.
+Status record dated **2026-12-25**. Baseline commit **`93a9a829e073`** on `main`.
 
 ## User-action gates (things Lukas must be told at a milestone)
 
@@ -86,17 +86,7 @@ Status record dated **2026-12-24**. Baseline commit **`93a9a829e073`** on `main`
 
 | Task | Owner | Branch | Status | Lease expires | Owns |
 |---|---|---|---|---|---|
-| T-DEV-077 dev_supervisor: the test runner started by worker_tests keeps its output in a log and the interrupted note shows its tail | claude:main-coordinator | `task/t-dev-077-runner-log` | ACTIVE | 2026-12-26T00:11:11+00:00 | orchestrator/dev_supervisor/testreq.py, orchestrator/dev_supervisor/worker_tests.py, orchestrator/tests/test_dev_testreq.py, orchestrator/tests/test_dev_worker_tests.py |
-| T-OVN-001 Records of the overnight mission of 2026-12-25 | claude:repository-coordinator | `task/t-ovn-001-records` | ACTIVE | 2026-12-26T00:11:11+00:00 | coordination/mission-2026-12-25/, ACTIVE_TASKS.json, PROJECT_STATUS.json, SESSION_HANDOFF.md, CHANGELOG.md, AI_Creator_Studio_Documentation/ROADMAP.md, AI_Creator_Studio_Documentation/DECISIONS_AND_OPEN_QUESTIONS.md, AI_Creator_Studio_Documentation/REAL_FOOTAGE_TEST.md, AI_Creator_Studio_Documentation/RESOLVE_LIVE_TEST.md |
-| T-RSR-004 Research: news discovery, documents, page metadata, source kinds and a research report with provenance | claude:repository-coordinator | `task/t-rsr-004-research-service` | ACTIVE | 2026-12-26T00:11:11+00:00 | orchestrator/source_reading/, orchestrator/research_providers/, orchestrator/tests/test_source_reading.py, orchestrator/tests/test_research_providers.py, AI_Creator_Studio_Documentation/RESEARCH.md |
-| T-TRD-001 Trends: measured public interest signals with source and time | claude:repository-coordinator | `task/t-trd-001-trends` | ACTIVE | 2026-12-26T00:11:11+00:00 | orchestrator/trends/, orchestrator/tests/test_trends.py |
-| T-DNA-004 Creator profile: scopes, confidence, conflicts, review and control over learned preferences | claude:repository-coordinator | `task/t-dna-004-profile` | ACTIVE | 2026-12-26T00:11:11+00:00 | orchestrator/creator_preferences/, orchestrator/tests/test_creator_preferences.py |
-| T-CRV-001 Story signals: explainable importance, hook, payoff, repetition and pacing of transcript moments | claude:repository-coordinator | `task/t-crv-001-story-signals` | ACTIVE | 2026-12-26T00:11:11+00:00 | orchestrator/story_signals/, orchestrator/tests/test_story_signals.py |
 | T-OPS-001 Job dashboard: productions, stages, progress, failures, outputs, logs and questions from the recorded state | claude:repository-coordinator | `task/t-ops-001-job-dashboard` | ACTIVE | 2026-12-26T00:11:11+00:00 | orchestrator/jobs/, orchestrator/tests/test_jobs.py, dashboard/desktop/, orchestrator/tests/test_dashboard_app.py |
-| T-CST-001 Cost tracking: calls, tokens, time and money per job, with estimates and charges kept apart | claude:repository-coordinator | `task/t-cst-001-costs` | ACTIVE | 2026-12-26T00:11:11+00:00 | orchestrator/costs/, orchestrator/tests/test_costs.py |
-| T-UPL-001 Upload checks: footage before ingestion and finished files before publishing | claude:repository-coordinator | `task/t-upl-001-upload-checks` | ACTIVE | 2026-12-26T00:11:11+00:00 | orchestrator/upload_checks/, orchestrator/tests/test_upload_checks.py |
-| T-PPL-001 People in the picture: detection and anonymous tracks for framing | claude:repository-coordinator | `task/t-ppl-001-subjects` | ACTIVE | 2026-12-26T00:11:11+00:00 | orchestrator/subject_detection/, orchestrator/tests/test_subject_detection.py |
-| T-DEV-080 dev_supervisor: controlled trial on a copy of the real repository, provider failures and Orbit visibility | claude:repository-coordinator | `task/t-dev-080-real-trial` | ACTIVE | 2026-12-26T00:11:11+00:00 | orchestrator/dev_supervisor/orchestrate.py, orchestrator/dev_supervisor/dispatch_routing.py, orchestrator/dev_supervisor/config.py, orchestrator/dev_supervisor/cli.py, orchestrator/dev_supervisor/snapshot.py, orchestrator/dev_supervisor/omniroute.py, orchestrator/dev_supervisor/trial.py, orchestrator/dev_supervisor/WORKER_CYCLE.md, orchestrator/dev_supervisor/WORKER_DISPATCH.md, orchestrator/tests/test_dev_orchestrate.py, orchestrator/tests/test_dev_dispatch_routing.py, orchestrator/tests/test_dev_cli.py, orchestrator/tests/test_dev_snapshot.py, orchestrator/tests/test_dev_docs.py, orchestrator/tests/test_dev_trial.py |
 | T-PRD-004 Pipeline: connect the new packages, recover from crashes without help, and a matrix of generated recordings | claude:repository-coordinator | `task/t-prd-004-integration` | ACTIVE | 2026-12-26T00:11:11+00:00 | orchestrator/production/, orchestrator/short_form/, orchestrator/editor/, orchestrator/quality_control/, orchestrator/local_render/, orchestrator/tests/test_production.py, orchestrator/tests/test_production_e2e.py, orchestrator/tests/test_production_matrix.py, orchestrator/tests/test_short_form.py, orchestrator/tests/test_editor.py, orchestrator/tests/test_quality_control.py, orchestrator/tests/test_local_render.py, AI_Creator_Studio_Documentation/PRODUCTION_PIPELINE.md, AI_Creator_Studio_Documentation/QUALITY_CONTROL.md |
 
 Leases are not judged here (this file never reads the clock): run `cd orchestrator && python -B -m governance leases` to list expired ones.
@@ -156,11 +146,13 @@ Unresolved ownership: `creator_state`, `media_analysis`, `speaker_attribution`, 
 1. Lukas: a first controlled test on a real recording of 2 to 3 minutes (AI_Creator_Studio_Documentation/REAL_FOOTAGE_TEST.md); the pipeline is on main and has only seen generated media.
 2. Lukas: start the in-app Resolve bridge once (AI_Creator_Studio_Documentation/RESOLVE_LIVE_TEST.md) so that production and timeline_assembly can be tested live on a disposable project; this is the next step towards M-LFE-03.
 3. Lukas reviews the milestone weights, the proposed finer scale of progress (coordination/mission-2026-12-24b/PROGRESS_REVIEW.md) and the package owners.
-4. Decide Q11 (transcription engine) so M-MED-02 can be finished; it unblocks real-input work for Creator DNA and Creative Director.
-5. Lukas decides whether to approve the milestone weights (weights_status) and who owns the UNRESOLVED packages.
-6. Lukas to confirm, in ChatGPT, that the weekly "Phase 6 Readiness Check" automation can read the repository (public since 2026-11-17) and to report the result of its first completed run; until then its successful access is NOT VERIFIED.
-7. Deferred from wave w01 (waves/w01-acquisition-providers-review/DEFERRED.md): Research providers (M-RSR-02, offline and transport-injected) to be scheduled in a future wave after PR #32 lands or is withdrawn, and the Creator review workflow (M-DNA-03) after PR #34 lands or is withdrawn; Q30 and Q39 (review workflow shape, how the creator is identified) remain decisions for Lukas.
-8. Lukas: decide whether Resolve renders may be written into CreatorStudio\Projects (bridge output allowlist; currently only the Movies folder). Needed before long-form renders inside project folders.
+4. Lukas names an owner for creator_state. A short retry in creator_state.util.atomic_write_text is needed before the job dashboard (#306) can be merged.
+5. Development: finish T-PRD-004 part 2 (branch wip/t-prd-004-b), so that the pipeline calls story_signals, subject_detection, upload_checks, costs and the research report (coordination/mission-2026-12-25/HANDOFF.md).
+6. Decide Q11 (transcription engine) so M-MED-02 can be finished; it unblocks real-input work for Creator DNA and Creative Director.
+7. Lukas decides whether to approve the milestone weights (weights_status) and who owns the UNRESOLVED packages.
+8. Lukas to confirm, in ChatGPT, that the weekly "Phase 6 Readiness Check" automation can read the repository (public since 2026-11-17) and to report the result of its first completed run; until then its successful access is NOT VERIFIED.
+9. Deferred from wave w01 (waves/w01-acquisition-providers-review/DEFERRED.md): Research providers (M-RSR-02, offline and transport-injected) to be scheduled in a future wave after PR #32 lands or is withdrawn, and the Creator review workflow (M-DNA-03) after PR #34 lands or is withdrawn; Q30 and Q39 (review workflow shape, how the creator is identified) remain decisions for Lukas.
+10. Lukas: decide whether Resolve renders may be written into CreatorStudio\Projects (bridge output allowlist; currently only the Movies folder). Needed before long-form renders inside project folders.
 
 ## Where things live
 

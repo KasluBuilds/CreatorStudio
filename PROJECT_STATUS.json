@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated": "2026-12-24",
+  "updated": "2026-12-25",
   "repository": "https://github.com/KasluBuilds/CreatorStudio",
   "authority": "Authoritative for current milestone status and progress. Design and decisions stay authoritative in AI_Creator_Studio_Documentation/. Scoring rules: orchestrator/governance/status.py and PROJECT_OPERATING_PROTOCOL.md section 9.",
   "weights_status": "PROPOSED",
@@ -30,6 +30,8 @@
     "Lukas: a first controlled test on a real recording of 2 to 3 minutes (AI_Creator_Studio_Documentation/REAL_FOOTAGE_TEST.md); the pipeline is on main and has only seen generated media.",
     "Lukas: start the in-app Resolve bridge once (AI_Creator_Studio_Documentation/RESOLVE_LIVE_TEST.md) so that production and timeline_assembly can be tested live on a disposable project; this is the next step towards M-LFE-03.",
     "Lukas reviews the milestone weights, the proposed finer scale of progress (coordination/mission-2026-12-24b/PROGRESS_REVIEW.md) and the package owners.",
+    "Lukas names an owner for creator_state. A short retry in creator_state.util.atomic_write_text is needed before the job dashboard (#306) can be merged.",
+    "Development: finish T-PRD-004 part 2 (branch wip/t-prd-004-b), so that the pipeline calls story_signals, subject_detection, upload_checks, costs and the research report (coordination/mission-2026-12-25/HANDOFF.md).",
     "Decide Q11 (transcription engine) so M-MED-02 can be finished; it unblocks real-input work for Creator DNA and Creative Director.",
     "Lukas decides whether to approve the milestone weights (weights_status) and who owns the UNRESOLVED packages.",
     "Lukas to confirm, in ChatGPT, that the weekly \"Phase 6 Readiness Check\" automation can read the repository (public since 2026-11-17) and to report the result of its first completed run; until then its successful access is NOT VERIFIED.",
@@ -327,6 +329,16 @@
       "command": "cd orchestrator && python -B -I -m unittest discover -s tests -p <file>, once for each of the 70 test files, four at a time",
       "result": "70 files, 4370 tests, 5 skipped, 0 failing, 728 s",
       "commit": "1b98ef17c2c5ee72ddba5773a51753daa12ca642"
+    },
+    "E-OVN-UNIT-2026-12-25": {
+      "id": "E-OVN-UNIT-2026-12-25",
+      "type": "test_run",
+      "date": "2026-12-25",
+      "summary": "Full suite on the final code of the overnight mission (generated media and made-up data; no real footage, no live Resolve, no live worker)",
+      "ref": "orchestrator/tests",
+      "command": "cd orchestrator && python -B -I -m unittest discover -s tests -p <file>, once for each of the 77 test files, four at a time",
+      "result": "77 files, 4603 tests, 6 skipped, 0 failing, 608 s; run on a merge of the same branches whose files are identical to the named commit",
+      "commit": "19a881a38774ca1f3466d5205b3654a8913e51f5"
     }
   },
   "milestones": [
@@ -488,7 +500,7 @@
       "weight_rationale": "Mid-sized, mostly deterministic code; gate for all media work.",
       "implementation": {
         "state": "IMPLEMENTED",
-        "summary": "Ingestion, inventory, verification and proxy operations implemented with CLI."
+        "summary": "Ingestion, inventory, verification and proxy operations implemented with CLI. A check of incoming files before ingestion (`upload_checks`) exists."
       },
       "verification": {
         "state": "IN_PROGRESS",
@@ -745,7 +757,7 @@
       "weight_rationale": "Real-world integration work with external services, cost and reliability risks.",
       "implementation": {
         "state": "IN_PROGRESS",
-        "summary": "Encyclopaedia and scholarly providers without keys (`research_providers`) and reading of the found pages with quotes, reading problems and differences (`source_reading`), used by the pipeline. NOT done: general web search, trend providers, PDFs, confirming a claim (nobody has checked the quotes)."
+        "summary": "Encyclopaedia and scholarly providers without keys, news, and an optional general search (`research_providers`); reading of found pages and PDFs with quotes, reading problems, differences and a report (`source_reading`), used by the pipeline in its earlier form; measured interest signals (`trends`), not called by the pipeline yet. NOT done: a general search service (Lukas chooses one), confirming a claim (nobody has checked the quotes)."
       },
       "verification": {
         "state": "IN_PROGRESS",
@@ -753,7 +765,8 @@
         "summary": "Offline tests with an injected transport, plus a few live searches and page readings on neutral topics observed on 2026-12-24.",
         "evidence": [
           "E-MIS-UNIT-2026-12-24",
-          "E-PRD-UNIT-2026-12-24"
+          "E-PRD-UNIT-2026-12-24",
+          "E-OVN-UNIT-2026-12-25"
         ]
       },
       "depends_on": [
@@ -856,7 +869,7 @@
       "weight_rationale": "Integration and review work that depends on real transcripts.",
       "implementation": {
         "state": "IN_PROGRESS",
-        "summary": "The pipeline feeds transcripts and a research packet to the creative director, which can also read a Creator DNA store. NOT done: any real transcript, Creator DNA learned from recordings, a review of story briefs with Lukas."
+        "summary": "The pipeline feeds transcripts and a research packet to the creative director, which can also read a Creator DNA store. NOT done: any real transcript, Creator DNA learned from recordings, a review of story briefs with Lukas. `story_signals` (explained signals, questions about differing takes) exists but the pipeline does not call it yet."
       },
       "verification": {
         "state": "IN_PROGRESS",
@@ -864,7 +877,8 @@
         "summary": "Synthetic transcripts only.",
         "evidence": [
           "E-PRD-E2E-2026-12-24",
-          "E-PRD-UNIT-2026-12-24"
+          "E-PRD-UNIT-2026-12-24",
+          "E-OVN-UNIT-2026-12-25"
         ]
       },
       "depends_on": [
@@ -946,7 +960,8 @@
         "summary": "Only against a stand-in for Resolve and on generated media.",
         "evidence": [
           "E-PRD-E2E-2026-12-24",
-          "E-PRD-UNIT-2026-12-24"
+          "E-PRD-UNIT-2026-12-24",
+          "E-OVN-UNIT-2026-12-25"
         ]
       },
       "depends_on": [
@@ -974,7 +989,8 @@
         "summary": "End-to-end runs with real ffmpeg on generated media; nothing on real footage.",
         "evidence": [
           "E-PRD-E2E-2026-12-24",
-          "E-PRD-UNIT-2026-12-24"
+          "E-PRD-UNIT-2026-12-24",
+          "E-OVN-UNIT-2026-12-25"
         ]
       },
       "depends_on": [
@@ -993,7 +1009,7 @@
       "weight_rationale": "A second full deliverable with its own constraints, built on the long-form pipeline.",
       "implementation": {
         "state": "IN_PROGRESS",
-        "summary": "Vertical shorts with hook, payoff and context checks, captions, safe areas, an estimated subject position for a still camera, and an automatic check of each rendered short, inside the pipeline. NOT done: recognising people, Resolve, platform upload checks, real material."
+        "summary": "Vertical shorts with hook, payoff and context checks, captions, safe areas, an estimated subject position for a still camera, and an automatic check of each rendered short, inside the pipeline. NOT done: recognising people, Resolve, platform upload checks, real material. Since 2026-12-25 `subject_detection` (people found and followed, nobody identified) and platform checks (`upload_checks`) exist as separate packages; the pipeline does not call them yet."
       },
       "verification": {
         "state": "IN_PROGRESS",
@@ -1002,7 +1018,8 @@
         "evidence": [
           "E-MIS-UNIT-2026-12-24",
           "E-PRD-E2E-2026-12-24",
-          "E-PRD-UNIT-2026-12-24"
+          "E-PRD-UNIT-2026-12-24",
+          "E-OVN-UNIT-2026-12-25"
         ]
       },
       "depends_on": [
@@ -1021,7 +1038,7 @@
       "weight_rationale": "Important for reliability but incremental on top of working pipelines.",
       "implementation": {
         "state": "IN_PROGRESS",
-        "summary": "Started: one command resumes after a crash, reopens stages when settings change, sets old deliverables aside and asks a clear question when a person is needed. NOT done: rollback of Resolve projects and media, job dashboard, cost measurement, Resolve regression runs, repeated full productions."
+        "summary": "Started: one command resumes after a crash, reopens stages when settings change, sets old deliverables aside and asks a clear question when a person is needed. NOT done: rollback of Resolve projects and media, job dashboard, cost measurement, Resolve regression runs, repeated full productions. Since 2026-12-25: a run lock that frees itself after a crash, a matrix of generated recordings, and a cost ledger (`costs`, not called by the pipeline yet). The job dashboard is built but not merged (#306)."
       },
       "verification": {
         "state": "IN_PROGRESS",
@@ -1029,7 +1046,8 @@
         "summary": "Interruptions and changed settings tested on generated media.",
         "evidence": [
           "E-PRD-E2E-2026-12-24",
-          "E-PRD-UNIT-2026-12-24"
+          "E-PRD-UNIT-2026-12-24",
+          "E-OVN-UNIT-2026-12-25"
         ]
       },
       "depends_on": [

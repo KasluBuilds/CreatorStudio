@@ -5,6 +5,17 @@ project's earlier history are in `AI_Creator_Studio_Documentation/DECISIONS_AND_
 before `51fcd85`, so nothing earlier is listed here and nothing is reconstructed. Every merged task adds an entry (see `PROJECT_OPERATING_PROTOCOL.md`).
 
 
+## 2026-12-25 — overnight mission: checks, research, preferences, key moments, people, costs (`T-OVN-001` and tasks)
+
+- `production`, `quality_control` (#299, `T-PRD-004` part 1): the run lock frees itself after a crash, the speed of speech is measured from what was said, ten kinds of generated recordings are tested end to end.
+- New packages, **not called by the pipeline yet**: `upload_checks` (#298), `costs` (#304), `story_signals` (#300), `subject_detection` (#303), `trends` (#302).
+- `research_providers` and `source_reading` (#297): news, optional general search, PDFs, a readable report. `creator_preferences` (#301): a profile with confidence and conflicts; confirm, reject, limit.
+- `dev_supervisor` (#296, #305): the test runner keeps the reason of a failure; `trial` runs the worker cycle on a copy of the repository (**simulated** workers, reviewer and GitHub); unreachable
+  providers and unusable answers are told apart from errors of a worker.
+- Not merged: the job dashboard (#306), because reading the state file can disturb a running production on Windows; part 2 of `T-PRD-004`, which connects the new packages.
+- 4603 tests in 77 files without a failure (6 skipped), 608 s, among them 21 end-to-end tests with real ffmpeg. Evidence: `E-OVN-UNIT-2026-12-25`.
+- No milestone changed its state, so recorded progress stays at 67.1 % and 26.4 %. Generated media and made-up data only; nothing is VERIFIED.
+
 ## 2026-12-24 — continuation mission: the pipeline is on `main` (`T-PRD-001` and lanes)
 
 - `production` (#285, #286): one command from a folder of footage to a checked long-form file and shorts, with resuming, questions to a person and a report. `quality_control` (#266). Both tested with real ffmpeg on generated media.
