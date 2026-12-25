@@ -3,6 +3,7 @@ here; tests/test_production_e2e.py runs the real ones on generated media."""
 import dataclasses
 import io
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -144,6 +145,25 @@ class RunTests(RunnerCase):
         self.behaviour["ingest"] = second
         self.assertEqual(run(self.project).status, "completed")
         self.assertFalse((self.project.dir / runner.RUN_LOCK).exists())
+
+    def test_a_killed_run_leaves_no_lock_that_a_person_must_delete(self):
+        code = ("import sys, time; from pathlib import Path; sys.path.insert(0, sys.argv[1])\n"
+                "from production.lock import RunLock\n"
+                "with RunLock(Path(sys.argv[2])):\n    print('held', flush=True); time.sleep(60)")
+        lock = self.project.dir / runner.RUN_LOCK
+        other = subprocess.Popen([sys.executable, "-B", "-c", code, str(Path(__file__).resolve().parents[1]), str(lock)], stdout=subprocess.PIPE)
+        try:
+            self.assertEqual(other.stdout.readline().strip(), b"held")
+            self.assertEqual(run(self.project).code, "ALREADY_RUNNING")
+            self.assertIn(f"pid={other.pid} ", lock.read_text())            # others can read who holds it
+        finally:
+            other.kill()
+            other.wait()
+            other.stdout.close()
+        self.assertTrue(lock.exists())
+        self.assertEqual(run(self.project).status, "completed")
+        self.assertFalse(lock.exists())
+        self.assertIn("production.after_crash", self.project.log.jsonl.read_text(encoding="utf-8"))
 
     def test_broken_state_and_settings_stop_before_any_stage(self):
         (self.project.dir / config.FILE_NAME).write_text('{"backand": "local"}', encoding="utf-8")

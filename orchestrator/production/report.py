@@ -48,10 +48,10 @@ def _edit_lines(ctx: Context, state: dict) -> list[str]:
                 continue
             if r["speaker"] == "creator" and sum(max(0, min(b, y) - max(a, x)) for x, y in used.get(sid, ())) < 0.5 * (b - a):
                 unused.append(f"- \"{r['text']}\"{where({'source_id': sid, 'source_in': a, 'source_out': b})}")
-    if unused:
-        out += ["", "Said by the creator, but not in the video:", ""] + unused
     if any(x["action"] == "estimated" for x in d["decisions"]):
         out.append("- Caption times inside a line are estimated from the text length: the transcript has no word times")
+    if unused:
+        out += ["", "Said by the creator, but not in the video:", ""] + unused
     if d["suggestions"]:
         out += ["", "Not done, only suggested:", ""] + [f"- {x['reason']}{where(x)}" for x in d["suggestions"]]
     return out
