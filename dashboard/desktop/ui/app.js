@@ -16,6 +16,7 @@
     const r = { view: parts[0] || 'overview', milestone: q.get('m') || null };
     if (r.view === 'agent') r.agent = parts[1] || null;
     if (r.view === 'gate') r.gate = parts[1] || null;
+    if (r.view === 'jobs') r.job = q.get('job');
     return r;
   }
 
@@ -89,7 +90,7 @@
 
   function tabs() {
     const m = state.model && state.model.ok ? state.model : null;
-    const items = [['overview', 'Overview', '#/overview'], ['orbit', 'Orbit', '#/orbit']];
+    const items = [['overview', 'Overview', '#/overview'], ['orbit', 'Orbit', '#/orbit'], ['jobs', 'Productions', '#/jobs']];
     if (m) {
       for (const a of m.agents) items.push([`agent:${a.id}`, a.name, `#/agent/${a.id}`, a.active]);
       items.push(['roadmap', 'Global roadmap', '#/roadmap'], ['progress', 'Progress figure', '#/progress']);
@@ -103,6 +104,7 @@
   function body() {
     const m = state.model;
     if (route.view === 'orbit') return h('main', { id: 'view', 'data-view': 'orbit' }, D.views.renderOrbit(state.orbit));
+    if (route.view === 'jobs') return h('main', { id: 'view', 'data-view': 'jobs' }, D.views.renderJobs(state.jobs, route.job));
     if (!m) return h('main', { class: 'empty' }, h('h1', null, 'Waiting for data'), h('p', null, state.refreshing ? 'Fetching the canonical records from GitHub…' : 'No data has been loaded yet. Check your internet connection and press Refresh.'));
     if (!m.ok) return h('main', { class: 'empty' }, h('h1', null, 'The data cannot be shown'), h('p', null, m.problems.join(' ')));
     let view;
@@ -140,8 +142,8 @@
 
   function setState(s) { state = s; render(); }
 
-  // Ages on the Orbit view are recomputed from the snapshot's own timestamps, so re-read it every 30 s while it is open.
-  setInterval(async () => { if (route.view === 'orbit' && window.dashboard) setState(await window.dashboard.getState()); }, 30000);
+  // Ages on the Orbit and Productions views are recomputed from the snapshot's own timestamps, so re-read it every 30 s while one is open.
+  setInterval(async () => { if ((route.view === 'orbit' || route.view === 'jobs') && window.dashboard) setState(await window.dashboard.getState()); }, 30000);
   window.addEventListener('hashchange', render);
   window.addEventListener('DOMContentLoaded', async () => {
     els.root = document.getElementById('root');
