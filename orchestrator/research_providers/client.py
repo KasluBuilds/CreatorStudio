@@ -18,7 +18,7 @@ import time
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Mapping, Optional, Protocol
+from typing import Any, Callable, Iterable, Mapping, Optional, Protocol
 from urllib.parse import urljoin, urlsplit
 
 USER_AGENT = "CreatorStudio-research/0.1"      # generic on purpose: no e-mail, no person, no project
@@ -30,7 +30,8 @@ MAX_ATTEMPTS = 3               # first try plus two retries, for 429 and 503 onl
 MAX_WAIT_S = 30.0              # a longer pause requested by a host ends the request instead of blocking the run
 MAX_REDIRECTS = 2
 MIN_INTERVAL_S = 1.0
-HOST_INTERVAL_S = {"export.arxiv.org": 3.0}    # arXiv asks API users for one request every three seconds
+HOST_INTERVAL_S = {"export.arxiv.org": 3.0,    # arXiv asks API users for one request every three seconds
+                   "api.gdeltproject.org": 5.0}   # GDELT: one every five seconds
 _REDIRECTS = frozenset({301, 302, 303, 307, 308})
 
 
@@ -82,8 +83,8 @@ class UrllibTransport:
             return Response(resp.status, {k.lower(): v for k, v in resp.headers.items()}, b"".join(chunks))
 
 
-def check_url(url: str) -> str:
-    """https on the default port, an exactly allow-listed host, no credentials. Returns the host."""
+def check_url(url: str, hosts: frozenset[str] = ALLOWED_HOSTS) -> str:
+    """https on the default port, a host that is exactly in `hosts`, no credentials. Returns the host."""
     try:
         p = urlsplit(url)
         host, port = (p.hostname or "").lower(), p.port
@@ -91,7 +92,7 @@ def check_url(url: str) -> str:
         raise FetchError("URL_NOT_ALLOWED", "address cannot be parsed") from None
     if p.scheme != "https" or p.username is not None or p.password is not None or port not in (None, 443):
         raise FetchError("URL_NOT_ALLOWED", "only plain https addresses are fetched")
-    if host not in ALLOWED_HOSTS:
+    if host not in hosts:
         raise FetchError("HOST_NOT_ALLOWED", "host is not on the allowlist")
     return host
 
@@ -140,11 +141,14 @@ class Fetched:
 
 
 class Client:
-    """One run's https session: limits, pauses and counters live as long as this object."""
+    """One run's https session: limits, pauses and counters live as long as this object. `extra_hosts`: exact host names
+    of providers that are not used by default."""
 
     def __init__(self, transport: Transport, *, cache: Optional[ResponseCache] = None, max_requests: int = 25,
                  max_seconds: float = 180.0, clock: Callable[[], float] = time.monotonic,
-                 sleep: Optional[Callable[[float], None]] = None, wall: Callable[[], float] = time.time) -> None:
+                 sleep: Optional[Callable[[float], None]] = None, wall: Callable[[], float] = time.time,
+                 extra_hosts: Iterable[str] = ()) -> None:
+        self._hosts = ALLOWED_HOSTS | frozenset(extra_hosts)
         self._transport, self._cache, self._max_requests = transport, cache, max_requests
         self._clock, self._sleep, self._wall = clock, sleep or time.sleep, wall
         self._deadline = clock() + max_seconds
@@ -156,7 +160,7 @@ class Client:
 
     def fetch(self, url: str, parse: Callable[[bytes], Any], *, accept: str) -> Fetched:
         """GET and parse. Only a body that `parse` accepted is cached, so an error page is never kept."""
-        check_url(url)
+        check_url(url, self._hosts)
         hit = self._cache.get(url, self._wall()) if self._cache else None
         if hit:
             try:
@@ -177,7 +181,7 @@ class Client:
     def _get(self, url: str, accept: str) -> bytes:
         attempts = redirects = 0
         while True:
-            host = check_url(url)
+            host = check_url(url, self._hosts)
             timeout = self._wait_for_turn(host)
             self.requests += 1
             resp = self._send(url, accept, timeout)
@@ -192,7 +196,7 @@ class Client:
                 url = _redirect_target(url, resp.headers.get("location"), host)
             elif resp.status in (429, 503):
                 attempts += 1
-                wait = self._retry_after(resp.headers.get("retry-after"))
+                wait = retry_after(resp.headers.get("retry-after"), self._wall())
                 self._not_before[host] = self._clock() + max(pause, 2.0 ** attempts if wait is None else wait)
                 if attempts >= MAX_ATTEMPTS:
                     raise FetchError("RATE_LIMITED" if resp.status == 429 else "UNAVAILABLE",
@@ -230,21 +234,22 @@ class Client:
             raise FetchError("NETWORK_ERROR", "transport returned an invalid response")
         return resp
 
-    def _retry_after(self, value: Optional[str]) -> Optional[float]:
-        """Seconds from a Retry-After header (a number or an HTTP date), or None when absent or unreadable."""
-        text = (value or "").strip()
-        if text.isascii() and text.isdigit():
-            return float(text[:9])
-        try:
-            return max(0.0, email.utils.parsedate_to_datetime(text).timestamp() - self._wall())
-        except (ValueError, TypeError, OverflowError, OSError):
-            return None
+
+def retry_after(value: Optional[str], now: float) -> Optional[float]:
+    """Seconds from a Retry-After header (a number or an HTTP date), or None when absent or unreadable."""
+    text = (value or "").strip()
+    if text.isascii() and text.isdigit():
+        return float(text[:9])
+    try:
+        return max(0.0, email.utils.parsedate_to_datetime(text).timestamp() - now)
+    except (ValueError, TypeError, OverflowError, OSError):
+        return None
 
 
 def _redirect_target(url: str, location: Optional[str], host: str) -> str:
     try:
         target = urljoin(url, location or "")
-        if location and check_url(target) == host:
+        if location and check_url(target, frozenset({host})) == host:
             return target
     except (FetchError, ValueError):
         pass

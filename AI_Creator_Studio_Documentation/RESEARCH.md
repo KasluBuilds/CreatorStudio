@@ -1,6 +1,6 @@
 # Research Agent — Topics, Trends, Evidence and References
 
-**Status:** Separate Research service is DECIDED; detailed workflows are PROPOSED. An offline library foundation (`orchestrator/research/`: provider abstraction, source scoring, claim status, briefs) is implemented and unit-tested on synthetic data; it has no live providers and is not wired into the pipeline (M-RSR-01 in `PROJECT_STATUS.json`).
+**Status:** Separate Research service is DECIDED; detailed workflows are PROPOSED. Implemented and unit-tested on synthetic data, with small live runs observed: `orchestrator/research/` (source scoring, claim status, briefs), `research_providers` (finds sources) and `source_reading` (opens them, takes exact quotes, writes the research report). `production` uses the last two in its research stage. Nothing here verifies a fact: a person does. Status of record: `PROJECT_STATUS.json`.
 
 ## 1. Mission
 
@@ -60,9 +60,19 @@ Research should not force the creator into a trend or manufacture an opinion. Pr
 - Visual research brief for Asset Agent.
 - Source list with citations and dates.
 
+What exists today (details in the package READMEs):
+
+| Output | State |
+|---|---|
+| Source list with citations and dates | `source_reading.build_report`: `report.json` and `report.md` |
+| Fact-check packet | quotes marked `unverified`, differences between sources, open questions, and a list of what a person must check |
+| Topic opportunity brief, reference-video analysis, editing note, visual brief | not part of these packages |
+
+Sources in use, all free and without a key: Wikipedia (hr, en), Crossref, Europe PMC, arXiv; on request GDELT (news), Hacker News (discussions, leads only) and a SearXNG web search whose address the user sets. PDFs are read when the optional module `pymupdf` is installed.
+
 ## 8. Open implementation questions
 
-- Which sources/APIs are available and permitted?
+- Which further sources/APIs are available and permitted?
 - How often should trends be scanned?
 - How should the system score topic relevance versus trend popularity?
 - How should Croatian-language sources and English-language source adaptation be balanced?
