@@ -146,6 +146,11 @@ class RunTests(RunnerCase):
         self.assertEqual(run(self.project).status, "completed")
         self.assertFalse((self.project.dir / runner.RUN_LOCK).exists())
 
+    def test_a_lock_file_that_cannot_be_opened_is_a_message_not_a_crash(self):
+        with mock.patch("production.lock.os.open", side_effect=PermissionError(13, "Permission denied")), mock.patch("production.lock.time.sleep"):
+            res = run(self.project)
+        self.assertEqual((res.status, res.code), ("needs_input", "PROJECT_NOT_WRITABLE"))
+
     def test_a_killed_run_leaves_no_lock_that_a_person_must_delete(self):
         code = ("import sys, time; from pathlib import Path; sys.path.insert(0, sys.argv[1])\n"
                 "from production.lock import RunLock\n"

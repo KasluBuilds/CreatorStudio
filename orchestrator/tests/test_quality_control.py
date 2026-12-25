@@ -238,11 +238,15 @@ class OfflineTests(unittest.TestCase):
         self.assertTrue(rep.check("captions_quote_transcript").required)
 
     def test_words_spoken_fast_may_be_shown_as_fast(self):
-        def codes(*captions):
-            return sorted(i.code for i in self.qc(plan_of(captions=captions)).issues if i.check_id == "caption_timing")
+        def codes(*captions, said=None):
+            heard = {"S1": [{"start_frame": 0, "end_frame": 50, "text": said or captions[0].text}]}
+            return sorted(i.code for i in self.qc(plan_of(captions=captions), transcript=heard).issues if i.check_id == "caption_timing")
         self.assertEqual(codes(cap("c1", 0, 50, "a" * 56)), ["CAPTION_FAST"])                # 28 letters a second, the whole time it is heard
         self.assertEqual(codes(cap("c1", 0, 50, "a" * 80)), ["CAPTION_UNREADABLE"])          # nobody talks that fast
         self.assertEqual(codes(cap("c1", 0, 25, "a" * 28)), ["CAPTION_UNREADABLE"])          # there was time to show it longer
+        line = "abcdefgh ijklmnop qrstuvwx y"                                                 # 28 letters in 2 s, shown twice for 1 s each
+        self.assertEqual(codes(cap("c1", 0, 25, line), cap("c2", 25, 25, line)), ["CAPTION_UNREADABLE"] * 2)
+        self.assertEqual(codes(cap("c1", 0, 25, line), cap("c2", 25, 25, line + "z"), said=line), ["CAPTION_UNREADABLE"] * 2)
 
     def test_caption_is_shown_with_its_words(self):
         def codes(*captions, plan=None):

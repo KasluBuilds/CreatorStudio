@@ -16,7 +16,7 @@ from . import changes, stages
 from .config import load as load_config
 from .context import Context, Services, StageResult
 from .errors import ConfigError, NeedsInput, StageFailed
-from .lock import AlreadyRunning, RunLock
+from .lock import AlreadyRunning, LockUnavailable, RunLock
 
 RUN_LOCK = ".production.lock"
 
@@ -79,6 +79,8 @@ def run(project: Project, *, services: Services | None = None, until: str | None
     except AlreadyRunning:
         return RunResult("needs_input", None, "ALREADY_RUNNING", "another production run is working on this project",
                          "wait until it is finished, or stop it in its own window")
+    except LockUnavailable as exc:
+        return RunResult("needs_input", None, "PROJECT_NOT_WRITABLE", str(exc), "make the project folder writable, then run again")
 
 
 def _run(project: Project, services: Services, until: str | None) -> RunResult:

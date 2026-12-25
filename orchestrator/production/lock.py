@@ -3,6 +3,7 @@ so nobody has to delete a file after a crash. The file itself only says who hold
 from __future__ import annotations
 
 import os
+import time
 from pathlib import Path
 
 from creator_state import util
@@ -12,6 +13,21 @@ _AT = 1 << 20           # the locked byte lies far behind the text, so that othe
 
 class AlreadyRunning(Exception):
     pass
+
+
+class LockUnavailable(Exception):
+    """The lock file cannot be opened: no permission in the project folder, or the file is write-protected."""
+
+
+def _open(path: Path) -> int:
+    """On Windows opening is refused for a moment while another run removes the file."""
+    for wait in (0.02, 0.05, 0.1, 0.2, 0.4, None):
+        try:
+            return os.open(path, os.O_CREAT | os.O_RDWR | getattr(os, "O_BINARY", 0))
+        except PermissionError as exc:
+            if wait is None:
+                raise LockUnavailable(f"{path.name} cannot be written in the project folder: {exc.strerror}") from exc
+            time.sleep(wait)
 
 
 def _take(fd: int) -> bool:
@@ -37,7 +53,7 @@ class RunLock:
     def __enter__(self) -> "RunLock":
         while True:
             left = self.path.exists()
-            fd = os.open(self.path, os.O_CREAT | os.O_RDWR | getattr(os, "O_BINARY", 0))
+            fd = _open(self.path)
             if not _take(fd):
                 os.close(fd)
                 raise AlreadyRunning(str(self.path.name))

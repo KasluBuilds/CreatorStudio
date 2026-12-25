@@ -124,6 +124,9 @@ class Matrix(unittest.TestCase):
         clip(self.footage / "a.mp4", rate="60", size="640x360", sound=44100, rotate=90)
         plan, made, _ = self.finish({"a.mp4": LINES}, shorts=True)
         self.assertEqual((made["video"]["width"], made["video"]["height"], made["video"]["avg_frame_rate"]), (360, 640, "60/1"))
+        # This clip has no line that can open a short: the ideas are turned down and the film is delivered all the same.
+        self.assertEqual(self.project.load_state()["stages"]["short_form"]["status"], "completed")
+        self.assertFalse(list((self.project.dir / "short_form").rglob("*.mp4")))
 
     def test_two_cameras_of_different_kind(self):
         clip(self.footage / "camera/a.mp4", rate="25", size="640x360")
@@ -131,6 +134,7 @@ class Matrix(unittest.TestCase):
         clip(self.footage / "phone/b.mp4", other, seconds=8, rate="30", size="480x480", sound=44100, channels=1)
         plan, _, _ = self.finish({"camera/a.mp4": LINES, "phone/b.mp4": other})
         self.assertEqual(len(plan["sources"]), 2)
+        self.assertEqual(len({x["source_id"] for x in plan["segments"] if x["purpose"] == "dialogue"}), 2)
 
     # -------------------------------------------------------------------------------------------------------------- speech
     def test_one_long_pause_and_silence_at_both_ends(self):
@@ -195,6 +199,7 @@ class Matrix(unittest.TestCase):
         while p.poll() is None and self.project.load_state()["stages"]["review_iteration"]["status"] != "in_progress":
             self.assertLess(time.monotonic(), deadline)
             time.sleep(0.05)
+        self.assertIsNone(p.poll(), "the run ended by itself: nothing was killed")
         p.kill()
         p.wait()
         self.assertNotEqual(self.project.load_state()["stages"]["long_form_delivery"]["status"], "completed")

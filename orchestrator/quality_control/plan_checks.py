@@ -101,7 +101,13 @@ def _spoken_cps(ctx: Context, c) -> float:
     whole = replace(c, transcript_ref=replace(ref, start_frame=min(x.transcript_ref.start_frame for x in group),
                                               end_frame=max(x.transcript_ref.end_frame for x in group)))
     heard = sum(b - a for a, b in _heard(ctx, whole)) / float(ctx.map.rate)
-    return sum(len(" ".join(x.text.split())) for x in group) / heard if heard else 0.0
+    # What was said, not what is shown: a text shown twice was spoken once, and more letters than the transcript has were never spoken.
+    letters = sum(map(len, {" ".join(x.text.split()) for x in group}))
+    if ctx.transcript and ref.source_id in ctx.transcript:
+        a, b = whole.transcript_ref.start_frame, whole.transcript_ref.end_frame
+        letters = min(letters, len(" ".join(" ".join(e["text"].split()) for e in ctx.transcript[ref.source_id]
+                                            if e["start_frame"] < b and a < e["end_frame"])))
+    return letters / heard if heard else 0.0
 
 
 def caption_timing(ctx: Context) -> Outcome:
