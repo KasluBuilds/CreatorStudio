@@ -67,13 +67,18 @@ def build(choice: Mapping, folder: str | os.PathLike, *, transport=None, web: We
         raise PackageError("OTHER_CHOICE", f"{folder} was begun for another choice; use a new folder")
     _write(folder / "choice.json", choice)
     work = folder / "research"
-    found = _stored(work / "search.json") or _search(choice, work, transport, budget, also, forms)
+    found = _stored(work / "search.json")
+    if not found or found["report"]["status"] == "failed":
+        found = _search(choice, work, transport, budget, also, forms)
     _write(work / "search.json", found)
     reading = _stored(work / "reading.json")
     if reading is None:
-        got = read_sources(_to_open(choice["topic"], found["report"], choice["questions"]), choice["questions"], folder / PAGES, topic=choice["topic"]["title"], web=web, limit=limit, today=now.date())
+        got = read_sources(_to_open(choice["topic"], found["report"], choice["questions"]), choice["questions"],
+                           folder / PAGES, topic=choice["topic"]["title"], web=web, limit=limit, today=now.date())
         reading = got.to_dict()
-        packet = reading_packet(got, audience=choice["audience"], language=language, today=now.date()) if got.statements else found["packet"]
+        packet = found["packet"]
+        if got.statements:
+            packet = reading_packet(got, audience=choice["audience"], language=language, today=now.date())
         if packet:                                       # none when neither the search nor the reading gave anything
             _write(work / "research_packet.json", packet)
         _write(work / "reading.json", reading)
@@ -86,11 +91,13 @@ def _search(choice: Mapping, work: Path, transport, budget: Budget, also: Sequen
     title, words = choice["topic"]["title"], " ".join(map(str, choice["topic"].get("words") or []))
     forms = [*forms, *([words] if words and len(title.split()) > LONG_TITLE else [])]
     try:
-        packet, report = build_packet(title, questions=choice["questions"], transport=transport, audience=choice["audience"], cache_dir=work / "cache", also=also, forms=forms, budget=budget)
+        packet, report = build_packet(title, questions=choice["questions"], transport=transport, audience=choice["audience"],
+                                      cache_dir=work / "cache", also=also, forms=forms, budget=budget)
     except InputRejected as exc:                         # a title that may not be sent: the topic's own addresses are still there
         if exc.code not in ("QUERY_PRIVATE", "QUERY_EMPTY"):
             raise PackageError(exc.code, str(exc)) from exc
-        return {"packet": None, "report": {"status": "failed", "topic": title, "sources": [], "searches": [], "searches_planned": None, "budget_exhausted": False, "queries": [],
+        return {"packet": None, "report": {"status": "failed", "topic": title, "sources": [], "searches": [], "searches_planned": None,
+                                           "budget_exhausted": False, "queries": [],
                                            "failures": [{"provider": "", "error": exc.code, "message": "the title was not sent to any source"}]}}
     return {"packet": packet, "report": report.to_dict()}
 
@@ -101,10 +108,13 @@ def _to_open(topic: Mapping, report: Mapping, questions: Sequence[str]) -> list[
     for x in sorted(topic["items"], key=lambda x: bool(x.get("copy_of"))):
         if not isinstance(x.get("url"), str) or not x["url"]:
             continue
-        own.append({"url": x["url"], "title": str(x.get("title") or ""), "publisher": str(x.get("publisher") or ""), "published": str(x.get("published") or "")[:10] or None,
-                    "lead_only": source_kind(x["url"])[0] == SOCIAL, "found_by": [{"provider": str(x.get("source") or "topic_radar"), "channel": "topic", "words": topic["title"]}]})
+        own.append({"url": x["url"], "title": str(x.get("title") or ""), "publisher": str(x.get("publisher") or ""), 
+                    "published": str(x.get("published") or "")[:10] or None,
+                    "lead_only": source_kind(x["url"])[0] == SOCIAL,
+                    "found_by": [{"provider": str(x.get("source") or "topic_radar"), "channel": "topic", "words": topic["title"]}]})
     wanted, seen, turns = stems(" ".join([topic["title"], *questions])), {}, []
-    for x in report["sources"]:                          # words of the title count, and a site that had its turn steps back: five pages of one site are one voice
+    # words of the title count, and a site that had its turn steps back: five pages of one site are one voice
+    for x in report["sources"]:
         parts = urlsplit(x["url"])
         host = parts.path.split("/")[1] if parts.hostname == "doi.org" else site(x["url"])          # the number before the slash is the publisher's
         turns.append((2 * seen.get(host, 0) - len(wanted & stems(x["title"])), x))

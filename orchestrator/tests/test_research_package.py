@@ -244,6 +244,13 @@ class SourceTests(Case):
         p = self.make({A: page})
         self.assertLessEqual({"chemicals", "food"}, {x["rule"] for x in p["risks"]})
 
+    def test_nobody_is_told_to_try_a_dangerous_value(self):
+        p = self.make({A: html("Substrates that are used at home can be cleaned with 5 g of bleach.")})
+        self.assertTrue(p["claims"])
+        self.assertNotIn("test", {x["rule"] for x in p["directions"]})
+        p = self.make({A: html("Substrates that are used at home weigh 500 g in a small bag.")}, folder=self.dir.with_name("second"))
+        self.assertIn("test", {x["rule"] for x in p["directions"]})
+
 
     def test_a_question_for_a_temperature_needs_a_quote_that_states_one(self):
         vague = "Fruiting of these mushrooms depends on temperature and on light."
@@ -296,6 +303,10 @@ class CheckTests(Case):
         self.assertIn("QUOTE_NOT_FOUND", self.changed(p, lambda x: claim(x).update(text="Straw is the best of all substrates.")))
         self.assertIn("SOURCE_NOT_READ", self.changed(p, lambda x: claim(x).update(url="https://other.example/")))
         self.assertIn("SOURCE_DIFFERS", self.changed(p, lambda x: claim(x).update(published="2026-12-24")))
+        def later(x):
+            for part in (x["sources"][0], *(c for c in x["claims"] if c["source"] == x["sources"][0]["id"])):
+                part["published"] = "2026-12-24"
+        self.assertIn("SOURCE_DIFFERS", self.changed(p, later))
         self.assertIn("CLAIM_NOT_QUOTED", self.changed(p, lambda x: claim(x).update(type="analysis")))
         self.assertIn("SOURCE_UPGRADED", self.changed(p, lambda x: x["source_groups"]["primary"].append(x["sources"][0]["id"])))
 

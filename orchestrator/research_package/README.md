@@ -13,7 +13,8 @@ python -B -m research_package check FOLDER
 python -B -m research_package paraphrase FOLDER --claim s-1a2b... --text "..." --by human:Ana
 ```
 
-Exit codes: 0 usable, 1 no quote was found or `check` found problems, 2 bad input or nothing was made. A finished package is never replaced.
+Exit codes: 0 usable, 1 no quote was found or `check` found problems, 2 bad input or nothing was made. A finished package is never replaced, also when
+it found nothing (then use a new folder).
 The same `build` command continues a run that stopped: the search, every opened page and the reading are stored, and what is stored is not asked for again.
 A page that failed, and `robots.txt`, are asked for again. Network rules and limits are those of `research_providers` (25 requests, 180 s) and
 `source_reading` (40 requests, 180 s, at most 12 sources).
@@ -47,6 +48,7 @@ Every line has a type: **quotation** (words of a stored page, with address, date
 - **Differences** are all shown with both sides. Only a `close` one (half of the words shared) becomes a dispute in the outline and a direction for the story.
 - **Suggestions** come from a fixed list in Croatian and English. `check` refuses one with a number or a name that neither a quote nor the person's words contain.
 - **Risks** (health, food and foraging, chemicals, safety, law, money, private people) are found by lists of words. No hit is no clearance.
+  "Try the stated value yourself" is not suggested for a question or quote with such a word (health, food, chemicals, safety).
 - **Old**: last dated or changed more than five years ago, or 30 days for a topic in the news. The day to renew follows from the state of the topic. Both are rules, not measurements.
 
 ## What `check` finds
@@ -57,8 +59,8 @@ Every line has a type: **quotation** (words of a stored page, with address, date
 
 ## Observed
 
-2026-12-25, live, "oyster mushroom cultivation" with two questions and an invented chooser. The search made 15 requests and found 35 sources. The build was made four times on
-the same stored search, because the first results were poor:
+2026-12-25, live, "oyster mushroom cultivation" with two questions and an invented chooser. The search made 15 requests and found 35 sources. The package was built several times on
+the same stored search and pages (new pages were fetched when the order of sources changed), because the first results were poor:
 
 1. Five of seven quoted sources were Wikipedia pages, 12 quotes stood under the temperature question and one of them stated a temperature. An unrelated percentage was
    called a fitting amount. Then came the order of sources, the key quotes and the stricter rule for fitting amounts.

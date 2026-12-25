@@ -32,12 +32,14 @@ def talking_points(package: Mapping, outline: Outline) -> list[dict]:
         qid = names.get(s.question)
         if not qid:                                      # opening, own experience, answer, next step: these belong to the creator
             opening = [d for d in package["directions"] if s.purpose == "hook" and d["rule"] in ("conflict", "chapters")]
-            out.append({"section": s.id, "purpose": s.purpose, "question": s.question, "cover": opening, "evidence": [], "only_you": [s.creator_input] if s.creator_input else []})
+            out.append({"section": s.id, "purpose": s.purpose, "question": s.question, "cover": opening, "evidence": [],
+                        "only_you": [s.creator_input] if s.creator_input else []})
             continue
         disputed = [x for x in s.facts if claims[x]["differs_from"]]
         cover = [suggest.line("cover", language, s.facts)] if s.facts else [suggest.line("cover_none", language, [qid])]
         cover += [suggest.line("cover_both", language, disputed)] if disputed else []
-        cover += [d for d in package["directions"] if d["rule"] in ("test", "careful") and set(d["based_on"]) & set(s.facts) or d["rule"] == "open" and d["based_on"] == [qid]]
+        cover += [d for d in package["directions"] if d["rule"] in ("test", "careful") and set(d["based_on"]) & set(s.facts)
+                  or d["rule"] == "open" and d["based_on"] == [qid]]
         own = [suggest.TEXT[language]["own_q"]] + [suggest.TEXT[language]["judge_q"]] * bool(disputed)
         out.append({"section": s.id, "purpose": s.purpose, "question": s.question, "cover": cover, "evidence": list(s.facts), "only_you": own})
     return out
@@ -63,4 +65,5 @@ def settings(package: Mapping, outline_file: Path) -> tuple[dict, list[str]]:
 def source_list(package: Mapping) -> str:
     """Plain text for the description of the video: only sources that are quoted."""
     quoted = {c["source"] for c in package["claims"]}
-    return "".join(f"{s['title'] or s['site']}. {s['publisher'] or s['site']}, {s['published'] or 'n. d.'}. {s['url']}\n" for s in package["sources"] if s["id"] in quoted)
+    return "".join(f"{s['title'] or s['site']}. {s['publisher'] or s['site']}, {s['published'] or 'n. d.'}. {s['url']}\n"
+                   for s in package["sources"] if s["id"] in quoted)

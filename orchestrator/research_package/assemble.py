@@ -22,7 +22,8 @@ NOTE = ("Nobody has checked whether the quotes are true or answer the question; 
 OLD_AFTER_YEARS = 5
 RENEW_AFTER_DAYS = {"breaking": 1, "temporary_spike": 3, "emerging": 7, "weak_signal": 14, "not_enough_history": 14, "established": 60, "evergreen": 180}
 KEY_PER_QUESTION = 4                     # as many as a section of the outline takes
-ASKED = {"temperature": r"temperat\w*|how (?:hot|warm|cold)|stupnj\w*", "time": r"how long|how many (?:days|weeks|months|hours|minutes)|koliko (?:dugo|traje|dana|tjedana|mjeseci|sati|minuta)",
+ASKED = {"temperature": r"temperat\w*|how (?:hot|warm|cold)|stupnj\w*",
+         "time": r"how long|how many (?:days|weeks|months|hours|minutes)|koliko (?:dugo|traje|dana|tjedana|mjeseci|sati|minuta)",
          "pH": r"ph", "share": r"humidity|percentage|what share|vlag\w*|vlažnost\w*|post(?:o|ot\w*)"}
 OLD_NEWS_DAYS = 30                      # for a topic whose state is breaking, temporary_spike or emerging
 
@@ -46,15 +47,17 @@ def package(choice: Mapping, report: Mapping, reading: Mapping, language: str, n
     primary = [s["id"] for s in sources if s["kind"] == PRIMARY and s["id"] in quoted]
     return {
         "schema": SCHEMA, "note": NOTE, "made_at": now.isoformat(timespec="seconds"), "language": language, "status": "has_quotes" if claims else "no_quotes",
-        "topic": {"id": str(topic.get("id") or ""), "title": topic["title"], "category": str(topic.get("category") or ""), "state": str(topic.get("state") or "")},
+        "topic": {"title": topic["title"], **{k: str(topic.get(k) or "") for k in ("id", "category", "state")}},
         "choice": {k: choice[k] for k in ("chosen_by", "chosen_at", "angle", "audience", "central_idea")},
         "questions": [{"id": f"q{i + 1}", "text": q, "asked_by": choice["chosen_by"]} for i, q in enumerate(questions)],
         "why_now": _why_now(topic, today), "claims": claims, "sources": sources,
         "source_groups": {"primary": primary, "supporting": [s["id"] for s in sources if s["id"] in quoted and s["id"] not in primary],
                           "note": "primary: only what the address rules or the index call an official or government source. A scholarly work stays 'academic', "
                                   "because whether it is the original study was not established."},
-        "conflicts": conflicts, "context": _context(topic, claims, sources, today), "unknowns": _unknowns(topic, report, claims, sources, questions, today),
-        "directions": suggest.directions(questions, claims, disputes, language), "visuals": suggest.visuals(questions, claims, disputes, language),
+        "conflicts": conflicts, "context": _context(topic, sources),
+        "unknowns": _unknowns(topic, report, claims, sources, questions, today),
+        "directions": suggest.directions(questions, claims, disputes, language),
+        "visuals": suggest.visuals(questions, claims, disputes, language),
         "risks": suggest.risks(questions, claims, choice["angle"], language), "freshness": _freshness(topic, sources, quoted, today)}
 
 
@@ -62,9 +65,11 @@ def _source(s: Mapping, n: int, found: Mapping) -> dict:
     title, listed = s["title"], found.get(s["url"]) or ""
     if stems(listed) and not stems(listed) & stems(title):          # some journals give every page the name of the journal
         title = listed
-    return {"id": f"src{n}", "title": title, "url": s["final_url"], "site": site(s["final_url"]), "publisher": s.get("publisher") or "", "authors": list(s.get("authors") or ()),
+    return {"id": f"src{n}", "title": title, "url": s["final_url"], "site": site(s["final_url"]),
+            "publisher": s.get("publisher") or "", "authors": list(s.get("authors") or ()),
             "published": s["published"], "modified": s.get("modified"), "retrieved_on": s["retrieved_on"], "language": s.get("language") or "",
-            "kind": s.get("kind") or UNKNOWN, "kind_reason": s.get("kind_reason") or "", "stated_by": dict(s.get("came_from") or {}), "notes": list(s.get("notes") or ()),
+            "kind": s.get("kind") or UNKNOWN, "kind_reason": s.get("kind_reason") or "", "stated_by": dict(s.get("came_from") or {}),
+            "notes": list(s.get("notes") or ()),
             "file": s["file"], "text_sha256": s["text_sha256"]}
 
 
@@ -83,8 +88,10 @@ def _claims(report: Mapping, reading: Mapping, sources: Sequence[Mapping]) -> tu
                 if f"q{n}" not in out[name]["questions"]:
                     out[name]["questions"].append(f"q{n}")
                 continue
-            out[x["id"]] = {"type": "quotation", "id": x["id"], "text": x["quote"], "questions": [f"q{n}"], "source": s["id"], "url": x["url"], "place": x["place"],
-                            "start": r["start"], "end": r["end"], "published": s["published"], "retrieved_on": s["retrieved_on"], "kind": s["kind"],
+            out[x["id"]] = {"type": "quotation", "id": x["id"], "text": x["quote"], "questions": [f"q{n}"], "source": s["id"],
+                         "url": x["url"], "place": x["place"],
+                            "start": r["start"], "end": r["end"], "published": s["published"], 
+                         "retrieved_on": s["retrieved_on"], "kind": s["kind"],
                             "language": s["language"], "careful": x["careful"], "cut": x["cut"], "differs_from": []}
     return list(out.values()), same
 
@@ -103,8 +110,10 @@ def _conflicts(report: Mapping, claims: Mapping[str, dict], same: Mapping[str, s
         if close:
             a["differs_from"].append(b["id"])
             b["differs_from"].append(a["id"])
-        out.append(analysis(f"The sources differ about: {d['what']}. " + (d["note"] if close else "They share few words, so they probably speak of different things."), close=close,
-                            claims=[a["id"], b["id"]], sides=[{"claim": c["id"], "quote": c["text"], "source": c["source"], "published": c["published"]} for c in (a, b)]))
+        out.append(analysis(f"The sources differ about: {d['what']}. " +
+                            (d["note"] if close else "They share few words, so they probably speak of different things."), close=close,
+                            claims=[a["id"], b["id"]],
+                            sides=[{"claim": c["id"], "quote": c["text"], "source": c["source"], "published": c["published"]} for c in (a, b)]))
     return sorted(out, key=lambda x: not x["close"])
 
 
@@ -159,9 +168,13 @@ def _fits(a: Mapping, b: Mapping) -> bool:
 def _confidence(c: Mapping, claims: Sequence[Mapping], copies: Sequence[set]) -> dict:
     """low or medium. High needs a person, so the program never gives it. One site is one voice; the same words elsewhere are a copy."""
     here = site(c["url"])
-    others = [o for o in claims if site(o["url"]) != here and {here, site(o["url"])} not in copies and set(o["questions"]) & set(c["questions"])]
+    others = [o for o in claims if site(o["url"]) != here and {here, site(o["url"])} not in copies
+              and set(o["questions"]) & set(c["questions"])]
     meets = sorted({site(o["url"]) for o in others if _fits(c, o)})
-    against = [text for bad, text in ((not c["key_for"], "a weaker match with the question"), (c["differs_from"], "another source differs"), (c["not_mentioned"], f"it does not mention: {', '.join(c['not_mentioned'])}"), (c["careful"], "the source itself words it carefully"), (c["cut"], "the sentence may be cut"),
+    against = [text for bad, text in ((not c["key_for"], "a weaker match with the question"),
+                                      (c["differs_from"], "another source differs"),
+                                      (c["not_mentioned"], f"it does not mention: {', '.join(c['not_mentioned'])}"),
+                                      (c["careful"], "the source itself words it carefully"), (c["cut"], "the sentence may be cut"),
                                       (c["kind"] in (SOCIAL, COMMENTARY, UNKNOWN), f"the kind of source is {c['kind']}")) if bad]
     if meets:
         voices = f"{', '.join(meets)} gives an amount that fits; whether both speak of the same thing was not judged"
@@ -188,7 +201,8 @@ def _why_now(topic: Mapping, today: dt.date) -> list[dict]:
     for p in topic.get("score_parts") or []:
         if isinstance(p, Mapping):
             known = isinstance(p.get("value"), (int, float))
-            out.append(analysis(f"{p.get('name')}: " + (f"{p['value']:g} of 1. {p.get('why') or ''}".strip() if known else f"not known. {p.get('missing') or p.get('why') or ''}".strip()),
+            out.append(analysis(f"{p.get('name')}: " + (f"{p['value']:g} of 1. {p.get('why') or ''}".strip() if known else
+                                                              f"not known. {p.get('missing') or p.get('why') or ''}".strip()),
                                 "topic_radar", evidence=[str(e) for e in p.get("evidence") or []]))
     for s in topic.get("signals") or []:
         if not isinstance(s, Mapping):
@@ -198,7 +212,8 @@ def _why_now(topic: Mapping, today: dt.date) -> list[dict]:
         if s.get("value") is not None:
             text = f"{name}: {'at least ' * bool(s.get('at_least'))}{s['value']} {s.get('unit') or ''}".strip()
         elif s.get("recent_total") is not None:
-            text = f"{name}: {s['recent_total']} {s.get('unit') or ''} from {s.get('recent_from')} to {s.get('recent_to')}, before that {s.get('before_total')}; {s.get('state')}"
+            text = (f"{name}: {s['recent_total']} {s.get('unit') or ''} from {s.get('recent_from')} to {s.get('recent_to')}, "
+                    f"before that {s.get('before_total')}; {s.get('state')}")
         else:
             text = f"{name}: no number. {s.get('state') or ''} {s.get('reason') or ''}".strip()
         what = f" (counted: {s['counted']})" if s.get("counted") else ""
@@ -206,18 +221,21 @@ def _why_now(topic: Mapping, today: dt.date) -> list[dict]:
     return out or [analysis("The topic brings no signal along, so nothing is known about why now.")]
 
 
-def _context(topic: Mapping, claims: Sequence[Mapping], sources: Sequence[Mapping], today: dt.date) -> list[dict]:
+def _context(topic: Mapping, sources: Sequence[Mapping]) -> list[dict]:
     items = topic.get("items") or []
     copies = sum(bool(x.get("copy_of")) for x in items)
-    out = [analysis(f"The topic was seen in {len(items)} item(s) from {topic.get('independent_publishers', 'an unknown number of')} independent publisher(s); {copies} of them are copies. "
-                    "Titles are leads, not evidence.", "topic_radar", titles=[{k: str(x.get(k) or "") for k in ("title", "publisher", "published", "url")} for x in items[:10]])]
+    out = [analysis(f"The topic was seen in {len(items)} item(s) from {topic.get('independent_publishers', 'an unknown number of')} independent publisher(s); "
+                    f"{copies} of them are copies. Titles are leads, not evidence.", "topic_radar",
+                    titles=[{k: str(x.get(k) or "") for k in ("title", "publisher", "published", "url")} for x in items[:10]])]
     background = [s for s in sources if s["kind"] == REFERENCE]
     if background:
-        out.append(analysis("Reference works for the background: " + ", ".join(f"{s['title']} ({s['site']})" for s in background), sources=[s["id"] for s in background]))
+        out.append(analysis("Reference works for the background: " + ", ".join(f"{s['title']} ({s['site']})" for s in background),
+                            sources=[s["id"] for s in background]))
     return out
 
 
-def _unknowns(topic: Mapping, report: Mapping, claims: Sequence[Mapping], sources: Sequence[Mapping], questions: Sequence[str], today: dt.date) -> list[dict]:
+def _unknowns(topic: Mapping, report: Mapping, claims: Sequence[Mapping],
+              sources: Sequence[Mapping], questions: Sequence[str], today: dt.date) -> list[dict]:
     out = [] if claims else [analysis("No source gave a quote. This package says nothing about the topic itself.", code="NO_CLAIMS")]
     for i, q in enumerate(questions, 1):
         mine = [c for c in claims if f"q{i}" in c["questions"]]
@@ -226,10 +244,12 @@ def _unknowns(topic: Mapping, report: Mapping, claims: Sequence[Mapping], source
             continue
         key = [c for c in mine if f"q{i}" in c["key_for"]]
         if not key:
-            out.append(analysis(f"Quotes touch it, but none states what is asked ({', '.join(sorted(asked_amounts(q)))}): {q}", code="NOT_STATED", question=f"q{i}"))
+            out.append(analysis(f"Quotes touch it, but none states what is asked ({', '.join(sorted(asked_amounts(q)))}): {q}",
+                                code="NOT_STATED", question=f"q{i}"))
             continue
         if all(c["not_mentioned"] for c in key):
-            out.append(analysis(f"A quote states a {' or '.join(sorted(asked_amounts(q)))}, but none mentions: {', '.join(key[0]['not_mentioned'])}. It is probably no answer to: {q}",
+            out.append(analysis(f"A quote states a {' or '.join(sorted(asked_amounts(q)))}, but none mentions: "
+                                f"{', '.join(key[0]['not_mentioned'])}. It is probably no answer to: {q}",
                                 code="PERHAPS_NO_ANSWER", question=f"q{i}"))
         if len({site(c["url"]) for c in key}) == 1:
             out.append(analysis(f"Only one site speaks about: {q}", code="ONE_VOICE", question=f"q{i}"))
@@ -247,7 +267,8 @@ def _unknowns(topic: Mapping, report: Mapping, claims: Sequence[Mapping], source
     out += [analysis(f"Could not be used: {x['title'] or x['url']}. {x['reason']}", code="SOURCE_FAILED", url=x["url"]) for x in failed]
     rest = len(report["not_read"]) - len(failed)
     if rest:
-        out.append(analysis(f"{rest} further source(s) were found but not opened, or gave no matching sentence. research/report.md lists them.", code="NOT_QUOTED"))
+        out.append(analysis(f"{rest} further source(s) were found but not opened, or gave no matching sentence. research/report.md lists them.",
+                            code="NOT_QUOTED"))
     out += [analysis(x, code="TO_CHECK") for x in report["to_check"] if x.startswith("The search was incomplete")]
     return out + [analysis(str(x), "topic_radar", code="TOPIC") for x in topic.get("unknown") or []]
 
@@ -262,5 +283,6 @@ def _freshness(topic: Mapping, sources: Sequence[Mapping], quoted: set, today: d
     days = RENEW_AFTER_DAYS.get(topic.get("state"), 30)
     return {**analysis(f"Renew after {days} day(s): a rule by the state of the topic ({topic.get('state') or 'not known'}), not a measurement."),
             "made_on": today.isoformat(), "renew_on": (today + dt.timedelta(days=days)).isoformat(),
-            "newest_source": {"dated": dated[-1][0], "source": dated[-1][1]} if dated else None, "oldest_source": {"dated": dated[0][0], "source": dated[0][1]} if dated else None,
+            "newest_source": {"dated": dated[-1][0], "source": dated[-1][1]} if dated else None,
+            "oldest_source": {"dated": dated[0][0], "source": dated[0][1]} if dated else None,
             "undated_sources": sorted(s["id"] for s in sources if s["id"] in quoted and not _dated(s))}

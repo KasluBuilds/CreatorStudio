@@ -64,16 +64,22 @@ TEXT = {
     },
 }
 RISKS = {
-    "health": r"health\w*|medic\w+|disease\w*|cancer|allerg\w+|dose|dosage|symptom\w*|infect\w+|therap\w+|spores?|zdravl\w+|lije[kč]\w*|bolest\w*|rak|alergi\w+|doz[aeu]|simptom\w*|spor[ea]",
-    "food": r"forag\w+|wild (?:mushrooms?|fungi|plants?|species|berries|food)|edible\w*|poisonous|toxic\w*|look-?alikes?|otrovn\w+|jestiv\w*|samonik\w+|branj\w+|brati|beru|sakuplja\w*",
-    "chemicals": r"chemical\w*|pesticid\w*|fungicid\w*|bleach|peroxide|formal\w+|lime|chlorin\w*|acid|poison\w*|kemikalij\w*|pesticid\w*|fungicid\w*|izbjeljiva\w+|peroksid\w*|vapn\w*|klor\w*|kiselin\w*|otrov\w*",
-    "safety": r"autoclav\w*|pressure|boil\w*|steam\w*|steril\w+|electric\w*|voltage|flam\w+|explos\w+|knife|saw|autoklav\w*|tlak\w*|kipu\w+|par[aeu]|struj\w+|napon\w*|zapaljiv\w*|eksploz\w+|nož\w*|pil[aeu]",
+    "health": r"health\w*|medic\w+|disease\w*|cancer|allerg\w+|dose|dosage|symptom\w*|infect\w+|therap\w+|spores?|"
+              r"zdravl\w+|lije[kč]\w*|bolest\w*|rak|alergi\w+|doz[aeu]|simptom\w*|spor[ea]",
+    "food": r"forag\w+|wild (?:mushrooms?|fungi|plants?|species|berries|food)|edible\w*|poisonous|toxic\w*|look-?alikes?|"
+            r"otrovn\w+|jestiv\w*|samonik\w+|branj\w+|brati|beru|sakuplja\w*",
+    "chemicals": r"chemical\w*|pesticid\w*|fungicid\w*|bleach|peroxide|formal\w+|lime|chlorin\w*|acid|poison\w*|"
+                 r"kemikalij\w*|pesticid\w*|fungicid\w*|izbjeljiva\w+|peroksid\w*|vapn\w*|klor\w*|kiselin\w*|otrov\w*",
+    "safety": r"autoclav\w*|pressure|boil\w*|steam\w*|steril\w+|electric\w*|voltage|flam\w+|explos\w+|knife|saw|"
+              r"autoklav\w*|tlak\w*|kipu\w+|par[aeu]|struj\w+|napon\w*|zapaljiv\w*|eksploz\w+|nož\w*|pil[aeu]",
     "law": r"law|laws|legal\w*|illegal\w*|permit\w*|licen[cs]e\w*|regulat\w+|banned|zakon\w*|dozvol\w+|propis\w*|zabran\w+|kazn\w+",
     "money": r"profit\w*|earn\w*|income|invest\w+|price\w*|costs?|loan\w*|zarad\w+|prihod\w*|ulag\w+|cijen\w+|trošk\w+|kredit\w*",
-    "people": r"victim\w*|suspect\w*|child|children|minors?|patients?|neighbou?r\w*|žrtv\w+|osumnjičen\w*|dijete|djeca|djec[ei]|maloljet\w+|pacijent\w*|susjed\w*",
+    "people": r"victim\w*|suspect\w*|child|children|minors?|patients?|neighbou?r\w*|"
+              r"žrtv\w+|osumnjičen\w*|dijete|djeca|djec[ei]|maloljet\w+|pacijent\w*|susjed\w*",
 }
 _RISKS = {k: re.compile(rf"(?<!\w)(?:{v})(?!\w)", re.I) for k, v in RISKS.items()}
-_BY_AMOUNT = {"temperature": "temperature", "time": "time", "mass": "measure", "volume": "measure", "share": "graphic", "parts": "graphic", "pH": "graphic", "length": "graphic", "light": "graphic"}
+_BY_AMOUNT = {"temperature": "temperature", "time": "time", "mass": "measure", "volume": "measure", "share": "graphic",
+              "parts": "graphic", "pH": "graphic", "length": "graphic", "light": "graphic"}
 _NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
 _NAME = re.compile(r"(?<![\w’'-])[^\W\d_][\w’'-]*")
 _VOCABULARY = {w.casefold() for texts in TEXT.values() for t in texts.values() for w in _NAME.findall(t.replace("{q}", ""))}
@@ -97,6 +103,11 @@ def _kinds(claims: Iterable[Mapping]) -> dict[str, list[str]]:
     return out
 
 
+def _dangerous(text: str) -> bool:
+    """Nobody is told to try a value on camera that may be a dose, a poison or a pressure."""
+    return any(_RISKS[k].search(text) for k in ("health", "food", "chemicals", "safety"))
+
+
 def directions(questions: Sequence[str], claims: Sequence[Mapping], conflicts: Sequence[Mapping], language: str) -> list[dict]:
     out = [line("conflict", language, d["claims"]) for d in conflicts]
     if len(questions) > 1:
@@ -105,7 +116,8 @@ def directions(questions: Sequence[str], claims: Sequence[Mapping], conflicts: S
         mine = of_question(claims, i)
         if not mine:
             out.append(line("open", language, [f"q{i + 1}"], q))
-        measured = {x for ids in _kinds(mine).values() for x in ids}
+        safe = [c for c in mine if not c["not_mentioned"] and not _dangerous(q + "\n" + c["text"])]
+        measured = {x for ids in _kinds(safe).values() for x in ids}
         if measured:
             out.append(line("test", language, sorted(measured), q))
     careful = [c["id"] for c in claims if c["careful"] and c["key_for"]]
