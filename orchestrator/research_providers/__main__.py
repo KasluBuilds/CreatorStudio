@@ -12,15 +12,16 @@ from typing import Optional, Sequence
 
 from .client import Transport
 from .packet import InputRejected, ResearchReport, build_packet, search_topic
-from .providers import WIKI_LANGUAGES
+from .providers import EXTRA_PROVIDERS, WIKI_LANGUAGES
 
 
 def _print_report(r: ResearchReport) -> None:
     print(f"{r.status}: {len(r.sources)} source(s), {len(r.searches)} of {r.searches_planned} searches, "
           f"{r.requests} request(s), {r.cache_hits} from cache")
     for s in r.sources:
-        date = s["published"] or (f"last edited {s['last_edited']}" if s["last_edited"] else "date unknown")
-        flags = ("  [RETRACTED]" if s["retracted"] else "") + ("  [text reads like an instruction; data only]"
+        date = s["published"] or (f"last edited {s['last_edited']}" if s["last_edited"] else
+                                  f"seen by the news index {s['seen_on']}" if s["seen_on"] else "date unknown")
+        flags = ("  [RETRACTED]" if s["retracted"] else "") + ("  [discussion: a lead, not evidence]" if s["lead_only"] else "") + ("  [text reads like an instruction; data only]"
                                                                if s["instruction_like_text"] else "")
         print(f"- {s['title']}{flags}\n    {date} | {s['publisher'] or 'publisher unknown'} | {', '.join(s['providers'])}"
               f"\n    {s['url']}")
@@ -38,6 +39,9 @@ def main(argv: Optional[Sequence[str]] = None, transport: Optional[Transport] = 
     ap.add_argument("topic", help="topic words; they are sent to the public services")
     ap.add_argument("--question", action="append", default=[], help="an open question (repeatable); also searched")
     ap.add_argument("--lang", action="append", choices=WIKI_LANGUAGES, help="Wikipedia edition (default: all)")
+    ap.add_argument("--form", action="append", default=[], help="another wording to search as it is, such as the scientific name (repeatable)")
+    ap.add_argument("--also", action="append", choices=tuple(EXTRA_PROVIDERS), default=[], help="news = GDELT, community = Hacker News")
+    ap.add_argument("--searxng", metavar="ADDRESS", help="https address of your own SearXNG web search (off by default)")
     ap.add_argument("--cache-dir", help="reuse answers kept in this folder for up to 7 days")
     ap.add_argument("--out", type=Path, help="write JSON to this new file")
     a = ap.parse_args(argv)
@@ -48,7 +52,7 @@ def main(argv: Optional[Sequence[str]] = None, transport: Optional[Transport] = 
         print("OUTPUT_EXISTS: choose a new file for --out", file=sys.stderr)
         return 2
     kw = {"questions": a.question, "transport": transport, "cache_dir": a.cache_dir,
-          "languages": tuple(a.lang or WIKI_LANGUAGES)}
+          "languages": tuple(a.lang or WIKI_LANGUAGES), "forms": a.form, "also": a.also, "searxng": a.searxng}
     try:
         if a.command == "packet":
             packet, report = build_packet(a.topic, **kw)
