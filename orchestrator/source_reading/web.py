@@ -37,10 +37,11 @@ _REDIRECTS = frozenset({301, 302, 303, 307, 308})
 
 
 class ReadError(Exception):
-    """One source that could not be read. `code` is stable; the message never carries an address."""
+    """One source that could not be read. `code` is stable; the message never carries an address. `retry_after_s`: the pause
+    the site asked for with 429 or 503, None when it named none."""
 
-    def __init__(self, code: str, message: str = ""):
-        self.code, self.message = code, message
+    def __init__(self, code: str, message: str = "", retry_after_s: float | None = None):
+        self.code, self.message, self.retry_after_s = code, message, retry_after_s
         super().__init__(f"{code}: {message}" if message else code)
 
 
@@ -215,12 +216,14 @@ class Web:
         self.requests = 0
         self.retries = 0                 # requests that were asked again after 429, 503 or silence; also counted in `requests`
 
-    def page(self, url: str) -> Page:
-        """The page itself. Raises ReadError with the reason when it may not or cannot be read."""
+    def page(self, url: str, *, types: tuple[str, ...] | None = None) -> Page:
+        """The page itself. Raises ReadError with the reason when it may not or cannot be read. `types`: accept exactly these
+        content types instead of the usual ones (for feeds)."""
         start = url = check_url(url)
+        pdf, allowed = self._pdf and types is None, types or TYPES
         for _ in range(MAX_REDIRECTS + 1):
             self._ask_robots(url)
-            a = self._get(url, ", ".join((*TYPES, PDF) if self._pdf else TYPES), PDF_BYTES if self._pdf else MAX_BYTES)
+            a = self._get(url, ", ".join((*allowed, PDF) if pdf else allowed), PDF_BYTES if pdf else MAX_BYTES)
             if a.status in _REDIRECTS:
                 url = _target(url, a)
                 continue
@@ -229,13 +232,14 @@ class Web:
             if a.status in (404, 410):
                 raise ReadError("NOT_FOUND", f"status {a.status}")
             if a.status in (429, 503):
-                raise ReadError("RATE_LIMITED" if a.status == 429 else "UNAVAILABLE", f"status {a.status}: the site asks to come back later")
+                raise ReadError("RATE_LIMITED" if a.status == 429 else "UNAVAILABLE", f"status {a.status}: the site asks to come back later",
+                                retry_after(a.headers.get("retry-after"), self._wall()))
             if a.status != 200:
                 raise ReadError("HTTP_STATUS", f"status {a.status}")
             kind, _, rest = a.headers.get("content-type", "").partition(";")
-            if kind.strip().lower() == PDF and not self._pdf:
+            if kind.strip().lower() == PDF and not pdf and types is None:
                 raise ReadError("TYPE_NOT_READABLE", "application/pdf: open it yourself (the optional PDF reader pymupdf is not installed)")
-            if kind.strip().lower() not in (*TYPES, PDF):
+            if kind.strip().lower() not in ((*allowed, PDF) if pdf else allowed):
                 raise ReadError("TYPE_NOT_READABLE", f"{kind.strip().lower()[:60] or 'no type given'}: open it yourself")
             if kind.strip().lower() != PDF and len(a.body) > MAX_BYTES:
                 raise ReadError("TOO_LARGE", f"more than {MAX_BYTES} bytes")

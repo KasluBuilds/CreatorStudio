@@ -1,0 +1,108 @@
+# topic_sources
+
+Collects topic candidates from public lists and feeds, remembers what was seen when, and says which source really works.
+It does not judge a topic; `topic_radar` reads the store and does that. Standard library only.
+
+```
+cd orchestrator
+python -B -m topic_sources collect --store DIR [--only ID ...] [--feeds FILE]
+python -B -m topic_sources health --store DIR [--feeds FILE] [--json]
+python -B -m topic_sources sources [--feeds FILE] [--json]
+```
+
+`collect` asks every source that is turned on; `--only` asks exactly the named ones, also when they are turned off.
+Exit codes of `collect`: 0 every source that was asked answered with a list (or none was due), 1 some did not, 3 none did, 2 bad
+input or the store cannot be used. `health` and `sources`: 0, or 2 for bad input.
+
+From Python: `load_sources(own_feeds=None)`, `collect(Store(folder), sources)`, `health(store, sources)`, `Store.items(since, until)`,
+`Store.observations(item_id)`, `Store.runs()`.
+
+## Sources
+
+The list is `sources.json`. "Reliability" is our own estimate, not a measurement. How often a source changes was not measured
+either. "Seen" is what one live run on 2026-12-25 brought, or, for sources that are off, only that one request was answered.
+When a source fails, it is left out of that run, its state says why, and the others go on.
+
+| Id | Source | Gives | Access | Kind, adapter | Language / region / category | Reliability | Updated; pause | Limits | On or off, and why | Seen |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `google-trends-hr` | Google Trends<br>https://trends.google.com/trending/rss?geo=HR | search words that are rising in Croatia, about how often they were searched, and news beside them | public | search_trend, google_trends | - / HR / - | aggregator | several times a day (not measured); asked at most every 60 min | a short list (10 entries seen); the number is a rounded lower bound; the entries seen were mostly people, sport and news; does not say the language of the words; no history | on: the only free list of what people in Croatia search for | 2026-12-25: one live run: 10 items, all with a date and a number of searches |
+| `wikipedia-views-hr` | Wikipedia hr<br>through `trends.daily_top`, edition hr | the most viewed articles of the newest counted day, with views | public | article_views, wikipedia_views | hr / HR / - | primary | once a day; asked at most every 360 min | one day; a view is not a viewer; readers of the Croatian edition are not only in Croatia; no publication date | on: counted, not estimated interest in Croatian | 2026-12-25: one live run: 50 items with views of 2026-12-24 |
+| `wikipedia-views-en` | Wikipedia en<br>through `trends.daily_top`, edition en | the most viewed articles of the newest counted day, with views | public | article_views, wikipedia_views | en / - / - | primary | once a day; asked at most every 360 min | one day; a view is not a viewer; often people and films; no publication date | on: counted, not estimated interest in English | 2026-12-25: one live run: 50 items with views of 2026-12-24 |
+| `bug-hr` | Bug.hr<br>https://www.bug.hr/rss | headline, summary, address and date of the newest articles; no numbers | public | article, feed | hr / HR / technology | publisher | several times a day (not measured); asked at most every 30 min | only the newest entries of the feed; no number of readers | on: technology in Croatian | 2026-12-25: one live run: 50 items, all with a date |
+| `index-hr` | Index.hr<br>https://www.index.hr/rss | headline, summary, address and date of the newest articles; no numbers | public | article, feed | hr / HR / news | publisher | several times a day (not measured); asked at most every 30 min | only the newest entries of the feed; no number of readers | on: the one general Croatian list, so that a large event at home is seen | 2026-12-25: one live run: 150 items, all with a date |
+| `24sata` | 24sata<br>https://www.24sata.hr/feeds/aktualno.xml | headline, summary, address and date of the newest articles; no numbers | public | article, feed | hr / HR / news | publisher | several times a day (not measured); asked at most every 30 min | only the newest entries of the feed; no number of readers | off: general news; it mostly tells the same events as Index.hr, and one such list is enough. Turn on with --only or a feeds file of your own | 2026-12-25: answered one request, robots.txt allowed it; entries were not read |
+| `tportal` | tportal<br>https://www.tportal.hr/rss-najnovije.xml | headline, summary, address and date of the newest articles; no numbers | public | article, feed | hr / HR / news | publisher | several times a day (not measured); asked at most every 30 min | only the newest entries of the feed; no number of readers | off: general news; it mostly tells the same events as Index.hr, and one such list is enough. Turn on with --only or a feeds file of your own | 2026-12-25: answered one request, robots.txt allowed it; entries were not read |
+| `vecernji` | Večernji list<br>https://www.vecernji.hr/feeds/latest | headline, summary, address and date of the newest articles; no numbers | public | article, feed | hr / HR / news | publisher | several times a day (not measured); asked at most every 30 min | only the newest entries of the feed; no number of readers | off: general news; it mostly tells the same events as Index.hr, and one such list is enough. Turn on with --only or a feeds file of your own | 2026-12-25: answered one request, robots.txt allowed it; entries were not read |
+| `poslovni` | Poslovni dnevnik<br>https://www.poslovni.hr/feed | headline, summary, address and date of the newest articles; no numbers | public | article, feed | hr / HR / business | publisher | several times a day (not measured); asked at most every 30 min | only the newest entries of the feed; no number of readers | off: business is not a subject of the creator | 2026-12-25: answered one request, robots.txt allowed it; entries were not read |
+| `sciencedaily` | ScienceDaily<br>https://www.sciencedaily.com/rss/top/science.xml | headline, summary, address and date of the newest articles; no numbers | public | article, feed | en / - / science | aggregator | several times a day (not measured); asked at most every 60 min | only the newest entries of the feed; no number of readers | on: science; mostly press releases of universities, so follow the study itself | 2026-12-25: one live run: 60 items, all with a date |
+| `phys-biology` | Phys.org<br>https://phys.org/rss-feed/biology-news/ | headline, summary, address and date of the newest articles; no numbers | public | article, feed | en / - / biology | aggregator | several times a day (not measured); asked at most every 60 min | only the newest entries of the feed; no number of readers | on: biology, the nearest feed to mycology; many entries are press releases | 2026-12-25: one live run: 30 items, all with a date |
+| `bbc-science` | BBC News<br>https://feeds.bbci.co.uk/news/science_and_environment/rss.xml | headline, summary, address and date of the newest articles; no numbers | public | article, feed | en / - / science | publisher | several times a day (not measured); asked at most every 30 min | only the newest entries of the feed; no number of readers | on: science and environment for a general audience | 2026-12-25: one live run: 37 items, all with a date; 5 more entries repeated one of them |
+| `hackaday` | Hackaday<br>https://hackaday.com/blog/feed/ | headline, summary, address and date of the newest articles; no numbers | public | article, feed | en / - / diy | publisher | several times a day (not measured); asked at most every 60 min | only the newest entries of the feed; no number of readers | on: things people build themselves | 2026-12-25: one live run: 7 items, all with a date |
+| `nasa` | NASA<br>https://www.nasa.gov/feed/ | headline, summary, address and date of the newest articles; no numbers | public | article, feed | en / - / science | primary | several times a day (not measured); asked at most every 60 min | only the newest entries of the feed; no number of readers | on: science first hand; not read yet, see tested | 2026-12-25: one live run: NOT READ: the answer contained a DOCTYPE and was refused. Since then a DOCTYPE quoted inside an entry is taken out; whether that was the cause has not been seen |
+| `ars-science` | Ars Technica<br>https://feeds.arstechnica.com/arstechnica/science | headline, summary, address and date of the newest articles; no numbers | public | article, feed | en / - / science | publisher | several times a day (not measured); asked at most every 60 min | only the newest entries of the feed; no number of readers | on: science and technology | 2026-12-25: one live run: 20 items, all with a date |
+| `guardian-science` | The Guardian<br>https://www.theguardian.com/science/rss | headline, summary, address and date of the newest articles; no numbers | public | article, feed | en / - / science | publisher | several times a day (not measured); asked at most every 30 min | only the newest entries of the feed; no number of readers | on: science for a general audience | 2026-12-25: one live run: 26 items, all with a date |
+| `quanta` | Quanta Magazine<br>https://www.quantamagazine.org/feed/ | headline, summary, address and date of the newest articles; no numbers | public | article, feed | en / - / science | publisher | a few times a week (not measured); asked at most every 360 min | only the newest entries of the feed; no number of readers | on: long explanations of research, biology among them | 2026-12-25: one live run: 5 items, all with a date |
+| `makezine` | Make:<br>https://makezine.com/feed/ | headline, summary, address and date of the newest articles; no numbers | public | article, feed | en / - / diy | publisher | a few times a week (not measured); asked at most every 360 min | only the newest entries of the feed; no number of readers | on: do-it-yourself projects | 2026-12-25: one live run: 10 items, all with a date |
+| `reddit` | Reddit<br>https://www.reddit.com/ | discussions and their votes | forbidden by robots.txt | discussion, none | - / - / - | community | all the time; asked at most every 60 min | needs an approved login to the official API | never asked: robots.txt forbids it, and the official API needs a login | never asked |
+| `youtube-channel-feeds` | YouTube channel feeds<br>https://www.youtube.com/feeds/videos.xml | the newest videos of a channel | forbidden by robots.txt | article, none | - / - / - | community | all the time; asked at most every 60 min | the official way is the YouTube Data API | never asked: robots.txt forbids it | never asked |
+| `youtube-data-api` | YouTube Data API<br>https://www.googleapis.com/youtube/v3/ | videos, views and searches | key needed | article, none | - / - / - | primary | all the time; asked at most every 60 min | a daily quota for each key | not usable: a key is needed, none is configured, and there is no adapter for it yet | never asked |
+
+### Your own feeds
+
+A JSON file with a list of records that have the same fields as `sources.json`. Needed: `id`, `name`, `adapter` (`feed` or
+`google_trends`), `address` (https only), `kind`, `reliability`, `language`, `region`, `category` ("" when unknown) and `access`
+(`public`). The others have defaults; `min_interval_s` is 3600 and never below 600. An id of the built-in list cannot be used again.
+
+```json
+[{"id": "my-blog", "name": "My blog", "adapter": "feed", "address": "https://blog.example.org/feed", "access": "public",
+  "kind": "article", "reliability": "publisher", "language": "en", "region": "", "category": "mycology"}]
+```
+
+## Rules
+
+- **Polite.** Feeds are fetched by `source_reading.web`: https and public addresses only, robots.txt respected, one request per
+  second and host at most, 4 MB at most, no login, no cookies. Wikipedia goes through `trends.daily_top`. Reddit and YouTube have
+  no adapter, so they cannot be asked by mistake.
+- **Pauses hold between runs.** Before a source is asked, the store notes the time under a lock. A source that is not due keeps its
+  previous result, and the run says so. A pause that a site asked for with 429 or 503 is kept too (up to 7 days).
+- **Budget.** At most 70 requests and 300 seconds in a run. Sources that waited longest come first. A source that the budget did
+  not reach is not marked as failed.
+- **Nothing is guessed.** A date without a time zone, in the future (more than a day), before 1990 or unreadable becomes null and is
+  counted in the reason. Atom's `updated` is not taken for the day of publication. Article lists of Wikipedia have no dates.
+- **Text is data.** Markup is removed, text is bounded and cleaned by `research.safety`; e-mail addresses of authors are left out.
+  XML with a DOCTYPE or entities is refused; only a DOCTYPE quoted inside a CDATA part of an entry is taken out first.
+- **Addresses.** Relative ones are completed, fragments and tracking parameters are removed, and the original stays in
+  `provenance.address`. An address that is not public https becomes "".
+- **One thing, one item.** The same address or guid is one item, also in another feed; the first source that brought it keeps it.
+  Seeing it again adds an observation. For Google Trends the searched words are the identity. The same story at another address
+  is another item: finding copies is the work of `topic_radar`.
+
+## Store
+
+`items.jsonl` and `runs.jsonl` are only ever appended to. A line that a crash cut off is skipped and counted
+(`Store.broken_lines`), and the next write starts on a new line. Two runs at once wait for each other at every write
+(`store.lock`); after 15 seconds of waiting the run stops with an error. `items(until=...)` shows things as they stood then,
+`items(since=...)` only what was seen again after it. A run that was cut off has `finished_at` null.
+
+## Health
+
+Only what happened when a source was asked counts, never that an adapter exists.
+
+| State | Meaning |
+|---|---|
+| operational | the last answer was a list, and none of the last five attempts failed |
+| degraded | the last answer was a list, but it was empty, had items without a usable date, or one of the last five attempts failed |
+| rate_limited | the site asked for a pause (429) |
+| unavailable | no answer, an error status, a web page instead of a feed, broken XML, a refused DOCTYPE |
+| forbidden | robots.txt says no |
+| not_configured | a key or login is needed and there is none |
+| not_tested | never asked with this store |
+
+## Limits
+
+- One live run was made. How these sources behave over days is not known yet; the store has to grow first.
+- A feed shows only its newest entries. What came and went between two runs was never seen.
+- Nothing starts `collect` on its own.
+- At most 200 entries of a feed are read; compressed answers and encodings other than UTF-8, ISO-8859-1/2 and Windows-1250/1252
+  are refused.
+- The store is read into memory as a whole and is never shortened.
