@@ -763,6 +763,22 @@ class SpawnRun(unittest.TestCase):
         self.assertTrue(Path(k["cwd"], "dev_supervisor", "testreq.py").is_file())
         self.assertTrue(k.get("creationflags") or k.get("start_new_session"))
 
+    def test_the_output_goes_to_the_log_and_the_parent_keeps_no_handle(self):
+        with tempfile.TemporaryDirectory() as d:
+            log = Path(d) / "runner.log"
+            log.write_bytes(b"earlier\n")
+            k = self.spawn(log_path=log)["kw"]
+            self.assertIs(k["stdout"], k["stderr"])
+            self.assertEqual((str(k["stdout"].name), k["stdout"].mode, k["stdout"].closed), (str(log), "ab", True))
+            self.assertEqual(log.read_bytes(), b"earlier\n")
+
+    def test_a_real_child_writes_why_it_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            log = Path(d) / "runner.log"
+            proc = T.spawn_run("T-DEMO-001", str(Path(d) / "missing"), d, log_path=log)
+            self.assertNotEqual(proc.wait(60), 0)
+            self.assertTrue(log.read_text(encoding="utf-8", errors="replace").strip())
+
     def test_a_non_default_base_is_passed_on_and_a_dangerous_one_is_refused(self):
         self.assertEqual(self.spawn(base="origin/develop")["argv"][-2:], ["--base", "origin/develop"])
         for bad in ("--exec", "a b", "x;y", ""):
