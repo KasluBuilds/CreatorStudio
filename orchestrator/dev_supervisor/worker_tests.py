@@ -54,6 +54,7 @@ ENTRY_KEEP_S = 14 * 24 * 3600.0
 OPEN_TASK_STATUSES = ("ACTIVE", "UNDER_REVIEW")
 DETAIL_MAX = 400
 MAX_ATTEMPT_KEYS = 100
+LOG_TAIL = 200
 
 
 class State:
@@ -314,13 +315,22 @@ class WorkerTestScanner:
         attempts = self._attempts(doc, key)                           # per task and head, not per worker
         if entry and entry.get("head") == head and entry.get("state") == State.RUNNING:
             self._set(doc, changes, w, State.RUNNING, f"the runner (pid {dead_pid}) ended without a complete "
-                      f"record; attempt {attempts} of {MAX_ATTEMPTS}", event="worker_tests_interrupted", **known)
+                      f"record; attempt {attempts} of {MAX_ATTEMPTS}{self._last_output(w.task_id, head)}",
+                      event="worker_tests_interrupted", **known)
         if attempts >= MAX_ATTEMPTS:
             blocked(f"{attempts} runs were interrupted or left no complete record for this head; run it by hand: "
                     f"python -B -m dev_supervisor.testreq run --task {w.task_id} --resume (add --ignore-running when the old "
                     f"process is known to be dead)", attempts=attempts, **known)
             return
         self._launch(w, doc, changes, key, attempts, known, max_run)
+
+    def _log(self, task_id: str, head: str) -> Path:
+        return Path(self.store.directory) / "test_evidence" / f"runner_{task_id}_{head[:12]}.log"
+
+    def _last_output(self, task_id: str, head: str) -> str:
+        """The end of what the runner printed, on one line; empty without a log. `_tail` scrubs before anything is cut."""
+        text = " ".join(testreq._tail(str(self._log(task_id, head)))[1].split())
+        return f"; last output: {text[-LOG_TAIL:]}" if text else ""
 
     @staticmethod
     def _bound(rec: Optional[Dict[str, Any]], task_id: str, head: str, diff: str, texts: Any) -> bool:
@@ -364,8 +374,10 @@ class WorkerTestScanner:
         self.store.write(DOC, doc)
         self._snapshot = json.dumps(doc, sort_keys=True)
         try:
+            log = self._log(w.task_id, known["head"])
+            log.parent.mkdir(parents=True, exist_ok=True)
             proc = self.spawn(w.task_id, w.worktree, str(self.store.directory), resume=attempts > 0, timeout=self.timeout,
-                              base=self.base)
+                              base=self.base, log_path=log)
         except Exception as e:                                          # noqa: BLE001 - recorded, never raised into the loop
             self._count(doc, key, attempts)                              # nothing ran: the attempt is not used
             self._set(doc, changes, w, State.BLOCKED, f"the runner could not be started ({type(e).__name__})", runner_pid=None,
