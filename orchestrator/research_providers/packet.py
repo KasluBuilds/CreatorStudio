@@ -12,6 +12,7 @@ import hashlib
 import os
 from dataclasses import dataclass
 from typing import Iterable, Optional
+from urllib.parse import urlsplit
 
 from research.agent import BriefBuilder, ResearchAgent
 from research.models import AudienceProfile, BriefType, Source, TopicKind, Uncertainty, UncertaintyKind
@@ -22,7 +23,8 @@ from research.scoring import CreatorInterests
 from research.sources import parse_partial_date
 
 from .client import Client, ResponseCache, Transport, UrllibTransport
-from .providers import MAX_WORDS, WIKI_LANGUAGES, QueryRejected, default_providers, topic_words, utf8
+from .providers import (EXTRA_PROVIDERS, MAX_WORDS, WIKI_LANGUAGES, QueryRejected, SearxngProvider, default_providers, searxng_address,
+                        topic_words, utf8)
 
 
 class InputRejected(ValueError):
@@ -60,6 +62,7 @@ class ResearchReport:
     rejected: tuple[dict, ...]
     failures: tuple[dict, ...]
     unverified: tuple[str, ...]
+    queries: tuple[dict, ...] = ()       # what was searched: {"words", "origin": topic | question | form, "text"}
 
     def to_dict(self) -> dict:
         return dataclasses.asdict(self)
@@ -67,20 +70,26 @@ class ResearchReport:
 
 def search_topic(topic: str, *, questions: Iterable[str] = (), transport: Optional[Transport] = None,
                  budget: Budget = Budget(), languages: tuple[str, ...] = WIKI_LANGUAGES,
-                 cache_dir: Optional[str | os.PathLike] = None) -> ResearchReport:
-    """Search every provider and return the report only. Without a `transport` the real network is used."""
-    return _run(topic, questions, transport, budget, languages, cache_dir)[0]
+                 cache_dir: Optional[str | os.PathLike] = None, forms: Iterable[str] = (), also: Iterable[str] = (),
+                 searxng: Optional[str] = None) -> ResearchReport:
+    """Search every provider and return the report only. Without a `transport` the real network is used. For `forms`,
+    `also` and `searxng` see `build_packet`."""
+    return _run(topic, questions, transport, budget, languages, cache_dir, forms, also, searxng)[0]
 
 
 def build_packet(topic: str, *, questions: Iterable[str] = (), transport: Optional[Transport] = None,
                  budget: Budget = Budget(), languages: tuple[str, ...] = WIKI_LANGUAGES, audience: str = "",
                  topic_kind: TopicKind = TopicKind.SCIENCE,
-                 cache_dir: Optional[str | os.PathLike] = None) -> tuple[dict, ResearchReport]:
+                 cache_dir: Optional[str | os.PathLike] = None, forms: Iterable[str] = (), also: Iterable[str] = (),
+                 searxng: Optional[str] = None) -> tuple[dict, ResearchReport]:
     """(packet for `creative_director.ResearchContext.from_packet`, report). A source that is down is listed in the
     report and in the packet; if all are down the packet is valid and says so. `topic_kind` is the caller's call:
     nothing here can classify a topic. Without a `transport` the real network is used.
-    Raises InputRejected only for an unusable topic or language."""
-    report, sources, agent = _run(topic, questions, transport, budget, languages, cache_dir)
+    `forms`: other wordings to search as they are, such as the English or scientific name of a Croatian topic; the
+    topic and questions stay as asked, and every source says which words found it. `also`: "news" (GDELT) and
+    "community" (Hacker News, leads only). `searxng`: https address of the user's own web search; None = not used.
+    Raises InputRejected only for an unusable topic, language, provider name or search address."""
+    report, sources, agent = _run(topic, questions, transport, budget, languages, cache_dir, forms, also, searxng)
     brief_id = "research-" + hashlib.sha256(report.topic.encode("utf-8")).hexdigest()[:12]
     audience = sanitize_text(utf8(audience), NOTE_MAX)
     b = BriefBuilder(brief_id, report.topic, AudienceProfile(audience or "not specified", language=languages[0]), agent,
@@ -102,17 +111,27 @@ def build_packet(topic: str, *, questions: Iterable[str] = (), transport: Option
 
 
 def _run(topic: str, questions: Iterable[str], transport: Optional[Transport], budget: Budget, languages: tuple[str, ...],
-         cache_dir) -> tuple[ResearchReport, list[Source], ResearchAgent]:
+         cache_dir, forms: Iterable[str] = (), also: Iterable[str] = (), searxng: Optional[str] = None) -> tuple[ResearchReport, list[Source], ResearchAgent]:
     try:
         words, _ = topic_words(topic)
     except QueryRejected as e:
         raise InputRejected(e.code, "the topic cannot be used as a public search query") from None
     if not languages or any(lang not in WIKI_LANGUAGES for lang in languages):
         raise InputRejected("LANGUAGE_UNSUPPORTED", f"supported: {', '.join(WIKI_LANGUAGES)}")
+    more = [EXTRA_PROVIDERS.get(x) for x in dict.fromkeys([also] if isinstance(also, str) else also)]
+    if None in more:
+        raise InputRejected("PROVIDER_UNKNOWN", f"supported: {', '.join(EXTRA_PROVIDERS)}")
+    hosts = {h for p in more for h in p.hosts}
+    if searxng is not None:
+        try:
+            hosts.add(urlsplit(searxng_address(searxng)).hostname)
+        except ValueError as e:
+            raise InputRejected("SEARCH_ADDRESS", str(e)) from None
     today = dt.date.today()
     client = Client(transport or UrllibTransport(), cache=ResponseCache(cache_dir) if cache_dir is not None else None,
-                    max_requests=budget.max_requests, max_seconds=budget.max_seconds)
-    providers = default_providers(client, tuple(dict.fromkeys(languages)))
+                    max_requests=budget.max_requests, max_seconds=budget.max_seconds, extra_hosts=hosts)
+    providers = [*default_providers(client, tuple(dict.fromkeys(languages))), *(p(client) for p in more),
+                 *([SearxngProvider(client, searxng)] if searxng is not None else [])]
     registry = ProviderRegistry()
     for p in providers:
         registry.register_search(p)
@@ -123,19 +142,26 @@ def _run(topic: str, questions: Iterable[str], transport: Optional[Transport], b
     if len(words) > MAX_WORDS:
         failures.append({"provider": "", "error": "QUERY_CUT",
                          "message": f"only the first {MAX_WORDS} words of the topic were searched"})
-    queries = [" ".join(words[:MAX_WORDS])]
+    queries = {" ".join(words[:MAX_WORDS]): ("topic", sanitize_text(utf8(topic), TITLE_MAX))}
     for q in [questions] if isinstance(questions, str) else questions:
         asked.append(sanitize_text(utf8(q) if isinstance(q, str) else "", NOTE_MAX))
         try:
             question, telling = topic_words(q)
             extra = [w for w in dict.fromkeys(question) if w not in words] if telling else []
-            queries.append(" ".join((words + extra)[:MAX_WORDS]))
+            queries.setdefault(" ".join((words + extra)[:MAX_WORDS]), ("question", asked[-1]))
             if extra and len(words) + len(extra) > MAX_WORDS:
                 failures.append({"provider": "", "error": "QUERY_CUT", "message":
                                  f"a question was not searched with all its words (limit {MAX_WORDS} with the topic)"})
         except QueryRejected as e:
             failures.append({"provider": "", "error": e.code, "message": "a question was not sent to any source"})
-    queries = list(dict.fromkeys(queries))
+    for form in [forms] if isinstance(forms, str) else forms:
+        try:
+            said = topic_words(form)[0]
+            queries.setdefault(" ".join(said[:MAX_WORDS]), ("form", sanitize_text(utf8(form), NOTE_MAX)))
+            if len(said) > MAX_WORDS:
+                failures.append({"provider": "", "error": "QUERY_CUT", "message": f"only the first {MAX_WORDS} words of a form were searched"})
+        except QueryRejected as e:
+            failures.append({"provider": "", "error": e.code, "message": "a form of the topic was not sent to any source"})
 
     spent = ResearchBudget(max_queries=budget.max_searches, max_sources=budget.max_sources)
     rejected: list[dict] = []
@@ -149,6 +175,7 @@ def _run(topic: str, questions: Iterable[str], transport: Optional[Transport], b
             exhausted = True
             break
 
+    failures += [{"provider": e["provider"], "error": "INCOMPLETE", "message": e["problem"]} for e in client.searches if e.get("problem")]
     sources = _apply_facts(agent.catalog.sources, providers, rejected)
     planned = len(queries) * len(providers)
     if not any(e["status"] == "ok" for e in client.searches):
@@ -165,7 +192,8 @@ def _run(topic: str, questions: Iterable[str], transport: Optional[Transport], b
         background_topics=tuple({"title": s.title, "language": s.language, "source_id": s.id}
                                 for s in sources if s.provider.startswith("wikipedia-")),
         open_questions=tuple(q for q in asked if q), rejected=tuple(rejected), failures=tuple(failures),
-        unverified=tuple(_unverified(status, len(sources), failures, exhausted)))
+        unverified=tuple(_unverified(status, len(sources), failures, exhausted)),
+        queries=tuple({"words": w, "origin": origin, "text": text} for w, (origin, text) in queries.items()))
     return report, sources, agent
 
 
@@ -190,9 +218,13 @@ def _apply_facts(sources: list[Source], providers: list, rejected: list[dict]) -
 
 
 def _source_entry(s: Source, providers: list) -> dict:
+    facts = _facts(s, providers)
+    found_by = [by for f in facts for by in f["found_by"]]
     return {"id": s.id, "title": s.title, "url": s.url, "doi": s.doi, "publisher": s.publisher, "authors": list(s.authors),
-            "published": s.published, "last_edited": next((f["last_edited"] for f in _facts(s, providers)
-                                                           if f.get("last_edited")), None),
+            "published": s.published, "last_edited": next((f["last_edited"] for f in facts if f.get("last_edited")), None),
+            "seen_on": next((f["seen_on"] for f in facts if f.get("seen_on")), None),        # by the news index
+            "links_to": next((f["links_to"] for f in facts if f.get("links_to")), ""),        # the page a discussion is about
+            "found_by": found_by, "lead_only": any(by["channel"] == "community" for by in found_by),
             "retrieved_on": s.retrieved_at.isoformat(), "language": s.language,
             "declared_type": s.declared_type.value if s.declared_type else None, "classified_type": s.source_type.value,
             "peer_reviewed": "unknown", "retracted": s.retracted, "providers": s.provider.split(","),
@@ -208,7 +240,7 @@ def _unverified(status: str, count: int, failures: list[dict], exhausted: bool) 
     elif not count:
         out.append("The searches returned no usable source. That is not evidence that none exists.")
     down = dict.fromkeys(f["provider"] for f in failures if f["provider"] and f["provider"] != "cache")
-    out += [f"Incomplete search: {name} failed for at least one query." for name in down]
+    out += [f"Incomplete search: {name} failed or was cut short for at least one query." for name in down]
     out += [f"Incomplete search: {m}." for m in dict.fromkeys(f["message"] for f in failures if not f["provider"])]
     if exhausted:
         out.append("Incomplete search: the budget of this run was used up.")

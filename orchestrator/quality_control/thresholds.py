@@ -49,6 +49,7 @@ class QCThresholds:
     # captions
     caption_target_cps: float = _d(17.0, "comfortable reading speed, characters per second")
     caption_max_cps: float = _d(25.0, "above this most people cannot finish reading")
+    caption_spoken_max_cps: float = _d(35.0, "a caption may be this fast where the person talks that fast; above it the times are wrong")
     caption_min_s: float = _d(0.8, "comfortable minimum time on screen")
     caption_flash_s: float = _d(0.4, "below this a caption is only a flash")
     caption_max_s: float = _d(7.0, "longer captions look stuck")
