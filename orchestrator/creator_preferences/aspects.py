@@ -47,6 +47,7 @@ class Aspect:
 ASPECTS = {a.key: a for a in (
     Aspect("pauses", "editor", "kept_pause_s", "Were the pauses between sentences too short, too long or right?", 0.5, 0.15, 0.2, 0.9, "shorter", "longer"),
     Aspect("broll_gap", "editor", "broll_spacing_s", "Did pictures over your speech come too often, too rarely or right?", 6.0, 2.0, 2.0, 30.0, "more_often", "less_often"),
+    Aspect("broll_length", "editor", "broll_max_s", "Did a picture over your speech stay too short, too long or right?", 6.0, 2.0, 2.0, 12.0, "shorter", "longer"),
     Aspect("music", "editor", "music", "Do you want music under your speech?", True),
     Aspect("music_level", "editor", "music_gain_db", "Was the music too quiet, too loud or right?", -26, 3, -40, -14, "quieter", "louder"),
     Aspect("titles", "editor", "titles", "Do you want section titles on the picture?", True),
@@ -54,5 +55,8 @@ ASPECTS = {a.key: a for a in (
     Aspect("cold_open", "editor", "force_cold_open", "Should a strong moment be placed before the beginning?", False),
     Aspect("restarts", "editor", "cut_restarts", "Should unfinished sentences that you start again be cut?", True),
     Aspect("short_length", "shorts", "max_duration_s", "Were the shorts too short, too long or right?", 90.0, 15.0, 15.0, 90.0, "shorter", "longer"),
+    Aspect("short_count", "shorts", "max_shorts", "Were there too few shorts, too many or right?", 5, 1, 1, 10, "fewer", "more"),
+    Aspect("short_pauses", "shorts", "kept_pause_s", "Were the pauses in the shorts too short, too long or right?", 0.35, 0.1, 0.1, 0.6, "shorter", "longer"),
+    Aspect("short_title", "shorts", "hook_title", "Do you want a title at the start of a short?", False),
     Aspect("short_captions", "shorts", "captions", "Do you want captions in the shorts?", True),
 )}
