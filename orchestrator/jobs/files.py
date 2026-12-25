@@ -1,8 +1,9 @@
 """Reading beside a running production without disturbing it.
 
-On Windows an open file cannot be replaced or deleted by another process. A viewer that opened `project_state.json` or the run lock
-at the wrong moment would make the pipeline's own write fail. So files are read in one go, only when they changed, not while the
-state is being written, and with a handle that lets others delete the file."""
+On Windows an open file cannot be replaced by another process, also not when the reader shares it for deletion (measured: most writes
+failed). A viewer that opened `project_state.json` at the wrong moment would make the pipeline's own write fail. So the viewer opens it only
+while it holds the project's state lock, for which a writer waits (`creator_state.util.FileLock`, 10 s). The system removes that lock file when
+the viewer closes it or dies. Everything else is read in one go and only when it changed."""
 from __future__ import annotations
 
 import os
@@ -10,7 +11,14 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-STATE_LOCK_WAIT_S = 0.3
+from creator_state.project import Project
+
+STATE_LOCK_WAIT_S = 1.0
+STATE_LOCK_STALE_S = 120.0       # `FileLock` takes a lock this old for the remains of a crash; then nobody is writing
+
+
+class StateBusy(OSError):
+    """The state was being written all the time; nothing was opened."""
 
 
 def _open(path: Path):
@@ -55,10 +63,44 @@ class Reader:
         raise AssertionError
 
     def read_state(self, project: Path) -> bytes:
-        end = time.monotonic() + STATE_LOCK_WAIT_S
-        while (project / ".state.lock").exists() and time.monotonic() < end:
+        """The recorded state. Raises OSError; StateBusy when it could not be opened without being in the way of a writer."""
+        path = project / "project_state.json"
+        if os.name != "nt":
+            return self.read(path)              # an open file can be replaced there
+        st = os.stat(path)
+        old = self._seen.get((str(path), None))
+        if old and old[0] == (st.st_mtime_ns, st.st_size):
+            return old[1]
+        lock = _hold(project / Project.LOCK_FILE)
+        if lock is None:
+            if old:
+                return old[1]                   # what was true a moment ago
+            if not _left_behind(project / Project.LOCK_FILE):
+                raise StateBusy("the state is being written")
+            return self.read(path)
+        try:
+            return self.read(path)
+        finally:
+            os.close(lock)
+
+
+def _left_behind(lock: Path) -> bool:
+    try:
+        return time.time() - os.stat(lock).st_mtime > STATE_LOCK_STALE_S
+    except OSError:
+        return False
+
+
+def _hold(path: Path) -> int | None:
+    """The state lock, taken the way `FileLock` takes it, or None when a writer keeps it. A lock that a crash left behind is not removed here."""
+    end = time.monotonic() + STATE_LOCK_WAIT_S
+    while True:
+        try:
+            return os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_TEMPORARY)       # O_TEMPORARY: gone when it is closed
+        except (FileExistsError, PermissionError):
+            if time.monotonic() >= end:
+                return None
             time.sleep(0.01)
-        return self.read(project / "project_state.json")
 
 
 def _process_start(pid: int) -> float | bool:

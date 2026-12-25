@@ -12,7 +12,7 @@ from creator_state import recovery, schema
 from creator_state.project import Project, StateError
 from creator_state.schema import COMPLETED, DONE_STATUSES, FAILED, IN_PROGRESS, OP_STARTED, PENDING
 
-from .files import Reader, run_lock
+from .files import Reader, StateBusy, run_lock
 from .text import clean
 
 STATUSES = ("running", "waiting", "failed", "interrupted", "damaged", "not_started", "completed")       # also the order of the list
@@ -96,8 +96,13 @@ def _outputs(folder: Path, state: dict) -> tuple[list[dict], int]:
     return rows[:SHOWN["outputs"]], max(0, len(rows) - SHOWN["outputs"])
 
 
-def _quality(folder: Path, state: dict, stages: dict, reader: Reader) -> list[dict]:
+def _quality(folder: Path, state: dict, stages: dict, reader: Reader, running: bool) -> list[dict]:
+    def busy(stage: str) -> bool:           # a running stage may replace its result at any moment: an open file would stop it
+        return running and state["stages"][stage]["status"] == IN_PROGRESS
+
     def row(what: str, stage: str, rel: str) -> None:
+        if busy(stage):
+            return
         try:
             made = (folder / rel).stat().st_mtime
             q = json.loads(reader.read(folder / rel))
@@ -114,7 +119,7 @@ def _quality(folder: Path, state: dict, stages: dict, reader: Reader) -> list[di
     row("review copy", "review_iteration", "qc/review_qc.json")
     row("long form", "long_form_delivery", "qc/final_qc.json")
     try:
-        index = json.loads(reader.read(folder / "short_form" / "shorts.json"))
+        index = {"delivered": [], "failed": []} if busy("short_form") else json.loads(reader.read(folder / "short_form" / "shorts.json"))
         ids = [str(x["concept_id"]) for x in [*index["delivered"], *index["failed"]]]
     except (OSError, ValueError, KeyError, TypeError, RecursionError):
         ids = []
@@ -169,6 +174,8 @@ def read_job(folder: Path, reader: Reader | None = None, now: datetime | None = 
             state = json.loads(reader.read_state(folder).decode("utf-8"))
         except FileNotFoundError:
             return _damaged(folder, "project_state.json is missing")
+        except StateBusy:
+            return _damaged(folder, "project_state.json is being written, or a writer has just crashed; look again in two minutes")
         except OSError as exc:
             return _damaged(folder, f"project_state.json cannot be read ({type(exc).__name__})")
         except (ValueError, RecursionError) as exc:
@@ -268,7 +275,7 @@ def _job(folder: Path, state: dict, reader: Reader, now: str, prices) -> dict:
         "stages": list(stages.values()), "operation": ops[-1] if ops else None,
         "attempts": sum(x["attempts"] for x in stages.values()), "retries": sum(x["retries"] for x in stages.values()),
         "questions": questions, "approvals": approvals, "failed": failed, "next": list(dict.fromkeys(steps)),
-        "outputs": outputs, "outputs_left_out": more_outputs, "quality": _quality(folder, state, stages, reader),
+        "outputs": outputs, "outputs_left_out": more_outputs, "quality": _quality(folder, state, stages, reader, running),
         "warnings": warnings[:SHOWN["warnings"]], "warnings_left_out": max(0, len(warnings) - SHOWN["warnings"]), "log_cut": cut,
         "history": history[-SHOWN["history"]:],
         "log": [{"at": e.get("ts") if isinstance(e.get("ts"), str) else None, "level": say(e.get("level"), limit=10), "kind": say(e.get("kind"), limit=60),

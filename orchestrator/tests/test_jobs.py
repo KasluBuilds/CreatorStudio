@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import types
 import unittest
@@ -40,7 +41,8 @@ def dead_pid() -> int:
 
 
 def picture(root: Path) -> dict:
-    return {str(p.relative_to(root)): (p.stat().st_mtime_ns, p.read_bytes() if p.is_file() else None) for p in [root, *root.rglob("*")]}
+    """Every file with its time and content, and every folder. The time of a folder changes when the state lock is taken for a moment."""
+    return {str(p.relative_to(root)): (p.stat().st_mtime_ns, p.read_bytes()) if p.is_file() else None for p in [root, *root.rglob("*")]}
 
 
 class Base(unittest.TestCase):
@@ -334,6 +336,65 @@ class FileTests(Base):
         with _open(lock):
             lock.unlink()               # on Windows this fails when the file is opened in the ordinary way
         self.assertFalse(lock.exists())
+
+    def test_readers_never_make_a_write_fail(self):
+        """The defect of pull request 306: on Windows a write of the state failed when a viewer had the file open."""
+        p, stop, errors, reads = self.project(), threading.Event(), [], [0] * 3
+
+        def look(i):
+            while not stop.is_set():
+                try:
+                    json.loads(Reader().read_state(p.dir))
+                    reads[i] += 1
+                except Exception as exc:  # noqa: BLE001 - collected and shown
+                    errors.append(repr(exc))
+        viewers = [threading.Thread(target=look, args=(i,)) for i in range(3)]
+        for v in viewers:
+            v.start()
+        try:
+            for i in range(60):
+                p.add_note(f"note {i}")                 # raises when the state cannot be replaced
+        finally:
+            stop.set()
+            for v in viewers:
+                v.join()
+        self.assertEqual(errors, [])
+        self.assertGreater(min(reads), 0)
+        self.assertFalse((p.dir / Project.LOCK_FILE).exists())
+        self.assertIn("note 59", (p.dir / "project_state.json").read_text(encoding="utf-8"))
+
+    @unittest.skipUnless(os.name == "nt", "only Windows refuses to replace an open file")
+    def test_the_lock_of_a_viewer_that_dies_does_not_stay(self):
+        p = self.project()
+        lock = p.dir / Project.LOCK_FILE
+        code = "import os, sys; sys.path.insert(0, sys.argv[1]); from pathlib import Path; from jobs.files import _hold; assert _hold(Path(sys.argv[2])) is not None; os._exit(9)"
+        got = subprocess.run([sys.executable, "-B", "-c", code, str(Path(__file__).resolve().parents[1]), str(lock)], capture_output=True)
+        self.assertEqual((got.returncode, lock.exists()), (9, False), got.stderr)
+
+    @unittest.skipUnless(os.name == "nt", "only Windows refuses to replace an open file")
+    def test_a_writer_that_holds_the_state(self):
+        p, r = self.project(), Reader()
+        with mock.patch("jobs.files.STATE_LOCK_WAIT_S", 0.05):
+            with util.FileLock(p.dir / Project.LOCK_FILE), mock.patch("jobs.files._open", side_effect=AssertionError("opened while it is written")):
+                self.assertIn("being written", self.job(p, reader=r)["reason"])
+            self.assertEqual(self.job(p, reader=r)["status"], "not_started")
+            p.start_stage("ingest")
+            with util.FileLock(p.dir / Project.LOCK_FILE), mock.patch.object(r, "read_state", wraps=r.read_state) as asked:
+                self.assertEqual(self.job(p, reader=r)["status"], "not_started")        # what was true a moment ago
+                asked.assert_called_once()
+            left = write(p.dir / Project.LOCK_FILE, "pid=1")            # a crash long ago: nobody is writing
+            os.utime(left, (time.time() - 500,) * 2)
+            self.assertEqual(self.job(p, reader=r)["status"], "not_started")
+            self.assertEqual(self.job(p)["status"], "interrupted")
+            self.assertTrue(left.exists())
+
+    def test_results_of_the_running_stage_are_not_opened(self):
+        p = self.project(until="review_iteration")
+        p.start_stage("review_iteration")
+        write(p.dir / "qc/review_qc.json", '{"verdict": "pass", "issues": [], "human_review": []}')
+        self.assertEqual(len(self.job(p)["quality"]), 1)
+        self.lock(p, os.getpid())
+        self.assertEqual((self.job(p)["status"], self.job(p)["quality"]), ("running", []))
 
     def test_unchanged_files_are_not_opened_again(self):
         p, r = self.project(), Reader()
