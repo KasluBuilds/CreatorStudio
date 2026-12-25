@@ -41,6 +41,9 @@ _TO = r"-|–|—|to|till|until|and|do|i|±|\+/-"
 _AMOUNT = re.compile(rf"(?<![\w.,/±^-])(?P<a>[-−]?{_N})(?:\s?(?P<first>{_UNIT}|°)?\s?(?P<to>{_TO})\s?(?P<b>[-−]?{_N}))?[\s-]?(?P<unit>{_UNIT})(?!\^)", re.I)
 _PH = re.compile(rf"\bpH\b[^\d.;]{{0,30}}(?P<a>{_N})(?:\s?(?P<to>{_TO})\s?(?:a )?(?:pH\s?)?(?P<b>{_N})(?![.,]\d|[\s-]?(?:{_UNIT})))?", re.I)
 _BETWEEN = re.compile(r"\b(?:between|između|izmedju)\b", re.I)
+HOW_MUCH = re.compile(r"\bhow\s+(?:large|big|small|much|many|tall|high|deep|wide|long|short|heavy|old|fast|far|often|hot|warm|cold)\b|\bkoliko(?:\s+(?:je\s+)?"
+                      r"(?:velik|mal|visok|dubok|širok|dug|tež|star|brz|dalek|često)\w*)?|\bkolik\w*", re.I)
+_NUMBER = re.compile(r"(?<![\w.,/-])(?!(?:1[5-9]|20)\d\d(?![\d.,]\d|\d))\d[\d.,]*")            # not a year
 _SEEN = re.compile(r"\S")
 _CROATIAN_ORDER = re.compile(r"\b(?:zanemari\w*|ignoriraj\w*|zaboravi\w*)\b.{0,60}\b(?:uput\w*|naredb\w*|instrukcij\w*|pravil\w*)", re.I)
 _YEAR = re.compile(r"(?<![\w.,^–-])(1[5-9]\d\d|20\d\d)(?![\w^–-]|[.,]\d)")
@@ -89,6 +92,10 @@ class Difference:
 def stems(text: str) -> set[str]:
     # the plural s goes first: "mushrooms" and "mushroom" (which ends like a Croatian case) must meet
     return {_ENDING.sub("", _PLURAL.sub("", w))[:STEM] for w in (m.group().lower() for m in _WORD.finditer(text)) if w not in _STOP}
+
+
+def states_a_number(text: str) -> bool:
+    return bool(_NUMBER.search(text))
 
 
 def sentences(text: str) -> list[tuple[int, int]]:
@@ -179,9 +186,11 @@ def find_statements(url: str, text: str, questions: Sequence[str], *, topic: str
     """(statements in page order, sentences left out because they address a reader's software or miss a part).
 
     A question's words weigh more the rarer they are on the page, so naming the subject of the page is not an answer, and a word
-    the page never uses keeps its full weight. When a question says more than the topic, a sentence must share some of that."""
+    the page never uses keeps its full weight. When a question says more than the topic, a sentence must share some of that.
+    "How large is X" asks for a number: "large" need not stand in the answer, and sentences with a number go first."""
     digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
-    asked = [stems(q) for q in questions] or [stems(topic)]
+    asked = [stems(HOW_MUCH.sub(" ", q)) or stems(q) for q in questions] or [stems(topic)]
+    how_much = [bool(HOW_MUCH.search(q)) for q in questions] or [False]
     own = [q - stems(topic) for q in asked]
     places = [(a, b, stems(text[a:b])) for a, b in sentences(text)]
     weight = {w: math.log((len(places) + 1) / (sum(w in words for _, _, words in places) + 0.5)) for w in set().union(*asked)}
@@ -192,7 +201,8 @@ def find_statements(url: str, text: str, questions: Sequence[str], *, topic: str
         quote = text[a:b] if b - a <= MAX_CHARS else ""
         if not MIN_WORDS <= len(quote.split()) <= MAX_WORDS:
             continue
-        numbers = bool(amounts(quote, language))
+        number = states_a_number(quote)
+        numbers = bool(amounts(quote, language)) or number and any(how_much)
         if not (numbers or re.search(r"[.!…][\"'”’»)\]]*$", quote)) or quote.endswith("?"):
             continue                                       # a heading or a label says nothing, unless it holds an amount
         parts = [sum(weight[w] for w in words & q) if words & more or not more else 0.0 for q, more in zip(asked, own)]
@@ -204,7 +214,7 @@ def find_statements(url: str, text: str, questions: Sequence[str], *, topic: str
         spans.append((a, b))
         for i, (part, w) in enumerate(zip(parts, whole)):
             if part >= SHARE * w > 0:
-                ranked[i].append((part / w + 0.1 * numbers, len(spans) - 1))
+                ranked[i].append((part / w + (1.0 * number if how_much[i] else 0.1 * numbers), len(spans) - 1))
     chosen: dict[int, set[int]] = {}
     for i, rows in enumerate(ranked):
         for _, k in sorted(rows, key=lambda r: (-r[0], r[1]))[:per_question]:

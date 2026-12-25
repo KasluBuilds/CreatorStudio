@@ -10,7 +10,7 @@ import re
 from typing import Mapping, Sequence
 
 from source_reading.kinds import ACADEMIC, COMMENTARY, PRIMARY, REFERENCE, SOCIAL, UNKNOWN
-from source_reading.statements import _meet, amounts, stems
+from source_reading.statements import HOW_MUCH, _meet, amounts, states_a_number, stems
 from source_reading.web import site
 
 from . import suggest
@@ -24,7 +24,7 @@ RENEW_AFTER_DAYS = {"breaking": 1, "temporary_spike": 3, "emerging": 7, "weak_si
 KEY_PER_QUESTION = 4                     # as many as a section of the outline takes
 ASKED = {"temperature": r"temperat\w*|how (?:hot|warm|cold)|stupnj\w*",
          "time": r"how long|how many (?:days|weeks|months|hours|minutes)|koliko (?:dugo|traje|dana|tjedana|mjeseci|sati|minuta)",
-         "pH": r"ph", "share": r"humidity|percentage|what share|vlag\w*|vlažnost\w*|post(?:o|ot\w*)"}
+         "pH": r"ph", "number": HOW_MUCH.pattern, "share": r"humidity|percentage|what share|vlag\w*|vlažnost\w*|post(?:o|ot\w*)"}
 OLD_NEWS_DAYS = 30                      # for a topic whose state is breaking, temporary_spike or emerging
 
 
@@ -138,10 +138,11 @@ def _choose_key(claims: list[dict], questions: Sequence[str], topic: str, source
             if wanted:                                   # a temperature, but of what?
                 rest = re.findall(r"[^\W\d_]{4,}", _ASKED.sub(" ", q))
                 c["not_mentioned"] = [w for w in rest if stems(w) and not stems(w) & (stems(c["text"]) | about)]
-            if not wanted or wanted & {a.what for a in amounts(c["text"], c["language"])}:
+            if not wanted or wanted & _stated(c):
                 words, title = stems(c["text"]), stems(sources[c["source"]]["title"])
-                left.append((2 * len(words & (stems(q) - about)) + min(1, len(words & about)) + min(2, len(title & about)) + (c["kind"] in (PRIMARY, ACADEMIC))
-                             + any(a.what != "year" for a in amounts(c["text"], c["language"])) - 2 * bool(_CITES.search(c["text"])), c))
+                named = len(words & stems(HOW_MUCH.sub(" ", q))) if "number" in wanted else 2 * len(words & (stems(q) - about)) + min(1, len(words & about))
+                left.append((named + min(2, len(title & about)) + (c["kind"] in (PRIMARY, ACADEMIC))
+                             + ("number" not in wanted and any(a.what != "year" for a in amounts(c["text"], c["language"]))) - 2 * bool(_CITES.search(c["text"])), c))
         while left and len(taken) < KEY_PER_QUESTION:
             best = max(left, key=lambda x: x[0] - 2 * sum(site(t["url"]) == site(x[1]["url"]) for t in taken))
             left.remove(best)
@@ -155,7 +156,12 @@ _ASKED = re.compile(rf"(?<!\w)(?:{'|'.join(ASKED.values())})(?!\w)", re.I)
 
 
 def asked_amounts(question: str) -> set[str]:
-    return {what for what, words in ASKED.items() if re.search(rf"(?<!\w)(?:{words})(?!\w)", question, re.I)}
+    found = {what for what, words in ASKED.items() if re.search(rf"(?<!\w)(?:{words})(?!\w)", question, re.I)}
+    return found - {"number"} or found                   # "how long" asks for a time, not for any number
+
+
+def _stated(c: Mapping) -> set[str]:
+    return {a.what for a in amounts(c["text"], c["language"])} | ({"number"} if states_a_number(c["text"]) else set())
 
 
 def _fits(a: Mapping, b: Mapping) -> bool:

@@ -109,6 +109,7 @@ def _dangerous(text: str) -> bool:
 
 
 def directions(questions: Sequence[str], claims: Sequence[Mapping], conflicts: Sequence[Mapping], language: str) -> list[dict]:
+    from .assemble import asked_amounts              # that module uses this one
     out = [line("conflict", language, d["claims"]) for d in conflicts]
     if len(questions) > 1:
         out.append(line("chapters", language, [f"q{i + 1}" for i in range(len(questions))], questions[0]))
@@ -118,7 +119,7 @@ def directions(questions: Sequence[str], claims: Sequence[Mapping], conflicts: S
             out.append(line("open", language, [f"q{i + 1}"], q))
         safe = [c for c in mine if not c["not_mentioned"] and not _dangerous(q + "\n" + c["text"])]
         measured = {x for ids in _kinds(safe).values() for x in ids}
-        if measured:
+        if measured and "number" not in asked_amounts(q):       # nobody weighs a genome in front of the camera
             out.append(line("test", language, sorted(measured), q))
     careful = [c["id"] for c in claims if c["careful"] and c["key_for"]]
     return out + ([line("careful", language, careful)] if careful else [])

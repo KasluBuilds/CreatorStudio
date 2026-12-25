@@ -265,6 +265,19 @@ class SourceTests(Case):
         self.assertEqual(asked_amounts("Koja je temperatura potrebna?"), {"temperature"})
         self.assertEqual(asked_amounts(SUBSTRATE), set())
 
+    def test_a_question_how_large_needs_a_quote_with_a_number(self):
+        """Found with the first real topic: the size stood on three pages and no quote gave it, because "large" was looked for as a word."""
+        ask = "How large is the mushroom genome?"
+        page = html("By studying large genomes, scientists hope to learn how mushrooms grow and adapt.", "The oyster mushroom has a genome of 35 million letters, they wrote.")
+        p = self.make({A: page}, questions=[ask], topic={"title": "Mushroom genome was read"})
+        self.assertEqual([c["text"] for c in p["claims"] if c["key_for"]], ["The oyster mushroom has a genome of 35 million letters, they wrote."])
+        self.assertNotIn("NOT_STATED", {u.get("code") for u in p["unknowns"]})
+        self.assertNotIn("test", {d["rule"] for d in p["directions"]})
+        q = self.make({A: html("By studying large genomes, scientists hope to learn how the mushroom genome changed in 2024.")}, folder=self.dir.with_name("other"),
+                      questions=[ask], topic={"title": "Mushroom genome was read"})
+        self.assertIn("NOT_STATED", {u.get("code") for u in q["unknowns"]})             # a year is no size
+        self.assertEqual((asked_amounts("How long does it take?"), asked_amounts("Kolik je genom?")), ({"time"}, {"number"}))
+
     def test_sentences_about_other_things_are_no_dispute(self):
         p = self.make({A: html("The substrates are used in a bag with a diameter of 250 mm and a height of 850 mm."), B: html("The grains that are used for other substrates are packed in a small bag of 20 cm.")})
         self.assertEqual([d["close"] for d in p["conflicts"]], [False])
