@@ -25,6 +25,7 @@ _ATOM, _RSS1, _DC = "{http://www.w3.org/2005/Atom}", "{http://purl.org/rss/1.0/}
 _RDF, _HT, _CONTENT = "{http://www.w3.org/1999/02/22-rdf-syntax-ns#}", "{https://trends.google.com/trending/rss}", "{http://purl.org/rss/1.0/modules/content/}"
 _BASE = "{http://www.w3.org/XML/1998/namespace}base"
 _ENCODINGS = {"iso-8859-1", "iso-8859-2", "windows-1250", "windows-1252"}
+_FOOTER = re.compile(r"\s*The post .{1,300} appeared first on .{1,80}\.?\s*$", re.S)       # WordPress adds it to every summary
 _ZONES = {"CET": 1, "CEST": 2}      # the ones Croatian sites write; the standard library does not know them
 _TRACKING = re.compile(r"(?:utm_\w+|at_(?:medium|campaign|link\w*|custom\w*|format|ptr\w*|bbc\w*)|fbclid|gclid|dclid|yclid|msclkid|igshid|mc_[ce]id|_ga|cmp|ns_\w+)", re.I)
 
@@ -69,7 +70,7 @@ def plain(text: str, limit: int) -> str:
     p = _Text()
     p.feed(text)
     p.close()
-    return sanitize_text("".join(p.out), limit)
+    return sanitize_text(_FOOTER.sub("", "".join(p.out)), limit)
 
 
 def utc(text: str, now: dt.datetime) -> tuple[str | None, str]:
@@ -155,6 +156,9 @@ def _root(body: bytes, charset: str | None) -> ET.Element:
     encoding = (charset or (declared.group(1) if declared else "")).lower()
     if encoding in _ENCODINGS:
         body = body.decode(encoding, "replace").encode("utf-8")
+    # A web page quoted inside an entry may bring its own DOCTYPE. It is taken out, never skipped over: whatever is left is
+    # refused by `_xml`, so a text that only looks quoted gains nothing.
+    body = re.sub(rb"<!\[CDATA\[.*?\]\]>", lambda m: re.sub(rb"<!\s*doctype[^<>]*>", b"", m.group(), flags=re.I), body, flags=re.S)
     try:
         return _xml(body)
     except FetchError as exc:

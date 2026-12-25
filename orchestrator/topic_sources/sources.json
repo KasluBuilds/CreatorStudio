@@ -7,19 +7,19 @@
  "gives": "search words that are rising in Croatia, about how often they were searched, and news beside them",
  "access": "public",
  "kind": "search_trend",
- "language": "hr",
+ "language": "",
  "region": "HR",
  "category": "",
  "reliability": "aggregator",
  "update_every": "several times a day (not measured)",
  "min_interval_s": 3600,
- "limits": "a short list; the number is a rounded lower bound; most entries are sport, people and weather; no history",
+ "limits": "a short list (10 entries seen); the number is a rounded lower bound; the entries seen were mostly people, sport and news; does not say the language of the words; no history",
  "on_failure": "this source is left out of the run and its state says why; the others go on",
  "enabled": true,
  "why": "on: the only free list of what people in Croatia search for",
  "tested": {
   "on": "2026-12-25",
-  "result": "answered one request, robots.txt allowed it; entries were not read"
+  "result": "one live run: 10 items, all with a date and a number of searches"
  }
 },
 {
@@ -40,7 +40,10 @@
  "on_failure": "this source is left out of the run and its state says why; the others go on",
  "enabled": true,
  "why": "on: counted, not estimated interest in Croatian",
- "tested": null
+ "tested": {
+  "on": "2026-12-25",
+  "result": "one live run: 50 items with views of 2026-12-24"
+ }
 },
 {
  "id": "wikipedia-views-en",
@@ -56,11 +59,14 @@
  "reliability": "primary",
  "update_every": "once a day",
  "min_interval_s": 21600,
- "limits": "one day; a view is not a viewer; mostly people, films and sport; no publication date",
+ "limits": "one day; a view is not a viewer; often people and films; no publication date",
  "on_failure": "this source is left out of the run and its state says why; the others go on",
  "enabled": true,
  "why": "on: counted, not estimated interest in English",
- "tested": null
+ "tested": {
+  "on": "2026-12-25",
+  "result": "one live run: 50 items with views of 2026-12-24"
+ }
 },
 {
  "id": "bug-hr",
@@ -82,7 +88,7 @@
  "why": "on: technology in Croatian",
  "tested": {
   "on": "2026-12-25",
-  "result": "answered one request, robots.txt allowed it; entries were not read"
+  "result": "one live run: 50 items, all with a date"
  }
 },
 {
@@ -105,7 +111,7 @@
  "why": "on: the one general Croatian list, so that a large event at home is seen",
  "tested": {
   "on": "2026-12-25",
-  "result": "answered one request, robots.txt allowed it; entries were not read"
+  "result": "one live run: 150 items, all with a date"
  }
 },
 {
@@ -220,7 +226,7 @@
  "why": "on: science; mostly press releases of universities, so follow the study itself",
  "tested": {
   "on": "2026-12-25",
-  "result": "answered one request, robots.txt allowed it; entries were not read"
+  "result": "one live run: 60 items, all with a date"
  }
 },
 {
@@ -243,7 +249,7 @@
  "why": "on: biology, the nearest feed to mycology; many entries are press releases",
  "tested": {
   "on": "2026-12-25",
-  "result": "answered one request, robots.txt allowed it; entries were not read"
+  "result": "one live run: 30 items, all with a date"
  }
 },
 {
@@ -266,7 +272,7 @@
  "why": "on: science and environment for a general audience",
  "tested": {
   "on": "2026-12-25",
-  "result": "answered one request, robots.txt allowed it; entries were not read"
+  "result": "one live run: 37 items, all with a date; 5 more entries repeated one of them"
  }
 },
 {
@@ -289,7 +295,7 @@
  "why": "on: things people build themselves",
  "tested": {
   "on": "2026-12-25",
-  "result": "answered one request, robots.txt allowed it; entries were not read"
+  "result": "one live run: 7 items, all with a date"
  }
 },
 {
@@ -309,10 +315,10 @@
  "limits": "only the newest entries of the feed; no number of readers",
  "on_failure": "this source is left out of the run and its state says why; the others go on",
  "enabled": true,
- "why": "on: science first hand",
+ "why": "on: science first hand; not read yet, see tested",
  "tested": {
   "on": "2026-12-25",
-  "result": "answered one request, robots.txt allowed it; entries were not read"
+  "result": "one live run: NOT READ: the answer contained a DOCTYPE and was refused. Since then a DOCTYPE quoted inside an entry is taken out; whether that was the cause has not been seen"
  }
 },
 {
@@ -335,7 +341,7 @@
  "why": "on: science and technology",
  "tested": {
   "on": "2026-12-25",
-  "result": "answered one request, robots.txt allowed it; entries were not read"
+  "result": "one live run: 20 items, all with a date"
  }
 },
 {
@@ -358,7 +364,7 @@
  "why": "on: science for a general audience",
  "tested": {
   "on": "2026-12-25",
-  "result": "answered one request, robots.txt allowed it; entries were not read"
+  "result": "one live run: 26 items, all with a date"
  }
 },
 {
@@ -381,7 +387,7 @@
  "why": "on: long explanations of research, biology among them",
  "tested": {
   "on": "2026-12-25",
-  "result": "answered one request, robots.txt allowed it; entries were not read"
+  "result": "one live run: 5 items, all with a date"
  }
 },
 {
@@ -404,7 +410,7 @@
  "why": "on: do-it-yourself projects",
  "tested": {
   "on": "2026-12-25",
-  "result": "answered one request, robots.txt allowed it; entries were not read"
+  "result": "one live run: 10 items, all with a date"
  }
 },
 {

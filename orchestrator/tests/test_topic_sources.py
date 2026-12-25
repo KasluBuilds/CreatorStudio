@@ -143,12 +143,20 @@ class FeedTests(unittest.TestCase):
         self.refused("EMPTY_ANSWER", b"  ")
         self.refused("NOT_A_FEED", b"<opml><body/></opml>")
 
+    def test_a_doctype_quoted_in_an_entry_is_taken_out_and_a_real_one_is_not_hidden(self):
+        got = parse(rss(entry(more="<description><![CDATA[<!DOCTYPE html PUBLIC 'x'><html><p>Text</p></html>]]></description>")))
+        self.assertEqual(got.items[0]["summary"], "Text")
+        self.refused("XML_DOCTYPE", b'<!DOCTYPE rss [<!ENTITY a "<![CDATA[x]]>">]><rss><channel/></rss>')
+        self.refused("XML_DOCTYPE", b"<!--<![CDATA[--><!DOCTYPE rss [<!ENTITY a 'b'>]><!--]]>--><rss><channel/></rss>")
+        self.refused("XML_DOCTYPE", rss(entry(more="<description><![CDATA[<!<!doctype a>doctype b>]]></description>")))
+
     def test_an_older_encoding_is_read_when_it_is_named(self):
         body = rss(entry("Šumske gljive")).decode().replace("UTF-8", "windows-1250").encode("windows-1250")
         self.assertEqual(parse(body).items[0]["title"], "Šumske gljive")
 
     def test_markup_is_removed_but_not_signs(self):
         self.assertEqual(plain("<p>5 < 6 &amp; x<br>y</p>", 100), "5 < 6 & x y")
+        self.assertEqual(plain("<p>Build it.</p><p>The post <a>Build</a> appeared first on <a>Make</a>.</p>", 100), "Build it.")
 
 
 class Case(unittest.TestCase):
