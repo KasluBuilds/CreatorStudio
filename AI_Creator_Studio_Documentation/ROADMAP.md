@@ -1,6 +1,6 @@
 # Implementation Roadmap
 
-**Status date:** 2026-11-08 (Phases 2 and 3 updated after the media-analysis / Creator DNA integration). This roadmap is a recommended sequence, not a claim that unlisted work has been completed.
+**Status date:** 2026-12-25 (Phase 1 reconciled with the live run of 2026-11; Phases 4 to 8 with the pipeline of 2026-12-24). This roadmap is a recommended sequence, not a claim that unlisted work has been completed.
 
 **Status authority (2026-11-09):** current milestone status, evidence and progress percentages are recorded in `PROJECT_STATUS.json` (milestone ids `M-XXX-NN`, indexed at the end of this file). The checkboxes in this file are narrative and can lag it; if they disagree, the status file wins and the disagreement should be corrected here.
 
@@ -43,15 +43,17 @@ Requested by the user as "Phase 1" on 2026-11-08. The numbered phases below were
 
 ## Phase 1 — Safe Resolve operations
 
-- [ ] Build a small disposable test project and test MCP read operations.
-- [ ] Validate exact source in/out frame semantics; explain the observed 95/100-frame result.
-- [ ] Test multiple video/audio tracks and synchronization.
-- [ ] Test transforms, crop, positioning and rotation.
-- [ ] Test captions/titles and text styling.
-- [ ] Test audio gain, fades, music and effects.
-- [ ] Test render progress/status, failure handling and export verification.
-- [ ] Test 9:16 vertical export.
-- [ ] Document supported operations and known limitations.
+`orchestrator/resolve_executor/` (M-RSV-02). `[~]` below means: exercised live once on disposable projects with generated media: 26 of 26 live checks on a disposable project with generated media, `E-RSV-LIVE-0001`; never on real footage.
+
+- [~] Build a small disposable test project and test MCP read operations.
+- [~] Validate exact source in/out frame semantics; explain the observed 95/100-frame result.
+- [~] Test multiple video/audio tracks and synchronization. (Placed in sync, not linked.)
+- [~] Test transforms, crop, positioning and rotation. (Checked by read-back, not by pixels.)
+- [~] Test captions/titles and text styling. (Text+; read-back only.)
+- [ ] Test audio gain, fades, music and effects. (Placement works; levels, fades and transitions are refused, because Resolve Free 21.0 offers no safe call for them.)
+- [~] Test render progress/status, failure handling and export verification. (A failure reported by Resolve itself was never seen.)
+- [~] Test 9:16 vertical export.
+- [x] Document supported operations and known limitations. (`RESOLVE_INTEGRATION.md`, `resolve_executor/README.md`)
 
 ## Phase 2 — Media ingest and analysis
 
