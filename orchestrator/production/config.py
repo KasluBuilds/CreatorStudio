@@ -38,6 +38,9 @@ class ProductionConfig:
     annotations: str | None = None              # JSON file: creative_director Annotation records
     research_topic: str | None = None           # None = no research
     research_questions: tuple[str, ...] = ()
+    research_forms: tuple[str, ...] = ()        # other wordings to search as they are, e.g. the English or scientific name
+    research_also: tuple[str, ...] = ()         # "news" (GDELT), "community" (Hacker News, leads only)
+    research_search: str | None = None          # https address of your own SearXNG web search
     outline: str | None = None                  # outline.json written before filming; compared with what was said
     preferences: str | None = None              # creator_preferences store: settings learned from earlier feedback (read only)
     dna_store: str | None = None                # Creator DNA store directory (read only)
@@ -45,6 +48,7 @@ class ProductionConfig:
     asset_attestations: str | None = None       # JSON file with human rights attestations
     external_assets: bool = False               # search Wikimedia Commons and download candidates into quarantine
     private_terms: tuple[str, ...] = ()         # names that must never appear in an outside asset search
+    prices: str | None = None                   # price list for the cost estimate (costs/README.md)
     max_qc_rounds: int = 3                      # review renders at most, the first one included
     resolve_project: str | None = None          # backend "resolve": the Resolve project to build in
     resolve_create_project: bool = False        # create that project when it does not exist
@@ -69,7 +73,7 @@ class ProductionConfig:
         if not isinstance(self.transcripts, Mapping) or not all(
                 isinstance(k, str) and isinstance(v, str) for k, v in self.transcripts.items()):
             raise ConfigError("transcripts must map a media file name to a transcript file")
-        for n in ("speech_engines", "dialogue_sources", "research_questions", "private_terms"):
+        for n in ("speech_engines", "dialogue_sources", "research_questions", "research_forms", "research_also", "private_terms"):
             v = getattr(self, n)
             if isinstance(v, str) or not all(isinstance(x, str) for x in v):
                 raise ConfigError(f"{n} must be a list of texts")

@@ -7,6 +7,7 @@ from datetime import datetime
 from . import material as M
 from .context import Context
 
+ASKED = 10
 LONG_PAUSE_S = 3.0          # a pause that long is worth a look, also when there was a reason to keep it
 
 
@@ -71,6 +72,29 @@ def _check_lines(ctx: Context, state: dict) -> list[str]:
     return out + ["", "Only a person can judge:", ""] + [f"- [ ] {h}" for h in q["human_review"]]
 
 
+def _story_lines(ctx: Context, state: dict) -> list[str]:
+    if state["stages"]["creative_plan"]["status"] != "completed" or not (ctx.dir / "analysis/story_signals.json").exists():
+        return []
+    ask = ctx.read_json("analysis/story_signals.json")["ask"]
+    out = ["", "## Story", "", "- What word rules noticed in the transcript: `analysis/story_signals.md` (rules, not judgement)"]
+    out += [f"- [ ] {x}" for x in ask[:ASKED]]
+    return out + ([f"- {len(ask) - ASKED} more question(s) are in that file"] if len(ask) > ASKED else [])
+
+
+def _research_lines(ctx: Context, state: dict) -> list[str]:
+    if state["stages"]["research"]["status"] != "completed":
+        return []
+    r = ctx.read_json("research/report.json")
+    n = sum(len(q["quotes"]) for q in r["questions"])
+    return ["", "## Research", "", f"- {n} quote(s) from {len(r['sources'])} source(s): `research/report.md`. Nobody has checked them; {len(r['to_check'])} point(s) to check are listed there"]
+
+
+def _cost_lines(ctx: Context) -> list[str]:
+    t = ctx.read_json("costs/summary.json")["total"]
+    money = [f"{what} {value:.2f} {cur}" for what, sums in (("estimated", t["estimated"]), ("charged by providers", t["charged"])) for cur, value in sums.items()]
+    return ["", "## Cost", "", "- " + ("; ".join(money) or "no amount is known: there is no price list and no provider reported a charge") + " (details: `costs/summary.txt`)"]
+
+
 def _feedback_lines(ctx: Context, state: dict) -> list[str]:
     """Which settings came from earlier feedback, and what the creator can answer about this video."""
     out = []
@@ -133,7 +157,7 @@ def render_report(ctx: Context) -> str:
         lines += ["", "## Long form", "", f"- `{d['file']}`"]
         if d["credits_for_the_description"]:
             lines += ["- Credits that must appear in the description:", "", d["credits_for_the_description"]]
-    lines += _edit_lines(ctx, state) + _check_lines(ctx, state)
+    lines += _edit_lines(ctx, state) + _story_lines(ctx, state) + _research_lines(ctx, state) + _check_lines(ctx, state)
     if state["stages"]["short_form"]["status"] == "completed":
         idx = ctx.read_json("short_form/shorts.json")
         lines += ["", "## Shorts", ""] + ([f"- `{m['file']}`" for m in idx["delivered"]] or ["- none delivered"])
@@ -149,6 +173,6 @@ def render_report(ctx: Context) -> str:
     texts = list(dict.fromkeys(f"- {m}" for sid in state["stage_order"] for m in warnings.get(sid, [])))
     if texts:
         lines += ["", "## Needs a look", ""] + texts
-    lines += _feedback_lines(ctx, state)
+    lines += _cost_lines(ctx) + _feedback_lines(ctx, state)
     lines += ["", "Watch the video before publishing. No automatic check replaces that.", ""]
     return "\n".join(lines)
