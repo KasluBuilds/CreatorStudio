@@ -13,8 +13,9 @@ repository; its check "validate" runs the registry and handoff checks of the rea
 reviewer and record keeper are scripts. With ``--workers scripted`` the workers are scripts too, with three planned
 incidents: a provider that answers 503, a worker killed in the middle, and work that fails its tests or its review first.
 
-The canonical repository cannot be changed: it is only read to make the copy, the copy knows no other remote, and git in the
-copy may use no protocol but local files. At the end the report compares the canonical branch before and after and asks the
+A scripted trial cannot change the canonical repository: it is only read to make the copy, the copy knows no other remote, git in
+the copy may use no protocol but local files, and a trial refuses to start where the environment points git at another repository.
+Live workers are ordinary sessions of this user account; for them only the copy's own configuration and the worker policy hold. At the end the report compares the canonical branch before and after and asks the
 canonical repository for the trial's merge commits. Standard library only.
 """
 from __future__ import annotations
@@ -39,7 +40,7 @@ from . import dispatch_routing, integrate, memory_guard, orchestrate, review
 from .lifecycle import GitWorktreeChecker, LaunchHandle, Supervisor, SupervisorPolicy
 from .state_store import StateStore, parse_iso, utc_iso
 
-__all__ = ["Trial", "run", "TASKS"]
+__all__ = ["Trial", "TrialRefused", "run", "TASKS"]
 
 REVIEWER = "trial-script-reviewer"
 MODULE = "orchestrator/dev_supervisor/memory_guard.py"          # a real module of the repository; tasks 1 and 2 both change it
@@ -237,6 +238,10 @@ class LocalGitHub:
 
 # ------------------------------------------------------------------ the trial
 
+class TrialRefused(RuntimeError):
+    pass
+
+
 class Clock:
     """Real time plus what the trial skipped: a recorded waiting time is kept, but nobody sits through it."""
     offset = 0.0
@@ -247,6 +252,11 @@ class Clock:
 
 class Trial:
     def __init__(self, source: Path, *, say: Callable[[str], None] = lambda s: None) -> None:
+        # These win over `git -C <copy>`, for example inside a git hook: every git call of the driver would work on that repository.
+        aimed = sorted(k for k in os.environ if k.upper() in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY",
+                                                               "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_CONFIG", "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS"))
+        if aimed:
+            raise TrialRefused(f"{', '.join(aimed)} is set: git would work on another repository than the copy")
         self.source, self.say = Path(source).resolve(), say
         self.dir = Path(tempfile.mkdtemp(prefix="supervisor-trial-")).resolve()
         self.bare, self.repo, self.state, self.scratch = (self.dir / x for x in ("server.git", "repo", "state", "scratch"))
@@ -398,7 +408,12 @@ class Trial:
         after = self.canonical()
         merges = {t: e.get("merge_commit") for t, e in doc["tasks"].items() if e["stage"] == "DONE"}
         made = self.server("rev-list", f"{self.start}..main").split()
-        reached = [c for c in made if subprocess.run(["git", "-C", str(self.source), "cat-file", "-e", c + "^{commit}"], capture_output=True, timeout=60).returncode == 0]
+
+        def known(c: str) -> bool:
+            return subprocess.run(["git", "-C", str(self.source), "cat-file", "-e", c + "^{commit}"], capture_output=True, timeout=60).returncode == 0
+        if not known(self.start):                                        # otherwise "not found" would mean nothing
+            raise RuntimeError("the canonical repository cannot be asked for commits")
+        reached = [c for c in made if known(c)]
         statuses = {t["id"]: t["status"] for t in self.registry()["tasks"]}
         remotes = self.git(self.repo, "remote", "-v").split()
         tasks = {t["id"]: {"stage": (doc["tasks"].get(t["id"]) or {}).get("stage", "not started"), "registry": statuses[t["id"]],
@@ -425,7 +440,7 @@ class Trial:
 
 def run(source: Path, *, live: bool = False, state_dir: Optional[Path] = None, say: Callable[[str], None] = lambda s: None,
         keep: bool = False, limit_s: Optional[float] = None) -> Dict[str, Any]:
-    trial = Trial(source, say=say)
+    trial, out = Trial(source, say=say), {}
     try:
         before = trial.canonical()
         trial.prepare()
@@ -443,12 +458,15 @@ def run(source: Path, *, live: bool = False, state_dir: Optional[Path] = None, s
             (script := trial.dir / "worker.py").write_text(WORKER, encoding="utf-8")
             doc = trial.drive(live=False, launcher=ScriptLauncher(script, trial.scratch, trial.env), limit_s=limit_s or 600.0)
         out = trial.report(doc, before, live=live)
-        if keep:
-            out["folder"] = str(trial.dir)
         return out
     finally:
-        if not keep:
-            trial.remove()
+        try:
+            if not keep:
+                trial.remove()
+        except OSError:                                                  # a file in it is still open: the report matters more
+            say(f"the trial folder could not be removed: {trial.dir}")
+        if trial.dir.exists():
+            out["folder"] = str(trial.dir)
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
@@ -464,7 +482,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if live and not memory_guard.check(memory_guard.free_memory_mb(), memory_guard.min_free_mb())[0]:
         print("refused: not enough free memory for a worker session")
         return 1
-    r = run(Path(__file__).resolve().parents[2], live=live, state_dir=Path(a.state_dir) if a.state_dir else None, say=lambda s: print("  " + s, flush=True), keep=a.keep)
+    try:
+        r = run(Path(__file__).resolve().parents[2], live=live, state_dir=Path(a.state_dir) if a.state_dir else None, say=lambda s: print("  " + s, flush=True), keep=a.keep)
+    except TrialRefused as exc:
+        print(f"refused: {exc}")
+        return 1
     if a.json:
         with open(a.json, "x", encoding="utf-8") as fh:
             json.dump(r, fh, indent=1)

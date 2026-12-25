@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -84,6 +85,23 @@ class EdgeTests(unittest.TestCase):
         old = 'def a():\n    """A."""\n'
         self.assertEqual(trial.script_review(lambda f: old, lambda f: old + 'def b():\n    """B."""\n', ["x.py"]), [])
         self.assertEqual(trial.script_review(lambda f: old, lambda f: "def b():\n    pass\n", ["x.py"]), ["x.py: a was removed", "x.py: b has no docstring"])
+
+    def test_a_git_directory_in_the_environment_is_refused(self):
+        with mock.patch.dict(os.environ, {"GIT_DIR": str(ROOT / ".git")}), self.assertRaises(trial.TrialRefused):
+            trial.run(ROOT)
+
+    def test_a_folder_that_cannot_be_removed_does_not_lose_the_report(self):
+        def drive(t, **kw):
+            return {"tasks": {}, "recoveries": [], "reviews": [], "stopped": "at once"}
+        said = []
+        with mock.patch.object(trial.Trial, "drive", drive), mock.patch.object(trial.Trial, "remove", side_effect=PermissionError):
+            r = trial.run(ROOT, say=said.append)
+        self.assertFalse(r["ok"])
+        self.assertIn(r["folder"], said[-1])
+        t = trial.Trial.__new__(trial.Trial)
+        t.dir = Path(r["folder"])
+        self.assertTrue(t.dir.name.startswith("supervisor-trial-"))
+        t.remove()
 
     def test_live_workers_need_the_state_directory_with_verified_routes(self):
         with self.assertRaises(SystemExit), open(os.devnull, "w") as null:

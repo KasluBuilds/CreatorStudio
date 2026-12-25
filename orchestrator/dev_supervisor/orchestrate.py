@@ -90,18 +90,19 @@ def classify_failure(w: Worker, facts: Mapping[str, Any]) -> Tuple[str, str]:
             return "launch_error", last
     if re.search(r"(?<!\d)429(?!\d)|rate.?limit", text, re.I):
         return "rate_limited", "HTTP 429 from the provider route"
-    if re.search(r"(?<!\d)503(?!\d)|service unavailable|overloaded", text, re.I):
-        return "unavailable", "HTTP 503 from the provider route"
-    # Only the worker's own error record or stderr is searched, and only in the form the API client reports a failure:
-    # a tool of the worker that could not connect somewhere is not the provider's failure.
-    api = re.search(r"API (?:Error|returned)\b[^\n]{0,400}", text, re.I)
-    if api and re.search(r"API Error:? *5\d\d(?!\d)|unable to connect|connection (?:error|refused|reset|closed)|ECONN\w+|ENOTFOUND|EAI_AGAIN|fetch failed"
-                         r"|timed? ?out|ETIMEDOUT", api.group(0), re.I):
-        return "unavailable", "the provider route could not be reached or did not answer in time"
-    if api and re.search(r"(?:empty|malformed|invalid|unparsable|unexpected end of|not valid) [^\n]{0,40}(?:response|JSON|body|stream)", api.group(0), re.I):
-        return "invalid_answer", "the provider route sent an answer that cannot be used"
     if re.search(r"prompt is too long|context (window|length|limit)|maximum context", text, re.I):
         return "context_exhausted", "the session ran out of context"
+    if re.search(r"(?<!\d)503(?!\d)|service unavailable|overloaded", text, re.I):
+        return "unavailable", "HTTP 503 from the provider route"
+    # Only an error in the form the API client reports it, at the start of the worker's error text: a tool of the worker that
+    # could not connect somewhere, or a sentence about an API error, is not the provider's failure. Neither is a refused request (4xx).
+    api = re.search(r'(?:^|"result": ")\s*(API (?:Error|returned)\b[^\n]{0,400})', text, re.I | re.M)
+    api = None if api and re.match(r"API Error:? *\(?4\d\d(?!\d)", api.group(1), re.I) else api
+    if api and re.search(r"API Error:? *\(?5\d\d(?!\d)|unable to connect|connection (?:error|refused|reset|closed)|ECONN\w+|ENOTFOUND|EAI_AGAIN|fetch failed"
+                         r"|timed? ?out|ETIMEDOUT", api.group(1), re.I):
+        return "unavailable", "the provider route could not be reached or did not answer in time"
+    if api and re.search(r"(?:empty|malformed|invalid|unparsable|unexpected end of|not valid) [^\n]{0,40}(?:response|JSON|body|stream)", api.group(1), re.I):
+        return "invalid_answer", "the provider route sent an answer that cannot be used"
     if w.exit_code in (130, 0xC000013A, 0xC000013A - (1 << 32), -2) or "error_during_execution" in text:
         return "interrupted", f"the session was interrupted (exit code {w.exit_code})"
     if w.status == WorkerStatus.EXITED:
