@@ -237,6 +237,13 @@ class OfflineTests(unittest.TestCase):
         self.assertEqual(rep.check("captions_quote_transcript").status, "not_run")
         self.assertTrue(rep.check("captions_quote_transcript").required)
 
+    def test_words_spoken_fast_may_be_shown_as_fast(self):
+        def codes(*captions):
+            return sorted(i.code for i in self.qc(plan_of(captions=captions)).issues if i.check_id == "caption_timing")
+        self.assertEqual(codes(cap("c1", 0, 50, "a" * 56)), ["CAPTION_FAST"])                # 28 letters a second, the whole time it is heard
+        self.assertEqual(codes(cap("c1", 0, 50, "a" * 80)), ["CAPTION_UNREADABLE"])          # nobody talks that fast
+        self.assertEqual(codes(cap("c1", 0, 25, "a" * 28)), ["CAPTION_UNREADABLE"])          # there was time to show it longer
+
     def test_caption_is_shown_with_its_words(self):
         def codes(*captions, plan=None):
             rep = self.qc(plan_of(*(plan or ()), captions=captions))

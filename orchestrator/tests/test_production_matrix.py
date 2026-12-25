@@ -136,8 +136,9 @@ class Matrix(unittest.TestCase):
     def test_one_long_pause_and_silence_at_both_ends(self):
         lines = ((4.0, 6.5, "Prvo priprema."), (15.0, 18.0, "Nakon duge stanke ide nastavak priče."))
         clip(self.footage / "a.mp4", lines, seconds=24)
-        plan, made, _ = self.finish({"a.mp4": lines})
-        self.assertLess(float(made["video"]["duration"]), 12)
+        plan, made, report = self.finish({"a.mp4": lines})
+        self.assertLess(float(made["video"]["duration"]), 17)                       # the quiet ends are gone
+        self.assertIn("a pause of 8 s stays: timing around m2 (reveal)", report)    # a marked reveal keeps the time before it, and the creator is told
 
     def test_single_words_and_one_very_long_sentence(self):
         long = "Ovo je jako duga rečenica " + "koja se nastavlja i nastavlja " * 6 + "sve do kraja."
@@ -150,7 +151,7 @@ class Matrix(unittest.TestCase):
             self.assertLessEqual(max(map(len, c["text"].split("\n"))), 60)
 
     def test_fast_speech_without_pauses(self):
-        lines = tuple((0.4 + n * 1.1, 0.4 + (n + 1) * 1.1, f"Korak {w} ide odmah nakon prethodnog koraka bez ikakve stanke.")
+        lines = tuple((0.4 + n * 1.1, 0.4 + (n + 1) * 1.1, f"Korak {w} ide odmah dalje.")
                       for n, w in enumerate(("prvi", "drugi", "treći", "četvrti", "peti", "šesti", "sedmi", "osmi")))
         clip(self.footage / "a.mp4", lines, seconds=10)
         self.finish({"a.mp4": lines})

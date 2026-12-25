@@ -7,6 +7,8 @@ from datetime import datetime
 from . import material as M
 from .context import Context
 
+LONG_PAUSE_S = 3.0          # a pause that long is worth a look, also when there was a reason to keep it
+
 
 def _clock(frame: int, rate: float) -> str:
     t = frame / rate
@@ -32,6 +34,9 @@ def _edit_lines(ctx: Context, state: dict) -> list[str]:
            f"repeated speech and {st['speech_left_out_s']:.1f} s of other speech left out"]
     out += [f"- {x['action']}: {x['reason']}{where(x)}" for x in d["decisions"]
             if x["action"] not in ("placed", "kept", "skipped", "estimated")]
+    out += [f"- a pause of {(x['source_out'] - x['source_in']) / rates[x['source_id']]:.0f} s stays: {x['reason']}{where(x)}" for x in d["decisions"]
+            if (x["kind"], x["action"]) == ("pause", "kept") and x["source_id"] in rates
+            and (x["source_out"] - x["source_in"]) / rates[x["source_id"]] >= LONG_PAUSE_S]
     if state["stages"]["review_iteration"]["status"] == "completed":        # a correction may have made a newer version
         plan = ctx.read_json("edit_plans/plan-final.json")
     used: dict = {}
