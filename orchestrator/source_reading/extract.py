@@ -7,9 +7,12 @@ import json
 import re
 import time
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from html.parser import HTMLParser
+from urllib.parse import urljoin
 
+from . import pdf
+from .language import detect
 from .web import Page, ReadError
 
 BLOCKS = {"p", "li", "td", "th", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "figcaption", "dd", "dt", "pre", "div", "section",
@@ -35,10 +38,21 @@ MAX_SECONDS = 10.0               # for taking one page apart
 @dataclass(frozen=True)
 class Text:
     title: str
-    language: str
+    language: str                       # as the page states it; "" = it does not say
     published: str | None               # as the page states it, "YYYY-MM-DD"; None = it does not say
     text: str                           # blocks separated by an empty line
     hidden_parts: int = 0               # parts a visitor does not see, left out
+    detected: str = ""                  # hr, en or de, by counting small words; "" = not clear
+    modified: str | None = None
+    authors: tuple[str, ...] = ()
+    publisher: str = ""
+    journal: str = ""
+    page_type: str = ""                 # what the page calls itself in its data block (NewsArticle, BlogPosting ...)
+    canonical: str = ""                 # the main address the page names, not checked
+    next_page: str = ""                 # what the page names as its continuation, not checked
+    came_from: dict = field(default_factory=dict)          # value -> the place on the page that states it
+    notes: tuple[str, ...] = ()         # what a person should know about this reading
+    pages: tuple[tuple[int, int], ...] = ()                # PDF: (position in the text, page number)
 
 
 class _Reader(HTMLParser):
@@ -53,6 +67,9 @@ class _Reader(HTMLParser):
         self.skipping = 0
         self.title, self.in_title, self.language = [], False, ""
         self.meta: dict[str, str] = {}
+        self.people: dict[str, list[str]] = {}         # the same for authors, which are often several
+        self.canonical: list[str] = []
+        self.next: list[str] = []
         self.hidden = 0
 
     def _flush(self):
@@ -72,6 +89,14 @@ class _Reader(HTMLParser):
         if tag == "meta":
             name = (a.get("property") or a.get("name") or a.get("itemprop") or "").lower()
             self.meta.setdefault(name, a.get("content", ""))
+            if not a.get("itemprop"):                      # that one can belong to a comment on the page
+                self.people.setdefault(name, []).append(a.get("content", ""))
+        if tag in ("link", "a") and a.get("href"):
+            rel = a.get("rel", "").lower().split()
+            if tag == "link" and "canonical" in rel and len(self.canonical) < 10:
+                self.canonical.append(a["href"])
+            if "next" in rel and len(self.next) < 10:
+                self.next.append(a["href"])
         if tag == "title" and not self.title:
             self.in_title = True
         if tag == "br":
@@ -145,34 +170,125 @@ def _decode(page: Page) -> str:
     raise ReadError("PAGE_NOT_READABLE", "the characters of the page cannot be decoded")
 
 
-def _date(reader: _Reader) -> str | None:
-    found = [reader.meta.get(k, "") for k in ("article:published_time", "citation_publication_date", "citation_date", "dc.date",
-                                              "dc.date.issued", "date", "datepublished", "pubdate")]
+def _statements(reader: _Reader) -> list[dict]:
+    """The objects of the page's own data blocks (JSON-LD), those inside a @graph included."""
+    out = []
     for block in reader.data_blocks:
         try:
             d = json.loads(block)
         except (ValueError, RecursionError):
             continue
-        graph = d.get("@graph") if isinstance(d, dict) else None
-        for x in (graph if isinstance(graph, list) else d if isinstance(d, list) else [d]):
-            if isinstance(x, dict) and isinstance(x.get("datePublished"), str):
-                found.append(x["datePublished"])
-    for value in found:
-        m = re.match(r"\s*(\d{4})[-/](\d{1,2})[-/](\d{1,2})", value)
-        try:
-            if m and int(m[1]) >= 1000:
-                return dt.date(int(m[1]), int(m[2]), int(m[3])).isoformat()
-        except ValueError:                                  # 31 February
-            continue
-    return None
+        for x in d if isinstance(d, list) else [d]:
+            if isinstance(x, dict):
+                out += [x, *(y for y in x["@graph"] if isinstance(y, dict))] if isinstance(x.get("@graph"), list) else [x]
+    return out
+
+
+def _day(value: object) -> str | None:
+    m = re.match(r"\s*(\d{4})[-/](\d{1,2})[-/](\d{1,2})", value) if isinstance(value, str) else None
+    try:
+        return dt.date(int(m[1]), int(m[2]), int(m[3])).isoformat() if m and int(m[1]) >= 1000 else None
+    except ValueError:                                      # 31 February
+        return None
+
+
+def _names(value: object, known: dict[str, dict]) -> list[str]:
+    """Names of a person or an organisation in JSON-LD: text, an object, a list of them, or a pointer to another object."""
+    out = []
+    for x in value if isinstance(value, list) else [value]:
+        if isinstance(x, dict):
+            x = x.get("name") or known.get(str(x.get("@id")), {}).get("name")
+        if isinstance(x, str):
+            out.append(x)
+    return out
+
+
+def _name(value: str) -> str:
+    value = re.sub(r"\s+", " ", value.encode("utf-8", "replace").decode("utf-8")).strip()
+    return "" if "://" in value or not re.search(r"[^\W\d_]", value) else value[:200]     # an address of a profile is not a name
+
+
+_WORKS = re.compile(r"(?:Article|Posting|WebPage|Report|Book|Chapter|Thesis|CreativeWork|HowTo|Recipe)$")
+
+
+def _about(reader: _Reader, address: str) -> dict:
+    """What the page says about itself. Nothing is guessed: a value that is not stated is missing, and `came_from` names the place."""
+    data = _statements(reader)
+    known = {str(x["@id"]): x for x in data if "@id" in x and "name" in x}
+    kinds = [(x, [t for t in (x.get("@type") if isinstance(x.get("@type"), list) else [x.get("@type")]) if isinstance(t, str)]) for x in data]
+    works = [x for x, types in kinds if not types or any(_WORKS.search(t) for t in types)]        # not a comment, a shop or a person
+    out: dict = {"came_from": {}, "notes": []}
+
+    def first(name, *places):
+        for place, value in places:
+            if value:
+                out[name], out["came_from"][name] = value, place
+                return
+
+    def meta(*names, clean=_name):
+        return [(f"meta {n}", clean(reader.meta.get(n, ""))) for n in names]
+
+    def stated(key, among, clean):
+        return [(f"JSON-LD {key}", clean(x.get(key))) for x in among]
+
+    def people(value):
+        return tuple(dict.fromkeys(filter(None, map(_name, _names(value, known)))))[:20]
+    first("published", *meta("article:published_time", "citation_publication_date", "citation_date", "dc.date", "dc.date.issued", "date",
+                             "datepublished", "pubdate", clean=_day), *stated("datePublished", data, _day))
+    first("modified", *meta("article:modified_time", "og:updated_time", "datemodified", "dcterms.modified", clean=_day), *stated("dateModified", works, _day))
+    first("authors", *((f"meta {n}", people(reader.people.get(n, []))) for n in ("citation_author", "author", "dc.creator", "article:author")),
+          *stated("author", works, people))
+    first("publisher", *meta("citation_publisher", "dc.publisher"), *stated("publisher", works, lambda v: next(iter(people(v)), "")),
+          *meta("og:site_name", "application-name"))
+    first("journal", *meta("citation_journal_title"))
+    first("language", ("html lang", _code(reader.language)), *meta("og:locale", clean=_code), *stated("inLanguage", works, _code))
+    first("page_type", *(("JSON-LD @type", t) for _, types in kinds for t in types if t != "WebPage" and t.isascii() and len(t) < 60 and
+                         (_WORKS.search(t) or t in ("QAPage", "DiscussionForumPosting"))))
+    links = {_join(address, x) for x in reader.canonical} - {""}
+    if len(links) == 1:
+        out["canonical"] = links.pop()
+    elif links:
+        out["notes"].append("the page names several main addresses; none was used")
+    out["next_page"] = next(filter(None, (_join(address, x) for x in reader.next if not x.startswith("#"))), "")
+    if any(str(x.get("isAccessibleForFree")).lower() == "false" for x in works):
+        out["notes"].append("the site says the full text is not free: what was read may be only a part")
+    return out
+
+
+def _join(address: str, link: str) -> str:
+    try:
+        return urljoin(address, link.strip()) if link.strip() else ""
+    except ValueError:
+        return ""
+
+
+def _code(value: object) -> str:
+    """A language code, "hr" or "en-us"."""
+    text = re.sub(r"[^A-Za-z-]", "", value.replace("_", "-"))[:12].lower() if isinstance(value, str) else ""
+    return text if re.match(r"[a-z]{2,3}(?:-|$)", text) else ""
 
 
 def extract(page: Page) -> Text:
-    raw = _decode(page)
-    if page.content_type == "text/plain":
-        blocks = [re.sub(r"\s+", " ", b).strip() for b in re.split(r"\n\s*\n", raw)]
-        title, language, published, hidden = "", "", None, 0
+    """Raises ReadError when the page has no readable text."""
+    about: dict = {"came_from": {}, "notes": []}
+    marks, title, hidden = [], "", 0
+    if page.content_type == "application/pdf":
+        got = pdf.read_pages(page.body)
+        numbered, about["notes"] = pdf.clean_pages(got)
+        blocks = [b for _, b in numbered]
+        at = 0
+        for number, b in numbered:
+            if not marks or marks[-1][1] != number:
+                marks.append((at, number))
+            at += len(b) + 2
+        title = re.sub(r"\s+", " ", got["title"]).strip()
+        for name, value in (("authors", tuple(filter(None, [_name(got["authors"])]))), ("language", _code(got["language"]))):
+            if value:
+                about[name], about["came_from"][name] = value, "properties of the PDF file"
+    elif page.content_type == "text/plain":
+        blocks = [re.sub(r"\s+", " ", b).strip() for b in re.split(r"\n\s*\n", _decode(page))]
     else:
+        raw = _decode(page)
         r = _Reader()
         try:
             end = time.monotonic() + MAX_SECONDS
@@ -186,8 +302,13 @@ def extract(page: Page) -> Text:
         r._flush()
         blocks, hidden = r.blocks, r.hidden
         title = re.sub(r"\s+", " ", "".join(r.title) or r.meta.get("og:title", "")).strip()
-        language, published = re.sub(r"[^A-Za-z-]", "", r.language)[:12].lower(), _date(r)
+        about = _about(r, page.final_url)
     text = "\n\n".join(b for b in blocks if b)
     if len(text.split()) < MIN_WORDS:
-        raise ReadError("NO_TEXT", "the page has almost no readable text (it may need a browser)")
-    return Text(title, language, published, text, hidden)
+        raise ReadError("NO_TEXT", "the page has almost no readable text (it may need a browser)" if not marks else
+                        "the PDF has almost no text: probably scanned pictures; read it yourself")
+    detected, notes = detect(text), about.pop("notes")
+    if detected and about.get("language") and about["language"].split("-")[0] != detected:
+        notes.append(f"the page says its language is {about['language']}, its words look like {detected}")
+    return Text(title, about.pop("language", ""), about.pop("published", None), text, hidden, detected=detected, notes=tuple(notes),
+                pages=tuple(marks), **about)

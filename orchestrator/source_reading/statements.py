@@ -63,6 +63,8 @@ class Statement:
     questions: tuple[int, ...]    # positions in the list of questions it may help to answer
     amounts: tuple[Amount, ...] = ()
     careful: bool = False         # the source itself says "may", "suggests", "možda"
+    page: int | None = None       # page of a PDF, or part of an article that is spread over several addresses
+    part_url: str = ""            # the address of that part
 
     def to_dict(self) -> dict:
         return asdict(self)
