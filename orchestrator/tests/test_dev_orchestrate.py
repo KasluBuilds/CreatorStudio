@@ -883,7 +883,7 @@ class _DriverCases(unittest.TestCase):
                 self.make(play, tasks=two, limits=(1, 1))
                 self.assertEqual(self.run_to("DONE")["route"]["model"], "sim/route-b")
                 self.assertEqual(self.kinds(), [(kind, "retry"), (kind, "retry"), (kind, "fallback")])
-                self.assertEqual(self.run_to("CHECK", "TEST", tid="T-CYC-002")["route"]["model"], "sim/route-a")
+                self.assertEqual(self.run_to("TEST", "PUBLISH", "REVIEW", "MERGE", tid="T-CYC-002")["route"]["model"], "sim/route-a")
                 self.assertEqual(self.launcher.models, ["sim/route-a"] * 3 + ["sim/route-b", "sim/route-a"])
 
     def test_without_an_eligible_route_nothing_starts_until_there_is_one(self):

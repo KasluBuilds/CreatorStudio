@@ -40,7 +40,7 @@ Each kind is counted per task (`RETRIES` in the code). Waits start at 15 s (60 s
 
 | Kind | Retries | Then |
 |---|---|---|
-| HTTP 429, HTTP 503 | 2 each | another verified zero-cost implementation route of at least the same capability, recorded as `fallback`; without one BLOCKED |
+| failure of the provider: HTTP 429; HTTP 5xx, unreachable or no answer in time (`unavailable`); an answer that cannot be used (`invalid_answer`) | 2 each | another verified zero-cost implementation route of at least the same capability, recorded as `fallback`; without one BLOCKED |
 | dead process, interrupted session, launch error | 2 each | BLOCKED |
 | timeout, context exhausted (new session, same worktree), no sign of life, missing worker record, other worker error | 1 each | BLOCKED |
 | incomplete commit, failed tests, rejected review | 2 each, with the findings in the prompt | BLOCKED |
@@ -78,4 +78,16 @@ The Orbit snapshot has a section `orchestration`: active workers, queue, waiting
 
 The other failure paths run with a launcher and test scanner that start no process.
 
-**Not demonstrated:** a live provider or gateway; how a real worker session words a 429, a 503 or an exhausted context (the patterns follow the recorded `API Error: 503` and are otherwise assumptions); the production ports against GitHub (tested with fakes only); a review by a model; two real workers within the memory of this machine.
+### Trial on a copy of this repository (T-DEV-080)
+
+```powershell
+python -B -m dev_supervisor.trial            # about 2 to 4 minutes; no provider, no network
+```
+
+`trial.py` copies the committed state into a temporary folder: a bare repository as the server and a checkout that knows no other remote and may use no git protocol but local files. Three small tasks with tests, two of them on a real module, go through the production driver with the **production ports**: `live_ports`, `intake`, all nine gates of `integrate`, `worker_tests` and the registry rules. The trial's own incidents: a provider that answers 503 until the route changes, a worker killed in the middle, work that fails its tests, a rejected review. It ends with three merge commits and three COMPLETED records in the copy, and it asks the canonical repository for those commits (none may be there).
+
+**Scripted in it:** the workers, the reviewer, the registry records, the answers of `gh` (its check "validate" runs only the registry and handoff checks), the provider, the reading of free memory; waiting times are skipped. The record therefore says `simulated`.
+
+`--workers live --state-dir DIR` uses real worker sessions on the verified zero-cost routes of that state directory instead, in the same copy. **It has never been run**: a person starts it, with the gateway environment of `start`.
+
+**Not demonstrated:** a live provider or gateway; how a real worker session words a 429, a 503 or an exhausted context (the patterns follow the recorded `API Error: 503` and are otherwise assumptions); the production ports against GitHub itself (the trial answers `gh` locally); a review by a model; two real workers within the memory of this machine.
