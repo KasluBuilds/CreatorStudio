@@ -13,19 +13,29 @@ from trends import FetchError, Signal
 
 from . import score as scoring
 from .same_story import _COMMON, Story, clean_address, folded_stems, publishers, stories, when, without_publisher
-from .state import as_signal, from_observations, state_of
+from .state import as_signal, from_observations, judge, state_of
 
 SCHEMA, CHOICE = "topic_radar.report/1", "topic_radar.choice/1"
 KINDS = ("article", "search_trend", "discussion", "article_views", "paper")
 MAX_TOPICS = 200
 SHOWN = 30
+MAX_COPIES_TOLD = 5
 _BAD = ("degraded", "rate_limited", "unavailable")
 _PROGRAMS = {"claude", "chatgpt", "gpt", "codex", "gemini", "copilot", "agent", "assistant", "ai", "bot", "program", "script", "auto", "automatic", "system",
-             "supervisor", "main", "worker", "radar", "nobody", "anonymous", "unknown", "user", "human", "someone", "test", "name"}
+             "supervisor", "opus", "sonnet", "haiku", "fable", "reviewer", "coordinator", "main", "worker", "radar", "nobody", "anonymous", "unknown", "user", "human", "someone", "test", "name"}
 
 
 def _iso(t: dt.datetime) -> str:
     return t.astimezone(dt.timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+def _text(value: object, size: int) -> str:
+    """Clean, and always possible to write to a file: half of a character pair alone is not."""
+    return sanitize_text(value, size).encode("utf-8", "replace").decode("utf-8")
+
+
+def _list(value: object) -> list:
+    return value if isinstance(value, list) else []
 
 
 def _items(items: Iterable[Mapping], now: dt.datetime) -> tuple[list[dict], dict[str, int], set[str]]:
@@ -33,21 +43,21 @@ def _items(items: Iterable[Mapping], now: dt.datetime) -> tuple[list[dict], dict
     best, left, odd = {}, {}, set()
     for raw in items:
         why = ("not an object" if not isinstance(raw, Mapping) else "no id" if not isinstance(raw.get("id"), str) or not raw["id"] else
-               "unknown kind" if raw.get("kind") not in KINDS else "no title" if not sanitize_text(raw.get("title"), TITLE_MAX) else "")
+               "unknown kind" if raw.get("kind") not in KINDS else "no title" if not _text(raw.get("title"), TITLE_MAX) else "")
         if why:
             left[why] = left.get(why, 0) + 1
             continue
         d = dict(raw)
         for key, size in (("id", 64), ("title", TITLE_MAX), ("summary", 2000), ("publisher", PUBLISHER_MAX), ("source", 80), ("language", 16),
                           ("region", 16), ("category", 80)):
-            d[key] = sanitize_text(d.get(key), size)
-        d["url"] = sanitize_text(d.get("url"), URL_MAX) if clean_address(str(d.get("url") or "")) else ""
-        d["signals"] = [{k: sanitize_text(v, ERROR_MAX) if isinstance(v, str) else v for k, v in s.items() if v is None or isinstance(v, (str, int, float))}
-                        for s in d.get("signals") or [] if isinstance(s, Mapping)]
-        d["references"] = [x for x in d.get("references") or [] if isinstance(x, str)]
+            d[key] = _text(d.get(key), size)
+        d["url"] = _text(d.get("url"), URL_MAX) if clean_address(str(d.get("url") or "")) else ""
+        d["signals"] = [{_text(k, 40): _text(v, ERROR_MAX) if isinstance(v, str) else v for k, v in s.items() if v is None or isinstance(v, (str, int, float))}
+                        for s in _list(d.get("signals")) if isinstance(s, Mapping)]
+        d["references"] = [x for x in _list(d.get("references")) if isinstance(x, str)]
         at = when(d.get("published"))
         d["published"] = d["published"] if at else None
-        if at and at > now + dt.timedelta(days=1):
+        if at and (at.date() > now.date() if len(d["published"]) == 10 else at > now):
             odd.add(d["id"])
             d["published"] = None
         order = (str(d.get("collected_at") or ""), json.dumps(d, sort_keys=True, ensure_ascii=False, default=str))
@@ -61,12 +71,12 @@ def health_of(runs: Sequence[Mapping]) -> dict:
     out: dict[str, dict] = {}
     for run in sorted(runs, key=lambda r: (str(r.get("started_at") or ""), str(r.get("run_id") or ""))):
         for name, r in sorted((run.get("sources") or {}).items()):
-            s = out.setdefault(sanitize_text(name, 80), {"state": "not_tested", "reason": "", "last_run": None, "last_good": None, "asked": 0,
+            s = out.setdefault(_text(name, 80), {"state": "not_tested", "reason": "", "last_run": None, "last_good": None, "asked": 0,
                                                        "failed": 0, "failed_days": []})
             at = str(r.get("at") or run.get("started_at") or "")
             if r.get("asked") is False and s["asked"]:
                 continue
-            s.update(state=sanitize_text(r.get("state"), 40), reason=sanitize_text(r.get("reason"), ERROR_MAX), last_run=at or None)
+            s.update(state=_text(r.get("state"), 40), reason=_text(r.get("reason"), ERROR_MAX), last_run=at or None)
             if r.get("asked") is False:
                 continue
             s["asked"] += 1
@@ -112,9 +122,11 @@ def _topic(story: Story, *, observations, given: Sequence[Signal], measured_as: 
                           blind=bool(runs_health) and 2 * sum(h["state"] in _BAD[1:] for h in runs_health.values()) >= len(runs_health))
     value, weight = scoring.total(parts)
     who = publishers(d for d in docs if d.id not in copy_of and d.item["kind"] in ("article", "paper"))
-    level, why = scoring.confidence(parts, weight, signals, len(who))
     dated = sorted((d.at, d.item["published"]) for d in docs if d.at and d.item["kind"] != "article_views")
+    judged, _, unsettled = judge(signals, now.date())
+    level, why = scoring.confidence(parts, weight, judged, len(who))
     unknown = [f"{p['name']}: {p['missing']}" for p in parts if p["value"] is None]
+    unknown += [f"direction: {x}" for x in unsettled]
     if missing_days:
         unknown.append(f"direction: {missing_days} more day(s) with numbers are needed")
     undated = [d.id for d in docs if not d.at and d.id not in odd]
@@ -126,6 +138,8 @@ def _topic(story: Story, *, observations, given: Sequence[Signal], measured_as: 
         unknown.append("whether two of these publishers belong to one owner, or all repeat one agency, is not known")
     if copy_of:
         unknown.append(f"{len(copy_of)} item(s) are the same address or a copy and count for no further publisher")
+        unknown += [f"{d.item['publisher'] or d.item['source']}, \"{d.item['title']}\": called a copy because of {story.why[d.id]}; check it"
+                    for d in docs if d.id in copy_of][:MAX_COPIES_TOLD]
     if story.shared:
         unknown.append(f"different reports were joined because they share {', '.join(_written(story))}; check that they mean one event")
     if note:
@@ -164,7 +178,7 @@ def make_report(items: Iterable[Mapping], *, observations: Mapping[str, Sequence
     now = now or dt.datetime.now(dt.timezone.utc)
     if now.tzinfo is None:
         raise ValueError("now needs a time zone")
-    interests = [sanitize_text(i, NOTE_MAX) for i in ([interests] if isinstance(interests, str) else interests) if i.strip()]
+    interests = [_text(i, NOTE_MAX) for i in ([interests] if isinstance(interests, str) else interests) if i.strip()]
     if measure < 0 or measure and look is None:
         raise ValueError("measure needs a number of topics and something to ask")
     usable, left, odd = _items(items, now)
@@ -234,7 +248,7 @@ def person(by: object) -> str:
     """"human:<name>" with the name of a person, else ValueError. A name can be lied about; this stops programs that act by default, not a forger."""
     m = re.fullmatch(r"human:([^\W\d_][^\n\r:]{0,79})", by) if isinstance(by, str) else None
     words = re.findall(r"[^\W\d_]+", m[1].lower()) if m else []
-    if not m or len("".join(words)) < 2 or sanitize_text(m[1], 80) != m[1] or set(words) & _PROGRAMS:
+    if not m or len("".join(words)) < 2 or _text(m[1], 80) != m[1] or re.search(r"\d", m[1]) or set(words) & _PROGRAMS:
         raise ValueError('only a named person can choose: by="human:<name>"')
     return by
 
@@ -247,8 +261,8 @@ def choose(report: Mapping, topic_id: str, angle: str, audience: str, questions:
     topic = next((t for t in report["topics"] if t["id"] == topic_id), None)
     if topic is None:
         raise ValueError("the report has no topic with this id")
-    angle, audience = sanitize_text(angle, NOTE_MAX), sanitize_text(audience, NOTE_MAX)
-    questions = [q for x in ([questions] if isinstance(questions, str) else questions) if (q := sanitize_text(x, NOTE_MAX))]
+    angle, audience = _text(angle, NOTE_MAX), _text(audience, NOTE_MAX)
+    questions = [q for x in ([questions] if isinstance(questions, str) else questions) if (q := _text(x, NOTE_MAX))]
     if not angle or not audience or not questions:
         raise ValueError("a choice needs an angle, an audience and at least one question")
     return {"schema": CHOICE, "topic": json.loads(json.dumps(topic)), "angle": angle, "audience": audience, "questions": questions, "chosen_by": by,

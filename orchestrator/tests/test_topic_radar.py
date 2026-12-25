@@ -6,6 +6,7 @@ import json
 import random
 import sys
 import tempfile
+import time
 import types
 import unittest
 from pathlib import Path
@@ -94,7 +95,7 @@ class SameStory(unittest.TestCase):
         self.assertTrue(any("check that they mean one event" in u for u in t["unknown"]))
 
     def test_croatian_endings(self):
-        self.together(item("Tvrtka Rimac predstavila električni autobus u Zagrebu"), item("Rimčeva flota? Rimac pokazao električne autobuse, voze Zagrebom", "Portal B"))
+        self.together(item("Tvrtka Rimac predstavila električne autobuse u Zagrebu"), item("Rimčeva flota? Rimac voli Zagreb, električnim autobusima i njegovim ulicama", "Portal B"))
 
     def test_common_and_subject_words_do_not_join(self):
         self.apart(item("Kako uzgojiti bukovače kod kuće"), item("Uzgoj bukovača na slami za početnike", "Portal B"), item("Bukovače u umaku: recept za ručak", "Portal C"))
@@ -117,8 +118,8 @@ class SameStory(unittest.TestCase):
         self.apart(a, b)
 
     def test_words_that_come_back_every_week_are_not_enough(self):
-        old = [item(f"NASA i raketa Artemis: {x}", published=f"2026-{d}T12:00:00Z") for x, d in (("proračun", "11-20"), ("odgoda", "12-01"), ("ispitivanje", "12-10"), ("motori", "12-17"))]
-        a, b = item("Senat ispituje: raketa Artemis i agencija NASA"), item("Nova posada za Artemis, raketa čeka, javlja NASA", "Portal B")
+        old = [item(f"Agencija NASA i raketa Artemis: {x}", published=f"2026-{d}T12:00:00Z") for x, d in (("proračun", "11-20"), ("odgoda", "12-01"), ("ispitivanje", "12-10"), ("motori", "12-17"))]
+        a, b = item("Senat ispituje: raketa Artemis i agencija NASA"), item("Nova posada za Artemis, raketa čeka, javlja agencija NASA", "Portal B")
         self.together(a, b)
         groups = [{d.id for d in s.docs} for s in stories([*old, a, b])]
         self.assertNotIn({a["id"], b["id"]}, groups, "with the history it is seen that these words are the subject")
@@ -129,13 +130,54 @@ class SameStory(unittest.TestCase):
                    item(name, published="2026-12-25T06:00:00Z", summary="Bikovi putuju, vage neka štede novac."))
         self.apart(item("Prva stvar", url="https://a.example/"), item("Nešto deseto", url="https://www.a.example"))
 
+    def test_headlines_that_follow_a_pattern(self):
+        other = ("Bez štete na zgradama, kažu u stožeru civilne zaštite.", "Građani su se uplašili, a škole danas rade normalno.")
+        pairs = [("Potres magnitude 4,2 pogodio Petrinju", "Potres magnitude 3,1 pogodio Petrinju"),
+                 ("Policija u Splitu uhitila 35-godišnjaka zbog krađe automobila", "Policija u Splitu uhitila 42-godišnjaka zbog krađe bicikla"),
+                 ("Policija u Splitu uhitila muškarca zbog krađe automobila", "Policija u Splitu uhitila muškarca zbog krađe bicikla"),
+                 ("Samsung Galaxy S26 review: the camera is great", "Samsung Galaxy S27 review: the camera is great"),
+                 ("Recenzija: Samsung Galaxy S26 ima odličnu kameru", "Recenzija: Samsung Galaxy S27 ima odličnu kameru"),
+                 ("Ryanair uvodi novu liniju Zadar - Beč", "Ryanair uvodi novu liniju Pula - Beč"),
+                 ("Cijena zlata na burzi u Londonu dosegnula rekord", "Cijena srebra na burzi u Londonu dosegnula rekord"),
+                 ("Nobelova nagrada za fiziku dodijeljena u Stockholmu", "Nobelova nagrada za kemiju dodijeljena u Stockholmu")]
+        for a, b in pairs:
+            for sa, sb in (("", ""), other):
+                for later in ("2026-12-24T10:00:00Z", "2026-12-25T12:00:00Z"):
+                    with self.subTest(a=a, summary=bool(sa), later=later):
+                        self.apart(item(a, published="2026-12-24T10:00:00Z", summary=sa), item(b, "Portal B", later, summary=sb))
+        self.apart(item("Galaxy S27 dobiva novi način podvodnog snimanja"), item("Samsung Galaxy S27 review", "Portal B"))
+        # the same pattern, but one report tells what the title of the other says
+        self.together(item("Mistletoe claims world record for its super-sized genome", summary="The European mistletoe has the largest genome ever assembled, Guinness says."),
+                      item("Mistletoe claims world record for largest genome ever assembled", "Portal B", summary="Guinness lists the European mistletoe."))
+
+    def test_what_is_no_copy(self):
+        standing = "Pratite nas na društvenim mrežama, preuzmite aplikaciju, pretplatite se na newsletter i uključite obavijesti za najnovije sadržaje s portala."
+        self.apart(item("Jutarnji pregled vijesti iz gospodarstva", summary=standing), item("Pregled sportskih rezultata", "Portal B", summary=standing))
+        lung, breast = "Scientists test new treatment for lung cancer in large clinical trial", "Scientists test new treatment for breast cancer in large clinical trial"
+        for sa, sb in (("", ""), ("Smokers in Oslo took part.", "Women from Madrid were asked."), (standing, standing)):
+            self.apart(item(lung, summary=sa), item(breast, "Portal B", summary=sb))
+        t = one([item("Hrvatska turistička zajednica predstavila novu kampanju za zimu"), item("Hrvatska turistička zajednica predstavila novu kampanju za zimu", "Portal B")])
+        self.assertTrue(any("called a copy because of the same title" in u for u in t["unknown"]))
+
+    def test_thousands_of_one_title(self):
+        base = dt.datetime(2026, 12, 23, tzinfo=dt.timezone.utc)
+        for title in ("Dnevni pregled najvažnijih događaja iz svijeta", "Dnevni pregled najvažnijih događaja iz svijeta broj{} {}"):
+            items = [item(title.format("abcdefghij"[n % 10] * 2, f"riječ{n}"), f"Portal {n % 40}", (base + dt.timedelta(minutes=n % 2800)).isoformat(),
+                          summary=f"Sažetak {n} o temi.") for n in range(3000)]
+            start = time.perf_counter()
+            found = stories(items)
+            self.assertLess(time.perf_counter() - start, 15, title)
+            self.assertEqual(sum(len(s.docs) for s in found), 3000)
+            if "{" not in title:
+                self.assertLess(len(found), 200)
+
     def test_undated_reports_are_not_called_close_in_time(self):
         self.apart(item("Potres magnitude 4,2 pogodio Petrinju", published=None), item("Petrinja se ponovno tresla: zabilježen potres jačine 4,2", "Portal B"))
 
     def test_no_chain(self):
         a = item("Trajekt Petar Hektorović nasukao se kraj Visa, putnici na sigurnom")
-        b = item("Trajekt Petar Hektorović nasukan kraj Visa, tegljač Pluton krenuo prema Komiži", "Portal B")
-        c = item("Tegljač Pluton krenuo prema Komiži zbog oluje i visokih valova", "Portal C")
+        b = item("Trajekt Petar Hektorović nasukan kraj Visa, putnici čekaju, tegljač Pluton krenuo po buri prema Komiži", "Portal B")
+        c = item("Tegljač Pluton krenuo prema Komiži zbog bure i visokih valova", "Portal C")
         groups = [{d.id for d in s.docs} for s in stories([a, b, c])]
         self.assertEqual(sorted(map(len, groups)), [1, 2])
         self.together(a, b)
@@ -176,6 +218,31 @@ class State(unittest.TestCase):
         t = self.state([100, 110, 95, 105] * 8 + [100, 5000, 900, 120, 110, 100, 105])
         self.assertEqual(t["state"], "temporary_spike")
         self.assertIn("5000", t["state_reason"])
+
+    def test_a_spike_that_is_over_is_not_emerging(self):
+        t = self.state([100, 105, 95, 100] * 7 + [5000, 3000, 1500, 600, 110, 100, 105])
+        self.assertEqual((t["state"], part(t, "growth")["value"]), ("temporary_spike", 0.5))
+        t = self.state([100, 105, 95, 100] * 7 + [5000, 4200, 3300, 2500, 1700, 1100, 600])
+        self.assertNotIn(t["state"], ("emerging", "evergreen", "established"))
+        self.assertIsNone(part(t, "growth")["value"])
+        t = self.state([100, 105, 95, 100] * 7 + [500, 1200, 480, 510, 520, 490, 500])
+        self.assertEqual(t["state"], "emerging", "a new level with one high day is still a new level")
+
+    def test_a_jump_of_two_days_is_not_steady(self):
+        for end in ([4000, 5000], [100, 5000]):
+            t = self.state([100] * 33 + end)
+            self.assertEqual((t["state"], part(t, "growth")["value"]), ("not_enough_history", None))
+            self.assertIn("jump", t["state_reason"])
+
+    def test_a_peak_long_ago_is_history(self):
+        self.assertEqual(self.state([100] * 5 + [5000] + [100] * 40)["state"], "evergreen")
+
+    def test_future_dates_are_not_fresh(self):
+        quakes = ["Potres magnitude 4,2 pogodio Petrinju", "Petrinja se ponovno tresla: zabilježen potres jačine 4,2", "Jak potres 4,2 osjetio se u cijeloj Petrinji, ljudi na ulicama"]
+        r = make_report([item(q, f"Portal {c}", d) for q, c, d in zip(quakes, "ABC", ("2026-12-25T17:00:00Z", "2026-12-26T12:00:00Z", "2026-12-26"))], now=NOW)
+        self.assertNotIn("breaking", [t["state"] for t in r["topics"]])
+        self.assertEqual(sum(part(t, "recency")["value"] is None for t in r["topics"]), 2)
+        self.assertEqual(part(one([item("Vrt", published="2026-12-25")]), "recency")["value"], 1, "today without a time is today")
 
     def test_many_articles_are_no_growth(self):
         t = one([item("Potres magnitude 4,2 pogodio Petrinju", f"Portal {c}", f"2026-12-25T1{k}:00:00Z", summary=s) for k, (c, s) in enumerate(
@@ -281,6 +348,12 @@ class Score(unittest.TestCase):
             random.Random(seed).shuffle(items)
             self.assertEqual(json.dumps(make_report(items, now=NOW, interests=["gljive"])), want)
 
+    def test_a_wrong_type_loses_only_itself(self):
+        good = {"name": "points", "value": 50, "unit": "points"}
+        r = make_report([item("Vrt", signals=7, references=5), item("Potok", signals=[good, 3, {"name": ["x"], "value": "many"}], references=[None, 4])], now=NOW)
+        self.assertEqual(len(r["topics"]), 2)
+        self.assertEqual(sorted(part(t, "engagement")["value"] is None for t in r["topics"]), [False, True])
+
     def test_bad_items_are_counted(self):
         r = make_report([item("Vrt"), {"id": "x"}, "text", item("")], now=NOW)
         self.assertEqual(sum(r["health"]["items"]["left_out"].values()), 3)
@@ -295,7 +368,7 @@ class PeopleChoose(unittest.TestCase):
     def test_only_a_named_person(self):
         c = choose(self.report, self.id, "prvi pokušaj", "početnici", ["Što treba?"], by="human:Lukas", now=NOW)
         self.assertEqual((c["schema"], c["topic"], c["chosen_by"]), ("topic_radar.choice/1", self.report["topics"][0], "human:Lukas"))
-        for by in ("", None, "Lukas", "claude", "program:radar", "human:", "human: ", "human:claude", "human:AI agent", "human:x\ny", "HUMAN:Lukas", "human:123"):
+        for by in ("", None, "Lukas", "claude", "program:radar", "human:", "human: ", "human:claude", "human:AI agent", "human:Opus", "human:rev-pm6", "human:x\ny", "HUMAN:Lukas", "human:123"):
             with self.assertRaises(ValueError, msg=by):
                 choose(self.report, self.id, "a", "b", ["c"], by=by)
         for bad in (("t-0", "a", "b", ["c"]), (self.id, "", "b", ["c"]), (self.id, "a", " ", ["c"]), (self.id, "a", "b", [])):
@@ -335,6 +408,13 @@ class PeopleChoose(unittest.TestCase):
             self.assertFalse((tmp / "c.json").exists())
             self.assertEqual(main([*pick, "--by", "human:Lukas"]), 0)
             self.assertEqual(main([*pick, "--by", "human:Lukas"]), 2)
+            things[:] = [item("Pola \ud83d znaka", summary="\udc00")]
+            self.assertEqual(main([*args[:-1], str(tmp / "half")]), 0)
+            self.assertEqual(json.loads((tmp / "half" / "report.json").read_text(encoding="utf-8"))["topics"][0]["title"], "Pola ? znaka")
+            with mock.patch("topic_radar.__main__.to_markdown", side_effect=ValueError("broken")):
+                self.assertEqual(main([*args[:-1], str(tmp / "later")]), 2)
+            self.assertFalse((tmp / "later").exists())
+            self.assertEqual([p.name for p in tmp.rglob("*.part")], [])
             things.clear()
             self.assertEqual(main([*args[:-1], str(tmp / "empty")]), 1)
             self.assertEqual(main(["report", "--store", str(tmp / "none"), "--out", str(tmp / "z")]), 2)

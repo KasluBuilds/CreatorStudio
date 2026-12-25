@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 from collections import defaultdict
-from dataclasses import fields
+from dataclasses import fields, replace
 from statistics import median
 from typing import Iterable, Mapping, Sequence
 
@@ -19,6 +19,7 @@ WANTED_DAYS = RECENT_DAYS + BEFORE_DAYS
 BREAKING_HOURS, BREAKING_PUBLISHERS = 24, 3               # PROPOSED
 LONG_DAYS = 14                                            # PROPOSED: coverage over so many days is more than one news event
 PEAK = 3.0                                                # PROPOSED: a day with so many times the median day is a peak
+PEAK_DAYS = 14                                            # PROPOSED: a peak longer ago is history and no current spike
 _FIELDS = {f.name for f in fields(Signal)}
 
 
@@ -64,27 +65,59 @@ def from_observations(docs: Sequence[Doc], observations: Mapping[str, Sequence[M
     return out
 
 
-def peak(s: Signal) -> Point | None:
-    """The one or few days that stand far above the usual day and are over: the last three days with numbers are back below half of the peak."""
-    if len(s.series) < WANTED_DAYS - 5:
-        return None
-    usual = median(p.count for p in s.series)
-    top = max(s.series, key=lambda p: (p.count, p.day))
-    high = sum(p.count >= PEAK * max(usual, 1) for p in s.series)
-    last = [p.count for p in s.series[-3:]]
-    return top if top.count >= PEAK * max(usual, 1) and high <= RECENT_DAYS and max(last) < top.count / 2 else None
+def _course(s: Signal, today: dt.date) -> tuple[str, str]:
+    """What the days themselves show and an average of a week hides: ("spike" | "fading" | "jump" | "", in words)."""
+    if s.state not in (RISING, STEADY, FALLING) or len(s.series) < WANTED_DAYS - 5:
+        return "", ""
+    whole = any(p.out_of is not None for p in s.series)
+    points = sorted((p for p in s.series if p.out_of or not whole), key=lambda p: p.day)[-WANTED_DAYS:]
+    if len(points) <= RECENT_DAYS:
+        return "", ""
+    rate = [p.count / (p.out_of if whole else 1) for p in points]
+    usual = median(rate[:-RECENT_DAYS]) or median(rate)
+    limit = PEAK * max(usual, 0 if whole else 1)
+    top = max(range(len(rate)), key=lambda k: (rate[k], k))
+    last, week = rate[-3:], rate[-RECENT_DAYS:]
+    where = f"{s.source} ({s.subject})"
+    if rate[top] >= limit and rate[top] > 0:
+        said = f"{points[top].count} on {points[top].day}"
+        age = (today - dt.date.fromisoformat(points[top].day)).days
+        if max(last) < min(rate[top] / 2, usual + (rate[top] - usual) / 4) and sum(r >= limit for r in rate) <= RECENT_DAYS:
+            return ("spike", f"{where}: {said}, and the last three days are back near the usual day") if age <= PEAK_DAYS else ("", "")
+        if median(last) < median(week[:-3]) / 2:
+            return "fading", f"{where}: {said}, falling since, and not back at the usual day yet; how it settles is not known"
+        if s.state == STEADY and max(last) >= limit:
+            return "jump", f"{where}: a jump in the last days ({said}); too short to call it a trend, and not steady either"
+    return "", ""
 
 
-def report_days(docs: Iterable[Doc], copy_of: Mapping[str, str], now: dt.datetime) -> list[dt.date]:
-    return sorted({d.at.date() for d in docs if d.at and d.at <= now + dt.timedelta(days=1) and d.id not in copy_of and
+def judge(signals: Sequence[Signal], today: dt.date) -> tuple[list[Signal], list[str], list[str]]:
+    """(the signals as they count here, spikes that are over, other courses without a direction). After a spike the level is the usual one again,
+    whatever the weekly average says; a jump or a fall that is still under way has no direction."""
+    out, spikes, unsettled = [], [], []
+    for s in signals:
+        kind, words = _course(s, today)
+        if kind == "spike":
+            spikes.append(words)
+            s = replace(s, state=STEADY, change=None, reason=words)
+        elif kind:
+            unsettled.append(words)
+            s = replace(s, state=TOO_LITTLE, change=None, reason=words)
+        out.append(s)
+    return out, spikes, unsettled
+
+
+def report_days(docs: Iterable[Doc], copy_of: Mapping[str, str]) -> list[dt.date]:
+    return sorted({d.at.date() for d in docs if d.at and d.id not in copy_of and
                    d.item.get("kind") in ("article", "paper", "discussion")})
 
 
 def state_of(docs: Sequence[Doc], copy_of: Mapping[str, str], signals: Sequence[Signal], now: dt.datetime) -> tuple[str, str, int]:
-    """(state, reason, days with numbers that are missing before a direction can be computed)."""
+    """`docs` without dates in the future. Returns (state, reason, days with numbers that are missing before a direction can be computed)."""
+    signals, spikes, unsettled = judge(signals, now.date())
     up, down, level = ([s for s in signals if s.state == x] for x in (RISING, FALLING, STEADY))
     names = lambda group: ", ".join(f"{s.source} ({s.subject}{f', {s.change:+.0%}' if s.change is not None else ''})" for s in group)  # noqa: E731
-    days = report_days(docs, copy_of, now)
+    days = report_days(docs, copy_of)
     span = (days[-1] - days[0]).days if days else 0
     reports = [d for d in docs if d.id not in copy_of and d.item.get("kind") in ("article", "paper")]
     who = publishers(reports)
@@ -93,15 +126,12 @@ def state_of(docs: Sequence[Doc], copy_of: Mapping[str, str], signals: Sequence[
         return WEAK, f"the signals contradict each other: rising in {names(up)}; falling in {names(down)}", 0
     if up:
         return EMERGING, f"rising in {names(up)}, the last {RECENT_DAYS} days against the {BEFORE_DAYS} before" + \
-            (f"; steady in {names(level)}" if level else ""), 0
-    peaks = [(s, p) for s in down + level if (p := peak(s))]
-    if peaks:
-        s, p = peaks[0]
-        return SPIKE, f"{s.source} ({s.subject}): {p.count} on {p.day}, and the last days are back to less than half of it; " \
-                      f"the median day is {median(x.count for x in s.series):g}", 0
-    if down:
+            (f"; steady in {names(level)}" if level else "") + "".join(f"; {x}" for x in unsettled), 0
+    if spikes:
+        return SPIKE, "; ".join(spikes + unsettled), 0
+    if down and not unsettled:
         return ESTABLISHED, f"it was counted over {WANTED_DAYS} days and is falling in {names(down)}" + (f"; steady in {names(level)}" if level else ""), 0
-    if level:
+    if level and not unsettled:
         fresh = days and (now.date() - days[-1]).days <= RECENT_DAYS and span < LONG_DAYS
         if fresh:
             return ESTABLISHED, f"steady in {names(level)}, and there are new reports ({covered})", 0
@@ -110,7 +140,7 @@ def state_of(docs: Sequence[Doc], copy_of: Mapping[str, str], signals: Sequence[
     missing = max(WANTED_DAYS - have, 0)
     need = (f"no direction: {have} day(s) with numbers of the {WANTED_DAYS} that are compared, {missing} missing" if missing else
             "no direction: " + "; ".join(sorted({s.reason for s in signals if s.state == TOO_LITTLE and s.reason})))
-    timed = sorted(d.at for d in reports if d.at and len(str(d.item.get("published"))) > 10 and d.at <= now + dt.timedelta(hours=1))
+    timed = sorted(d.at for d in reports if d.at and len(str(d.item.get("published"))) > 10 and d.at <= now)
     all_dated = all(d.at for d in reports)
     if len(who) >= BREAKING_PUBLISHERS and timed and all_dated and now - min(d.at for d in reports) <= dt.timedelta(hours=BREAKING_HOURS):
         return BREAKING, f"{len(who)} publishers within {BREAKING_HOURS} hours, the first at {timed[0].isoformat()}. " \
@@ -119,6 +149,6 @@ def state_of(docs: Sequence[Doc], copy_of: Mapping[str, str], signals: Sequence[
         return ESTABLISHED, f"{covered}, by {len(who)} publishers. That is the attention of editors; {need}", missing
     if days and (now.date() - days[-1]).days > LONG_DAYS:
         return WEAK, f"the newest report is from {days[-1]}; {need}", missing
-    if len(who) >= 2 or any(p.count for s in signals for p in s.series):
+    if len(who) >= 2 or unsettled or any(p.count for s in signals for p in s.series):
         return NO_HISTORY, need + (f"; {covered}" if days else ""), missing
     return WEAK, f"{'one publisher' if who else 'no publisher reports it'} and nothing counted over days; {need}", missing

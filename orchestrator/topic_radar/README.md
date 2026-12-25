@@ -25,28 +25,33 @@ a searched phrase, an article name or two names in the title.
 ## Same story once
 
 1. **Same address**: without `www`, `m`, fragment and tracking parameters.
-2. **Copy**: the same or nearly the same title or summary, at most 3 days apart, with the same numbers and names. A daily column with a new text under its old title is no copy. It keeps its address and publisher, gets
-   `copy_of`, and is no further independent publisher.
-3. **Same event**: both dated and at most 3 days apart; at least 3 shared rare words, one of them a name or number and one no name, one in both titles; half of
-   one title and a quarter of the other shared. A name of two words counts once. Words that come back week after week need 5. One publisher writing again after a day
-   needs half of both titles. Another place ("u Splitu", "u Zadru"), another date or another number of one thing ("15. kolo", "16. kolo") keeps them apart.
+2. **Copy**: at most 3 days apart and the same title; or nearly the same title, when one only adds a word and the summaries agree; or nearly the same summary,
+   when it says what both titles say (a standing text like "follow us" does not). A title with another word or number in its place is never a copy ("lung cancer",
+   "breast cancer"), nor is a daily column with a new text under its old title. A copy keeps its address and publisher, gets `copy_of`, and is no further
+   independent publisher. The topic says of its first five copies why they are called copies.
+3. **Same event**: both dated and at most 3 days apart; at least 4 shared rare words, or 3 with a number, one of them a name or number and one no name, one in both
+   titles; half of one title and a quarter of the other shared. A name of two words counts once. Words that come back week after week need 5. One publisher
+   writing again after a day needs half of both titles.
+4. **Kept apart**, whatever they share: another place ("u Splitu", "u Zadru"), another date, magnitude, age or number of one thing ("15. kolo", "16. kolo"), titles that
+   each have a number the other lacks, and headlines of one pattern (55 % of the longer title in the same order, each with a word of its own: gold and silver, Zadar - Beč
+   and Pula - Beč) unless one report tells what the other title says instead. In doubt two stories stay two: a missed join costs little, a wrong one invents a publisher.
 
-Every pair in a topic must fit, so A~B and B~C never join A and C. A search phrase joins the topic of the articles it names when that is one topic.
-Every joined topic lists the words it was joined by, for a person to check.
+Except among identical titles, which are compared with the earliest one, every pair in a topic must fit, so A~B and B~C never join A and C. A search phrase joins the topic of the articles it names when that is one topic.
+Every topic of different reports lists the words it was joined by, for a person to check.
 
 ## State
 
 | State | When |
 |---|---|
 | `emerging` | a daily count rises by the rule of `trends` (7 days against 28, with its check for chance), and none falls |
-| `temporary_spike` | five weeks of counts with a day of 3 times the median or more, and the last three days below half of it |
+| `temporary_spike` | five weeks of counts with a day of 3 times the median or more in the last 14 days, and the last three days back near the usual day. The weekly average may still say "rising"; the level is the usual one, so growth is 0.5 |
 | `evergreen` | steady counts, without a fresh news event behind them |
 | `established` | steady counts with new reports; or falling after five full weeks; or reports on 4 or more days over 14 days by 2 publishers (then no direction is claimed) |
 | `breaking` | 3 independent publishers, all within 24 hours. The attention of editors, not of an audience |
-| `not_enough_history` | 2 publishers or some counts, but too few days; the missing number of days is said |
+| `not_enough_history` | 2 publishers or some counts, but too few days; the missing number of days is said. Also a jump of the last days, or a peak that is still falling: no direction yet |
 | `weak_signal` | one publisher and nothing counted, only old reports, or signals that contradict each other |
 
-One collection never gives growth. "At least 200 searches" is a level without a day and gives no direction. A missing publication date is unknown, a date in the future is not used.
+One collection never gives growth. "At least 200 searches" is a level without a day and gives no direction. A missing publication date is unknown, a date in the future is not used (a date without a time counts as that whole day).
 
 ## Score
 
@@ -70,7 +75,7 @@ An outage shows under Sources and at the topics it touches as missing data. When
 
 ## Observed
 
-2026-12-25, one live collection of `topic_sources` (505 items from 13 sources, `nasa` not readable): 487 topics in about 2 s. All joined topics were read. The right ones include
+2026-12-25, one live collection of `topic_sources` (505 items from 13 sources, `nasa` not readable): 487 topics in about 2 s. All 15 joined topics were read. The right ones include
 three publishers on the mistletoe genome record and three reports on the fire in Sarajevo. One wrong join (two Webb studies on "little red dots", two days apart at one
 publisher) led to the rule for one publisher writing again. Every topic was `weak_signal` or `not_enough_history`, as it must be on the first day, and without
 interests most Croatian news had the same score: a first collection cannot rank much. `--measure` first asked about "Charles" for a story on King Charles and took the views of
@@ -85,4 +90,5 @@ Croatian headlines are bent, so `--measure` helps with searched phrases and arti
 - An outside count is about a name, which can be wider than the story.
 - A topic id comes from its earliest report. It changes when an earlier report turns up or leaves the `--days` window.
 - A name after `human:` is taken as given. Names of programs are refused, a lie is not noticed.
-- 5000 items take about 7 s, measured with made-up items.
+- Time for a whole report of made-up items with 30-word summaries: 2 s for 2000, 8 s for 5000, 18 s for 10 000; 3000 items with one title 2 s. A busy machine can take three times as long.
+- Later news of one event with another number (10 injured, then 12) or another word in the same headline becomes a topic of its own.

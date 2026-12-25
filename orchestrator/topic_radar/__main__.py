@@ -7,6 +7,7 @@ import argparse
 import datetime as dt
 import importlib
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -29,9 +30,23 @@ def read_store(folder: str, days: int) -> dict:
             "sources": package.load_sources()}
 
 
-def _new(path: Path, text: str) -> None:
-    with open(path, "x", encoding="utf-8", newline="\n") as fh:
-        fh.write(text)
+def _new(files: dict[Path, str]) -> None:
+    """Whole files or none under their names, and never over an existing one."""
+    ready = {path: text.encode("utf-8", "replace") for path, text in files.items()}
+    if taken := [p.name for p in ready if p.exists()]:
+        raise ValueError(f"{', '.join(taken)} exists and is not replaced")
+    parts = {path: path.with_name(f"{path.name}.{os.getpid()}.part") for path in ready}
+    try:
+        for path, data in ready.items():
+            with open(parts[path], "xb") as fh:
+                fh.write(data)
+                fh.flush()
+                os.fsync(fh.fileno())
+        for path, part in parts.items():
+            os.link(part, path)                            # unlike a rename this fails everywhere when the name is taken
+    finally:
+        for part in parts.values():
+            part.unlink(missing_ok=True)
 
 
 def main(argv=None, look=None) -> int:
@@ -56,7 +71,7 @@ def main(argv=None, look=None) -> int:
     try:
         if args.command == "choose":
             choice = choose(json.loads(Path(args.report).read_text(encoding="utf-8")), args.topic, args.angle, args.audience, args.question, by=args.by)
-            _new(Path(args.out), json.dumps(choice, ensure_ascii=False, indent=2) + "\n")
+            _new({Path(args.out): json.dumps(choice, ensure_ascii=False, indent=2) + "\n"})
             print(f"{choice['chosen_by']} chose: {choice['topic']['title']}")
             return 0
         out = Path(args.out)
@@ -69,9 +84,9 @@ def main(argv=None, look=None) -> int:
             client = trends.open_client(max_requests=8 * args.measure, max_seconds=60.0 * args.measure)
             look = lambda topic: trends.look(topic, client=client)  # noqa: E731
         report = make_report(**read_store(args.store, args.days), interests=args.interest, region=args.region, measure=args.measure, look=look)
+        texts = {out / "report.json": json.dumps(report, ensure_ascii=False, indent=2) + "\n", out / "report.md": to_markdown(report)}
         out.mkdir(parents=True, exist_ok=True)
-        _new(out / "report.json", json.dumps(report, ensure_ascii=False, indent=2) + "\n")
-        _new(out / "report.md", to_markdown(report))
+        _new(texts)
         print(f"{len(report['topics'])} topic(s) in {out / 'report.md'}. Nothing was chosen.")
         return 0 if report["topics"] else 1
     except (ValueError, OSError, KeyError, TypeError) as exc:

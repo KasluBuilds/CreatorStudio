@@ -9,7 +9,7 @@ from typing import Mapping, Sequence
 from trends import FALLING, RISING, STEADY, UNAVAILABLE, Signal, fit
 
 from .same_story import Doc, folded_stems, publishers
-from .state import RECENT_DAYS, number, report_days
+from .state import RECENT_DAYS, judge, number, report_days
 
 # PROPOSED. The only place where the weights are written.
 WEIGHTS = {"growth": 0.25, "recency": 0.15, "corroboration": 0.15, "engagement": 0.10, "interest_fit": 0.15, "persistence": 0.05,
@@ -90,8 +90,8 @@ def parts(docs: Sequence[Doc], copy_of: Mapping[str, str], signals: Sequence[Sig
           reliability: Mapping[str, str] | None = None, blind: bool = False) -> list[dict]:
     """`blind`: so many sources failed in the last run that finding no article says nothing."""
     reports = [d for d in docs if d.id not in copy_of and d.item.get("kind") in ("article", "paper")]
-    dated = [d for d in docs if d.at and d.at <= now + dt.timedelta(days=1) and d.item.get("kind") != "article_views"]
-    out = [_growth(signals)]
+    dated = [d for d in docs if d.at and d.item.get("kind") != "article_views"]
+    out = [_growth(judge(signals, now.date())[0])]
     if dated:
         newest = max(dated, key=lambda d: (d.at, d.id))
         age = max(0.0, (now - newest.at).total_seconds() / 86400)
@@ -104,7 +104,7 @@ def parts(docs: Sequence[Doc], copy_of: Mapping[str, str], signals: Sequence[Sig
                part("corroboration", None, "", (), "no article about it was collected, but half of the sources or more could not be reached") if blind else
                part("corroboration", 0, "no article or paper about it is in this collection", [d.id for d in docs]))
     out += [_engagement(docs), _fit(docs, interests)]
-    days = report_days(docs, copy_of, now)
+    days = report_days(docs, copy_of)
     counted = sorted({p.day for s in signals for p in s.series if p.count})
     seen = sorted({str(d) for d in days} | set(counted))
     out.append(part("persistence", len(seen) / WEEKS_FULL, f"reported or counted on {len(seen)} different days, {seen[0]} to {seen[-1]}",
