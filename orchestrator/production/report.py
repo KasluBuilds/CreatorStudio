@@ -7,6 +7,8 @@ from datetime import datetime
 from . import material as M
 from .context import Context
 
+LONG_PAUSE_S = 3.0          # a pause that long is worth a look, also when there was a reason to keep it
+
 
 def _clock(frame: int, rate: float) -> str:
     t = frame / rate
@@ -32,6 +34,9 @@ def _edit_lines(ctx: Context, state: dict) -> list[str]:
            f"repeated speech and {st['speech_left_out_s']:.1f} s of other speech left out"]
     out += [f"- {x['action']}: {x['reason']}{where(x)}" for x in d["decisions"]
             if x["action"] not in ("placed", "kept", "skipped", "estimated")]
+    out += [f"- a pause of {(x['source_out'] - x['source_in']) / rates[x['source_id']]:.0f} s stays: {x['reason']}{where(x)}" for x in d["decisions"]
+            if (x["kind"], x["action"]) == ("pause", "kept") and x["source_id"] in rates
+            and (x["source_out"] - x["source_in"]) / rates[x["source_id"]] >= LONG_PAUSE_S]
     if state["stages"]["review_iteration"]["status"] == "completed":        # a correction may have made a newer version
         plan = ctx.read_json("edit_plans/plan-final.json")
     used: dict = {}
@@ -48,10 +53,10 @@ def _edit_lines(ctx: Context, state: dict) -> list[str]:
                 continue
             if r["speaker"] == "creator" and sum(max(0, min(b, y) - max(a, x)) for x, y in used.get(sid, ())) < 0.5 * (b - a):
                 unused.append(f"- \"{r['text']}\"{where({'source_id': sid, 'source_in': a, 'source_out': b})}")
-    if unused:
-        out += ["", "Said by the creator, but not in the video:", ""] + unused
     if any(x["action"] == "estimated" for x in d["decisions"]):
         out.append("- Caption times inside a line are estimated from the text length: the transcript has no word times")
+    if unused:
+        out += ["", "Said by the creator, but not in the video:", ""] + unused
     if d["suggestions"]:
         out += ["", "Not done, only suggested:", ""] + [f"- {x['reason']}{where(x)}" for x in d["suggestions"]]
     return out
