@@ -1231,6 +1231,58 @@
         "AI_Creator_Studio_Documentation/PRODUCTION_PIPELINE.md",
         "AI_Creator_Studio_Documentation/QUALITY_CONTROL.md"
       ]
+    },
+    "AGR-TSR-001-01": {
+      "description": "Owner agreement for T-TSR-001: this task may edit only its owned paths.",
+      "task_ids": [
+        "T-TSR-001"
+      ],
+      "paths": [
+        "orchestrator/topic_sources/",
+        "orchestrator/tests/test_topic_sources.py",
+        "orchestrator/source_reading/web.py",
+        "orchestrator/tests/test_source_reading.py"
+      ]
+    },
+    "AGR-RDR-001-01": {
+      "description": "Owner agreement for T-RDR-001: this task may edit only its owned paths.",
+      "task_ids": [
+        "T-RDR-001"
+      ],
+      "paths": [
+        "orchestrator/topic_radar/",
+        "orchestrator/tests/test_topic_radar.py",
+        "orchestrator/trends/",
+        "orchestrator/tests/test_trends.py"
+      ]
+    },
+    "AGR-RPK-001-01": {
+      "description": "Owner agreement for T-RPK-001: this task may edit only its owned paths.",
+      "task_ids": [
+        "T-RPK-001"
+      ],
+      "paths": [
+        "orchestrator/research_package/",
+        "orchestrator/tests/test_research_package.py",
+        "orchestrator/outline/",
+        "orchestrator/tests/test_outline.py",
+        "AI_Creator_Studio_Documentation/RESEARCH.md"
+      ]
+    },
+    "AGR-OVN-002-01": {
+      "description": "Owner agreement for T-OVN-002: this task may edit only its owned paths.",
+      "task_ids": [
+        "T-OVN-002"
+      ],
+      "paths": [
+        "coordination/mission-2026-12-25-pm/",
+        "CHANGELOG.md",
+        "PROJECT_STATUS.json",
+        "ACTIVE_TASKS.json",
+        "SESSION_HANDOFF.md",
+        "AI_Creator_Studio_Documentation/ROADMAP.md",
+        "AI_Creator_Studio_Documentation/REAL_FOOTAGE_TEST.md"
+      ]
     }
   },
   "tasks": [
@@ -5606,6 +5658,154 @@
       "lease": {
         "acquired": "2026-12-25T00:11:11+00:00",
         "expires": "2026-12-26T00:11:11+00:00"
+      }
+    },
+    {
+      "id": "T-TSR-001",
+      "title": "Topic sources: registry, feed adapters, health per source and stored observations",
+      "description": "Topic sources: registry, feed adapters, health per source and stored observations. Part of Lukas's mission of 2026-12-25 afternoon (coordination/mission-2026-12-25-pm/MISSION.md).",
+      "owner": "claude:repository-coordinator",
+      "branch": "task/t-tsr-001-topic-sources",
+      "worktree": "../CreatorStudio-worktrees/t-tsr-001-topic-sources",
+      "status": "ACTIVE",
+      "depends_on": [],
+      "exclusive_resources": [],
+      "integration_agreements": [
+        "AGR-TSR-001-01"
+      ],
+      "owned_paths": [
+        "orchestrator/topic_sources/",
+        "orchestrator/tests/test_topic_sources.py",
+        "orchestrator/source_reading/web.py",
+        "orchestrator/tests/test_source_reading.py"
+      ],
+      "acceptance_criteria": [
+        "Every source is registered with what it gives, how it is reached, its limits and whether it was really tried",
+        "robots.txt and stated limits are respected; a source that forbids access is never read and says so",
+        "One source that fails never stops the others, and its health is recorded with the time and the reason",
+        "Every item keeps its address, publisher, publication time and collection time; what the source does not state stays empty",
+        "Observations are kept over time, so that growth can be measured later and is never invented"
+      ],
+      "test_requirements": [
+        "cd orchestrator && python -B -I -m unittest discover -s tests -p test_topic_sources.py",
+        "cd orchestrator && python -B -I -m unittest discover -s tests -p test_source_reading.py",
+        "independent review of the exact diff"
+      ],
+      "integration_notes": "Claimed 2026-12-25 under Lukas's mission of 2026-12-25 afternoon (coordination/mission-2026-12-25-pm/MISSION.md). Public sources and fixtures only; no real footage, no live Resolve, no paid service.",
+      "lease": {
+        "acquired": "2026-12-25T14:02:12+00:00",
+        "expires": "2026-12-26T14:02:12+00:00"
+      }
+    },
+    {
+      "id": "T-RDR-001",
+      "title": "Topic radar: same story once, explained trend states and scores, topics to choose from",
+      "description": "Topic radar: same story once, explained trend states and scores, topics to choose from. Part of Lukas's mission of 2026-12-25 afternoon (coordination/mission-2026-12-25-pm/MISSION.md).",
+      "owner": "claude:repository-coordinator",
+      "branch": "task/t-rdr-001-topic-radar",
+      "worktree": "../CreatorStudio-worktrees/t-rdr-001-topic-radar",
+      "status": "ACTIVE",
+      "depends_on": [],
+      "exclusive_resources": [],
+      "integration_agreements": [
+        "AGR-RDR-001-01"
+      ],
+      "owned_paths": [
+        "orchestrator/topic_radar/",
+        "orchestrator/tests/test_topic_radar.py",
+        "orchestrator/trends/",
+        "orchestrator/tests/test_trends.py"
+      ],
+      "acceptance_criteria": [
+        "Copies and reports of one event are joined with all their addresses; stories that only share words stay apart",
+        "Growth is stated only from stored or counted observations; without enough of them the state says so",
+        "Every score names its parts, its evidence and what is missing; weights are PROPOSED",
+        "The number of articles found is never called audience interest",
+        "A person chooses the topic; nothing is chosen for them"
+      ],
+      "test_requirements": [
+        "cd orchestrator && python -B -I -m unittest discover -s tests -p test_topic_radar.py",
+        "cd orchestrator && python -B -I -m unittest discover -s tests -p test_trends.py",
+        "independent review of the exact diff"
+      ],
+      "integration_notes": "Claimed 2026-12-25 under Lukas's mission of 2026-12-25 afternoon (coordination/mission-2026-12-25-pm/MISSION.md). Public sources and fixtures only; no real footage, no live Resolve, no paid service.",
+      "lease": {
+        "acquired": "2026-12-25T14:02:12+00:00",
+        "expires": "2026-12-26T14:02:12+00:00"
+      }
+    },
+    {
+      "id": "T-RPK-001",
+      "title": "Research package: evidence, angles, outline, talking points and visual ideas for one chosen topic",
+      "description": "Research package: evidence, angles, outline, talking points and visual ideas for one chosen topic. Part of Lukas's mission of 2026-12-25 afternoon (coordination/mission-2026-12-25-pm/MISSION.md).",
+      "owner": "claude:repository-coordinator",
+      "branch": "task/t-rpk-001-research-package",
+      "worktree": "../CreatorStudio-worktrees/t-rpk-001-research-package",
+      "status": "ACTIVE",
+      "depends_on": [],
+      "exclusive_resources": [],
+      "integration_agreements": [
+        "AGR-RPK-001-01"
+      ],
+      "owned_paths": [
+        "orchestrator/research_package/",
+        "orchestrator/tests/test_research_package.py",
+        "orchestrator/outline/",
+        "orchestrator/tests/test_outline.py",
+        "AI_Creator_Studio_Documentation/RESEARCH.md"
+      ],
+      "acceptance_criteria": [
+        "Every factual statement leads to a stored quote and its address, or it is not in the package",
+        "Quotation, paraphrase, analysis and suggestion are marked apart; conflicting evidence stays visible",
+        "Talking points never write what the creator says",
+        "The production pipeline can use the result without a change by hand",
+        "What is unknown, old or unchecked is said"
+      ],
+      "test_requirements": [
+        "cd orchestrator && python -B -I -m unittest discover -s tests -p test_research_package.py",
+        "cd orchestrator && python -B -I -m unittest discover -s tests -p test_outline.py",
+        "independent review of the exact diff"
+      ],
+      "integration_notes": "Claimed 2026-12-25 under Lukas's mission of 2026-12-25 afternoon (coordination/mission-2026-12-25-pm/MISSION.md). Public sources and fixtures only; no real footage, no live Resolve, no paid service.",
+      "lease": {
+        "acquired": "2026-12-25T14:02:12+00:00",
+        "expires": "2026-12-26T14:02:12+00:00"
+      }
+    },
+    {
+      "id": "T-OVN-002",
+      "title": "Mission of 2026-12-25 afternoon: records, roadmap, status and handoff",
+      "description": "Mission of 2026-12-25 afternoon: records, roadmap, status and handoff. Part of Lukas's mission of 2026-12-25 afternoon (coordination/mission-2026-12-25-pm/MISSION.md).",
+      "owner": "claude:repository-coordinator",
+      "branch": "task/t-ovn-002-records",
+      "worktree": "../CreatorStudio-worktrees/t-ovn-002-records",
+      "status": "ACTIVE",
+      "depends_on": [],
+      "exclusive_resources": [],
+      "integration_agreements": [
+        "AGR-OVN-002-01"
+      ],
+      "owned_paths": [
+        "coordination/mission-2026-12-25-pm/",
+        "CHANGELOG.md",
+        "PROJECT_STATUS.json",
+        "ACTIVE_TASKS.json",
+        "SESSION_HANDOFF.md",
+        "AI_Creator_Studio_Documentation/ROADMAP.md",
+        "AI_Creator_Studio_Documentation/REAL_FOOTAGE_TEST.md"
+      ],
+      "acceptance_criteria": [
+        "The records name what is implemented, integrated, live, simulated and waiting",
+        "No figure is raised without evidence"
+      ],
+      "test_requirements": [
+        "cd orchestrator && python -B -m governance validate",
+        "independent review of the exact diff"
+      ],
+      "integration_notes": "Claimed 2026-12-25 under Lukas's mission of 2026-12-25 afternoon (coordination/mission-2026-12-25-pm/MISSION.md). Public sources and fixtures only; no real footage, no live Resolve, no paid service.",
+      "lease": {
+        "acquired": "2026-12-25T14:02:12+00:00",
+        "expires": "2026-12-26T14:02:12+00:00"
       }
     }
   ]
