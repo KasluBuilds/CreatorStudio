@@ -4,6 +4,7 @@ from __future__ import annotations
 import datetime as dt
 import math
 from dataclasses import asdict, dataclass
+from statistics import median
 from typing import Sequence
 
 RISING, STEADY, FALLING, TOO_LITTLE, UNAVAILABLE = "rising", "steady", "falling", "too_little", "unavailable"
@@ -11,7 +12,7 @@ RECENT_DAYS, BEFORE_DAYS = 7, 28            # whole weeks, so that weekends weig
 MIN_RECENT_DAYS, MIN_BEFORE_DAYS = 6, 24    # days with a number
 MIN_TOTAL = 50                              # counted in both periods together
 UP, DOWN = 1.25, 0.8                        # PROPOSED: from a quarter more, or a fifth less
-RULE = (f"counted per day (news: as a share of all articles that were watched), the last {RECENT_DAYS} days with numbers against the {BEFORE_DAYS} days before; rising from +25 %, falling from -20 %; too little when both periods "
+RULE = (f"counted per day (news: as a share of all articles that were watched), the last {RECENT_DAYS} days with numbers against the {BEFORE_DAYS} days before; rising from +25 %, falling from -20 %, when the median day moved as far too; too little when both periods "
         f"together count fewer than {MIN_TOTAL}, when days are missing, or when chance alone could explain the difference")
 
 
@@ -74,4 +75,7 @@ def change(points: Sequence[Point], newest: dt.date) -> dict:
     up, down = now >= UP * expected, now <= DOWN * expected
     if (up or down) and abs(now - expected) <= 2 * math.sqrt(now + expected):
         return {**out, "state": TOO_LITTLE, "reason": "the difference is so small in numbers that chance could explain it"}
+    usual, usual_before = (median(p.count / (p.out_of if whole else 1) for p in part) for part in (recent, before))
+    if (up and usual <= UP * usual_before) or (down and usual >= DOWN * usual_before):
+        return {**out, "state": STEADY, "reason": "a few unusual days make the difference; the median day moved less than the rule wants"}
     return {**out, "state": RISING if up else FALLING if down else STEADY, "reason": "" if expected else "nothing was counted before"}

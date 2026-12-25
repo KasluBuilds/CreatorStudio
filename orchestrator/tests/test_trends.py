@@ -111,9 +111,19 @@ class ChangeTests(unittest.TestCase):
         got = change([p for i, p in enumerate(days(100, 100)) if i != 3], NEWEST)
         self.assertEqual((got["state"], got["change"]), (STEADY, 0.0))
 
+    def test_a_few_unusual_days_are_not_a_direction(self):
+        """Seen on 2026-12-25: an article with about ten views a day was "falling" by 71 % because of days weeks ago."""
+        for spike in (3, 20):
+            points = [Point(p.day, 900 if i == spike else p.count) for i, p in enumerate(days(10, 10))]
+            got = change(points, NEWEST)
+            self.assertEqual((got["state"], bool(got["change"]), "unusual days" in got["reason"]), (STEADY, True, True))
+
     def test_from_nothing(self):
         got = change(days(20, 0), NEWEST)
         self.assertEqual((got["state"], got["change"], got["reason"]), (RISING, None, "nothing was counted before"))
+
+    def test_one_day_out_of_nothing_is_no_direction(self):
+        self.assertEqual(self.state([Point(p.day, 80 if i == 2 else 0) for i, p in enumerate(days(0, 0))]), STEADY)
 
     def test_more_watching_is_not_more_attention(self):
         points = [Point(p.day, p.count, 2000 if i < 7 else 1000) for i, p in enumerate(days(200, 100))]
