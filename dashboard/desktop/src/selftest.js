@@ -175,7 +175,9 @@ async function runSelftest({ app, win, controller, opts }) {
   for (const j of jobs.jobs) {
     await go(`#/jobs?job=${encodeURIComponent(j.slug)}`);
     ok(`job ${j.slug} opens`, (await exec('document.querySelector("#job-title") && document.querySelector("#job-title").textContent')) === j.title);
+    win.setContentSize(1440, Math.min(Math.max((await exec('document.querySelector("main").scrollHeight')) + 190, 940), 6200)); await sleep(400);
     await shot(`job-${j.slug.replace(/[^\w-]/g, '_')}`);
+    win.setContentSize(1440, 940);
   }
 
   // manual refresh (only meaningful with a network)

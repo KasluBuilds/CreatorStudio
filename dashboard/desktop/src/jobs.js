@@ -125,7 +125,7 @@ function evaluate(raw, nowMs = Date.now()) {
   const generatedAtText = ahead ? 'in the future: a clock is wrong' : ageText(age);
   const jobs = objects(raw.jobs).map((j) => jobView(j, nowMs, state, ahead ? 'when the file was written' : generatedAtText));
   const lost = raw.jobs.length - jobs.length;
-  const messages = { live: 'Live: the file was written just now.', cached: 'Cached: the file is a little old. Something may have changed since.', stale: 'Stale: the file is old. Do not rely on it.' };
+  const messages = { live: 'Live: the file is up to date.', cached: 'Cached: the file is a little old. Something may have changed since.', stale: 'Stale: the file is old. Do not rely on it.' };
   return { state, title: TITLE, message: messages[state], generatedAtText, jobs, notes: [...texts(raw.notes), ...(lost ? [`${lost} entries of the file are not usable and are not shown`] : [])] };
 }
 

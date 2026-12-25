@@ -76,7 +76,7 @@ The **Productions** tab shows the file that `python -B -m jobs snapshot --out <f
 - **Live / Cached / Stale** follows the age of the file. A job that was running when an old file was written is shown as "Was running 5 min ago", not as running.
 - No file, a missing file, an unreadable file and a file of another kind are each said plainly, without any job.
 - Progress counts stages, not time. Estimate and charge are shown as two figures; unknown costs are named.
-- Status: implemented, tested with made-up data and with snapshots of temporary projects; NOT TESTED with a real production.
+- Status: implemented, tested with made-up data and with snapshots of temporary projects, also in the running window (`--selftest --jobs=<file>` opens every job in both themes); NOT TESTED with a real production.
 
 ## Appearance: Light, Dark or System
 
