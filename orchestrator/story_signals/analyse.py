@@ -28,6 +28,8 @@ def analyse(segments: Sequence[Mapping[str, Any]], *, gaps: Mapping[str, Sequenc
             creator: str = "creator") -> StorySignals:
     """`segments`: rows of `production.material.segments`. `gaps`: {source_id: [{start_s, end_s, kind: "quiet"}]}, as `quiet_gaps` gives.
     `levels`: loudness in dB, one per segment, None where not measured. `creator`: the speaker value that means the creator."""
+    if not isinstance(creator, str) or not creator.strip():
+        raise SignalsError("creator must be the speaker value that means the creator: text that is not empty")
     segments = list(segments)
     if levels is not None and len(levels) != len(segments):
         raise SignalsError(f"levels has {len(levels)} values for {len(segments)} segments")
@@ -43,7 +45,10 @@ def analyse(segments: Sequence[Mapping[str, Any]], *, gaps: Mapping[str, Sequenc
         if s.segment_id in seen:
             raise SignalsError(f"segment {n} is the same place as segment {seen[s.segment_id]}: {s.segment_id}")
         seen[s.segment_id] = n
-        text = W.Text(row["text"] if isinstance(row, Mapping) else row.text)
+        words = row.get("text") if isinstance(row, Mapping) else getattr(row, "text", None)
+        if not isinstance(words, str):
+            raise SignalsError(f"segment {n} has no text")
+        text = W.Text(words)
         x = S.Line(n, s.source_id, s.start_s, s.end_s, text, s.speaker, s.speaker == creator and bool(text.words))
         lines.append(x)
         why = "" if x.creator else (str(isinstance(row, Mapping) and row.get("not_used_because") or "") or "nobody has said who speaks here") if s.speaker is None \
@@ -101,6 +106,7 @@ def _prepare(lines: list[S.Line], gaps: Mapping[str, Sequence[Mapping[str, Any]]
         ends = [b for _, b in quiet]
         before = None
         for x in xs:
+            x.text.lang = x.text.lang or lang
             x.punctuated, x.lang, x.question = punctuated, lang, x.text.question(punctuated)
             inside = []
             for a, b in quiet[bisect.bisect_right(ends, x.start_s):]:
@@ -160,9 +166,8 @@ def _score(out: StorySignals, ix: S.Index, hits: list[list[tuple[W.Rule, str]]],
             sure = "?" in x.question
             add("asks_a_question", x.question, {"hook": 0.35 if sure else 0.2, "importance": 0.1}, "" if sure else "no question mark: the first words only look like a question",
                 "question", 0.8 if sure else 0.45)
-        if "!" in x.text.raw:
-            end = x.text.raw.index("!") + 1
-            add("exclamation_mark", x.text.raw[max(x.text.raw.rfind(c, 0, end - 1) for c in ".!?\u2026") + 1:end].strip(), {"emotion": 0.2})
+        if cry := x.text.sentence("!"):
+            add("exclamation_mark", cry, {"emotion": 0.2})
         about = [s for s in x.text.stems if s in topics]
         if about:
             add("about_the_main_topic", x.quote(x.text.stems[s] for s in about[:4]), {"importance": 0.12 if len(about) == 1 else 0.22},

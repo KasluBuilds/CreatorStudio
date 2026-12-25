@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from typing import Iterable, Sequence
 
-from editor.text import fillers
+from editor.text import fillers, tokens
 
 from . import words as W
 from .model import CAP
@@ -110,32 +110,59 @@ def repeats(ix: Index) -> tuple[list[dict], set[tuple[int, int]]]:
     groups = defaultdict(list)
     for p in mine:
         groups[root(p)].append(p)
-    return [_judge(ix, g, said) for g in groups.values() if len(g) > 1], same
+    return [_judge(ix, g) for g in groups.values() if len(g) > 1], same
 
 
-def _judge(ix: Index, group: list[int], said: dict[int, list[str]]) -> dict:
+_NOISE = frozenset("um umm uh uhm erm hm hmm mhm eee".split())      # not "ovaj" and "znaci": they can be words of the sentence
+
+
+def _spoken(x: Line) -> list[str]:
+    """The exact words, with signs and units ("-5" is not "5"), without noises."""
+    return [t.replace("\u2019", "'") for t in tokens(x.text.speech) if t not in _NOISE]
+
+
+def _weighty(words: Iterable[str]) -> Counter:
+    """The words that turn a sentence round or change its amount."""
+    folded = map(W.fold, words)
+    return Counter(w for w in folded if any(c.isdigit() for c in w) or w in W.NUMBER_WORDS or w in W.TURNS or W.negates(w))
+
+
+def _part_of(short: list[str], long: list[str], breaks_off: bool) -> bool:
+    """Does the longer line say all of the shorter one, in the same order, and add nothing that changes the meaning?"""
+    if breaks_off and short:            # what comes after the point where it broke off cannot contradict it
+        n = len(short) - 1
+        if short[:n] == long[:n] and len(long) > n and long[n].startswith(short[n]):
+            return True
+    rest = iter(long)
+    return all(w in rest for w in short) and _weighty(short) == _weighty(long)
+
+
+def _judge(ix: Index, group: list[int]) -> dict:
     lines = [ix.lines[p] for p in group]
     pauses = {p: fillers(ix.lines[p].text.raw) for p in group}
-    length = {p: len(said[p]) - len(pauses[p]) for p in group}
+    length = {p: len(ix.lines[p].text.words) - len(pauses[p]) for p in group}
     longest = max(length.values())
-
-    def meaning(p):
-        return (tuple(sorted(w for w in said[p] if w[0].isdigit() or w in W.NUMBER_WORDS)), sum(w in W.NEGATION for w in said[p]))
 
     def merits(p):
         x = ix.lines[p]
         return (x.text.end == "finished" or (x.text.end == "open" and not x.punctuated), length[p] >= 0.8 * longest, -len(pauses[p]))
     out = {"lines": [x.index for x in lines], "times": [[x.source_id, x.start_s, x.end_s] for x in lines], "words": [x.text.raw for x in lines],
            "better": None, "why": "", "confidence": 0.0, "question": None}
-    finished = [p for p in group if merits(p)[0] and merits(p)[1]] or group
-    if len({meaning(p) for p in finished}) > 1:
-        out["why"] = "the takes differ in a number or a negation"
-        out["question"] = "These lines say nearly the same but not with the same number or negation: which one is right?"
+    # decided only when every line is a part of the next longer one: then nothing that was said differently is lost
+    spoken = {p: _spoken(ix.lines[p]) for p in group}
+    by_length = sorted(group, key=lambda p: len(spoken[p]))
+    apart = [(a, b) for a, b in zip(by_length, by_length[1:]) if not _part_of(spoken[a], spoken[b], ix.lines[a].text.end == "broken" or (ix.lines[a].punctuated and ix.lines[a].text.end == "open"))]
+    if any(_weighty(spoken[a]) != _weighty(spoken[b]) for a, b in apart):
+        out["why"] = "the takes differ in a number, a negation or a word such as only, almost, more"
+        out["question"] = "These lines say nearly the same but not with the same number, negation or amount: which one is right?"
         return out
-    own = [set(ix.lines[p].text.stems) for p in finished]
-    if any(a - b and b - a for n, a in enumerate(own) for b in own[n + 1:][:20]):
-        out["why"] = "each take has words of its own"
-        out["question"] = "These lines are built alike but each has words the other lacks: two takes, or two different things?"
+    if apart:
+        out["why"] = "the takes do not have the same words in the same order"
+        out["question"] = "These lines are built alike but differ in words or in their order: two takes, or two different things?"
+        return out
+    if len({ix.lines[p].question is not None for p in group if ix.lines[p].text.end == "finished"}) > 1:
+        out["why"] = "one asks what the other states"
+        out["question"] = "The same words are once a question and once a statement: which one is meant?"
         return out
     top = max(map(merits, group))
     best = [p for p in group if merits(p) == top]

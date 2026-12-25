@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from creative_director import Annotation, CreativeDirector, Material, MomentKind
 from story_signals import SignalsError, analyse, suggest_marks, to_markdown
+from story_signals.words import negates
 
 
 def talk(*texts, source="cam", start=0.0, gap=0.4, reviewed=True, pace=2.5):
@@ -132,7 +133,9 @@ class InvariantTests(unittest.TestCase):
         for bad in ([{**good[0], "end_s": 0.0}], [{**good[0], "start_s": "x"}], [{**good[0], "text": None}], [good[0], good[0]], [7], [{}]):
             with self.subTest(bad=bad), self.assertRaisesRegex(SignalsError, "segment"):
                 analyse(bad)
-        for kw in ({"levels": [1.0]}, {"levels": ["loud", None]}, {"gaps": {"cam": [{"start_s": 1}]}}):
+        with self.assertRaisesRegex(SignalsError, "segment 0 has no text"):
+            analyse([{k: v for k, v in good[0].items() if k != "text"}])
+        for kw in ({"creator": None}, {"creator": ""}, {"creator": 7}, {"levels": [1.0]}, {"levels": ["loud", None]}, {"gaps": {"cam": [{"start_s": 1}]}}):
             with self.subTest(kw=kw), self.assertRaises(SignalsError):
                 analyse(good, **kw)
 
@@ -144,6 +147,129 @@ class InvariantTests(unittest.TestCase):
             r = analyse(rows)
             self.assertLess(time.perf_counter() - began, 15)        # about 1 s here; a slow runner may take longer
             self.assertEqual(len(r.segments), 1500)
+
+
+class MeaningTests(unittest.TestCase):
+    """The sentences of the four lists were written after the rules; at the first run 2 of 46 came out differently ("nažalost" was unknown; of the last pair the longer line was expected)."""
+    DENIED = [
+        "Boja uopće nije ona najvažnija stvar kod kuhinje.",
+        "Ne mislim da je cijena toliko ključna stvar.",
+        "To nikome nije glavni razlog za kupnju.",
+        "Rezultata nažalost još uvijek nema.",
+        "Nisam vidjela nikakav rezultat.",
+        "Nemamo još odgovor je li to rezultat kvara.",
+        "The brand was never the most important part of it.",
+        "I don't believe that speed is the main thing.",
+        "We haven't seen any results so far.",
+        "It isn't, to be honest, the key thing here.",
+        "None of this is crucial.",
+        "Nothing about the colour is very important.",
+        "The test didn't give us the answer.",
+        "Ne gledajte cijenu.",
+    ]
+    AFFIRMED = [
+        "Nije skupo, ali najvažnije je da traje.",
+        "Ne brinite: ključna stvar je mir.",
+        "Nemojte zaboraviti najvažniji korak.",
+        "Nema sumnje da je ključna stvar toplina.",
+        "Boja nije bitna nego je najvažnije vrijeme.",
+        "Nismo stali – rezultat je novi krov.",
+        "Nitko vam ne kaže najvažnije.",
+        "Don't forget the most important step.",
+        "It wasn't cheap, but the key thing is that it lasts.",
+        "No, no, the main reason is the damp.",
+        "I couldn't sleep; it turns out the pump was on.",
+        "Never skip the most important part.",
+        "It is not only fast, it is also the most important tool here.",
+        "I didn't know the most important thing was the angle.",
+    ]
+    OPPOSITE = [
+        ("Uključite grijanje prije nego što krenete.", "Isključite grijanje prije nego što krenete."),
+        ("Nemojte brusiti drvo dok je mokro.", "Brusite drvo dok je mokro."),
+        ("Ovdje nema nikakve struje u zidu.", "Ovdje ima struje u zidu."),
+        ("Skoro smo završili cijeli pod u sobi.", "Završili smo cijeli pod u sobi."),
+        ("Mačka je veća od našeg psa.", "Pas je veći od naše mačke."),
+        ("Na 5 stupnjeva ovo ljepilo drži.", "Na -5 stupnjeva ovo ljepilo drži."),
+        ("We could open the old valve by hand.", "We couldn't open the old valve by hand."),
+        ("The left pipe is hot and the right pipe is cold.", "The right pipe is hot and the left pipe is cold."),
+        ("Put the lid on before the water boils.", "Put the lid on after the water boils."),
+        ("You hardly need any glue for this joint.", "You need glue for this joint."),
+        ("The dog can sleep in the kitchen.", "The dog can never sleep in the kitchen."),
+        ("This wood is dry enough to paint?", "This wood is dry enough to paint."),
+    ]
+    SAME = [
+        (("Prvo skinemo stari sloj boje s", "Prvo skinemo stari sloj boje s vrata."), 1),
+        (("Eee, ploča ide na zid u kuhinji.", "Ploča ide na zid u kuhinji."), 1),
+        (("Pilu držimo objema ruk-", "Pilu držimo objema rukama, nikad jednom."), 1),
+        (("The bench goes against the", "The bench goes against the wall."), 1),
+        (("We cut the board along the line.", "We cut the board along the line."), 1),
+        (("Hold the saw with both hands today.", "Hold the saw with both hands."), 1),
+    ]
+
+    def marked(self, text):
+        return [e.words for e in analyse(talk(text)).segments[0].evidence if e.rule in ("stressed_as_important", "states_a_result", "shows_something")]
+
+    def better(self, *lines):
+        return [x["better"] for x in analyse(talk(*lines)).repeats]
+
+    def test_what_is_denied_is_not_marked(self):
+        for text in (*self.DENIED, "Nije mi uopće važno je li ormar crven ili plav.", "It's not really that important to sand it.", "Još nema rezultata.", "Nismo dobili rezultat.",
+                     "Nije, kako kažu, važno da sjaji.", "Nije istina, da je najvažnija boja."):
+            with self.subTest(text):
+                self.assertEqual(self.marked(text), [])
+        self.assertEqual(analyse(talk("I will not show you the drawer.")).promises, [])
+
+    def test_a_negation_ends_with_its_clause(self):
+        for text in (*self.AFFIRMED, "Ne, najvažnije je da zrak kruži.", "No, the most important thing is the lock.", "Nije problem, važno je da zrak kruži.", "There was no doubt, the key is air.",
+                     "Skupo je, no najvažnije je da radi.", "No, as I said, the key is air."):
+            with self.subTest(text):
+                self.assertTrue(self.marked(text))
+
+    def test_takes_with_another_meaning_are_never_decided(self):
+        pairs = (*self.OPPOSITE, ("Ovaj lak nije dobar za vlažno drvo.", "Ovaj lak je dobar za vlažno drvo u podrumu."), ("Skinuli smo stari krov prije zime.", "Nismo skinuli stari krov prije zime."),
+                 ("The wood was dry when we painted it.", "The wood wasn't dry when we painted it."), ("You shouldn't use this oil on wet wood.", "You should use this oil on wet wood."),
+                 ("Nećemo koristiti ovaj lak na drvu.", "Koristiti ćemo ovaj lak na drvu."), ("Dodajte malo soli u hladnu vodu.", "Dodajte puno soli u hladnu vodu."),
+                 ("Turn the heat off before you pour.", "Turn the heat on before you pour."), ("The oil is good and the lacquer is bad.", "The oil is bad and the lacquer is good."),
+                 ("Stavite dvije žlice soli u toplu vodu.", "Ne, stavite tri žlice soli u toplu vodu-"))
+        for a, b in pairs:
+            for lines in ((a, b), (b, a), (a, b, a)):
+                with self.subTest(lines):
+                    self.assertFalse([x for x in analyse(talk(*lines)).repeats if x["better"] is not None and 1 in x["lines"]])
+        r = analyse(talk(*pairs[-1])).repeats[0]
+        self.assertTrue(r["better"] is None and r["question"])
+
+    def test_takes_that_say_the_same_are_still_decided(self):
+        for lines, better in self.SAME:
+            with self.subTest(lines):
+                self.assertEqual(self.better(*lines), [better])
+
+    def test_only_real_negations(self):
+        for word in "nije nismo necemo nemaju nemojte nitko nikakve wasn't shouldn't couldnt cannot".split():
+            self.assertTrue(negates(word), word)
+        for word in "nizak niska nit nekoliko neki nedjelja nebo note nose want front".split():
+            self.assertFalse(negates(word), word)
+
+    def test_brackets_do_not_take_long(self):
+        for text in ("(" * 5000, "(a" * 5000, "[" * 5000, "(" + "a " * 5000, "( " * 5000 + ")"):
+            began = time.perf_counter()
+            analyse(talk(text))
+            self.assertLess(time.perf_counter() - began, 1)
+        self.assertEqual([s.state for s in analyse(talk("(tihi smijeh u sobi)", "(tihi smijeh)")).segments], ["ranked", "not_ranked"])
+
+    def test_words_that_only_look_alike(self):
+        rules = lambda text: [e.rule for e in analyse(talk(text)).segments[0].evidence]
+        for text in ("Pokazat ću vam što danas radimo.", "Znate što godinama radim?", "Gledam što godina donosi.", "Vidim sto danas radimo."):
+            self.assertNotIn("names_a_number", rules(text), text)
+        for text in ("Čekali smo sto dana.", "Trajalo je dva mjeseca."):
+            self.assertIn("names_a_number", rules(text), text)
+        self.assertNotIn("exclaims", rules("Dao sam joj vode."))
+        self.assertIn("exclaims", rules("Joj, opet curi."))
+
+    def test_questions_are_quoted_whole(self):
+        for text, words in (("Stvarno??", "Stvarno??"), ("Koliko...?", "Koliko...?"), ("Je li 2.5 kg dovoljno?", "Je li 2.5 kg dovoljno?"), ("Dobro. Treba li npr. 5 kg više?", "Treba li npr. 5 kg više?"),
+                            ("Hm... kako to? Ne znam.", "Hm... kako to?")):
+            self.assertEqual(analyse(talk(text)).questions[0]["words"], words)
+        self.assertIn(("Gotovo je!!",), [e.words for e in analyse(talk("Kupio sam 2.5 kg. Gotovo je!! Idemo.")).segments[0].evidence])
 
 
 class SignalTests(unittest.TestCase):
