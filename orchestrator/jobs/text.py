@@ -7,9 +7,9 @@ from pathlib import Path
 from creator_state.redact import redact_text
 
 LIMIT = 400
-# Every folder of an absolute path; the last name stays. Windows names may hold spaces, so there the match is generous.
+# Every folder of an absolute path; the last name stays. Names may hold spaces, so the match is generous.
 _WINDOWS = re.compile(r"""(?<![A-Za-z0-9])(?:[A-Za-z]:[\\/]+|\\\\[^\\/:*?"<>|\r\n]+\\+)(?:[^\\/:*?"<>|\r\n]+[\\/]+)*""")
-_POSIX = re.compile(r"""(?<![\w.:/~<>)-])/(?:[^/\s"'<>|:]+/)+""")
+_POSIX = re.compile(r"""(?<![\w.:/~<>)-])/[^/\s"'<>|:]+/(?:[^/"'<>|:\r\n]+/)*""")
 _QUOTED = re.compile(r'".*"', re.S)
 
 

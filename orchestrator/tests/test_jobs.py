@@ -272,7 +272,7 @@ class ContentTests(Base):
 
     def test_paths_in_text(self):
         project = Path("C:/studio/Projects/film") if os.name == "nt" else Path("/studio/Projects/film")
-        for text, want in ((r"open D:\My Films\a b\c.mov now", "open …/c.mov now"), (r"\\server\share\x\y.mov", "…/y.mov"), ("see /home/ana/films/x.mov", "see …/x.mov"),
+        for text, want in ((r"open D:\My Films\a b\c.mov now", "open …/c.mov now"), (r"\\server\share\x\y.mov", "…/y.mov"), ("see /home/ana/My Films/x y.mov now", "see …/x y.mov now"),
                            (f"in {project / 'qc' / 'a.json'}", "in " + str(Path("qc/a.json"))), ("https://example.com/a/b/c and 3/4 and/or", "https://example.com/a/b/c and 3/4 and/or"),
                            ("write production.json", "write production.json"), ("D:\\\\Films\\\\x.mov", "…/x.mov")):
             self.assertEqual(clean(text, project), want)
