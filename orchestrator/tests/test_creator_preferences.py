@@ -1,5 +1,6 @@
-"""Offline tests for creator_preferences (T-DNA-003)."""
+"""Offline tests for creator_preferences (T-DNA-003, T-DNA-004)."""
 import contextlib
+import datetime
 import io
 import json
 import subprocess
@@ -10,7 +11,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from creator_preferences import ASPECTS, PreferenceError, Store, apply, preferences
+from creator_preferences import (ASPECTS, PreferenceError, Store, apply, confirm, explain, history, limit, preferences, profile, reject,
+                                 to_markdown)
 from creator_preferences.__main__ import main
 from editor import EditorConfig
 from short_form import ShortsConfig
@@ -240,6 +242,242 @@ class StoreTests(Base):
         self.assertEqual(len(json.loads((self.dir / "e.json").read_text(encoding="utf-8"))["entries"]), 6)
         self.assertEqual(run("remark", "music", "less", "--used", "on", "--project", "a", "--by", ANA)[0], 2)
         self.assertEqual((run("erase", "--everything")[0], run("erase", "--everything", "--yes")[1]), (1, "6 entries erased\n"))
+
+
+class ProfileTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.today = datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc)
+        self.store = Store(self.dir / "prefs", clock=lambda: self.today)
+
+    def later(self, days):
+        self.today += datetime.timedelta(days=days)
+
+    def always(self, aspect, value, project="*", by=ANA):
+        return self.store.add(kind="instruction", project=project, aspect=aspect, value=value, by=by)["id"]
+
+    def learn(self, projects="abc", aspect="pauses", says="less", used=0.5):
+        return [self.remark(p, aspect, says, used) for p in projects]
+
+    def items(self, aspect):
+        return {(i.scope, i.origin): i for i in profile(self.store.valid(), now=self.today, aspects=[aspect])}
+
+    def now(self, aspect, project=None):
+        return next((p for p in preferences(self.store.valid(), project, now=self.today) if p.aspect == aspect), None)
+
+    def test_every_preference_with_its_source(self):
+        ids = self.learn()
+        self.later(10)
+        ids += self.learn("d")
+        general, own = self.always("pauses", 0.6), self.always("pauses", 0.8, "e")
+        got = self.items("pauses")
+        self.assertEqual(set(got), {("general", "stated"), ("general", "learned"), ("e", "stated")})
+        rule = got["general", "learned"]
+        self.assertEqual((rule.value, rule.used, set(rule.evidence), rule.first, rule.last), (0.35, False, set(ids), "2026-01-01", "2026-01-11"))
+        self.assertEqual((got["general", "stated"].evidence, got["general", "stated"].used, got["e", "stated"].evidence, got["e", "stated"].value), ((general,), True, (own,), 0.8))
+        self.assertEqual((self.now("pauses").value, self.now("pauses", "e").value), (0.6, 0.8))         # the project's own word comes first
+        json.dumps([i.to_dict() for i in got.values()])
+
+    def test_one_isolated_remark(self):
+        self.remark("a", "titles", "off", True)
+        item = self.items("titles")["general", "learned"]
+        self.assertEqual((item.state, item.value, item.used, item.confidence), ("too_little", None, False, 0.25))
+
+    def test_confidence_follows_projects_agreement_and_age(self):
+        self.learn()
+        three = self.now("pauses").confidence
+        self.learn("d")
+        four = self.now("pauses").confidence
+        self.remark("e", "pauses", "more", 0.5)
+        split = self.now("pauses").confidence
+        self.assertEqual((three, four, split), (0.75, 0.95, 0.8))
+        self.later(300)
+        self.assertLess(self.now("pauses").confidence, split)
+
+    def test_an_old_rule_is_due_for_review_and_says_so_when_used(self):
+        self.learn()
+        self.later(365)
+        self.assertEqual(self.now("pauses").state, "learned")
+        self.later(1)
+        old = self.now("pauses")
+        self.assertEqual((old.state, old.value), ("review_due", 0.35))
+        self.assertLess(old.confidence, 0.4)
+        out, changes, _ = apply([old], {"editor": {}})
+        self.assertEqual(out, {"editor": {"kept_pause_s": 0.35}})
+        self.assertIn("366 days", changes[0].why)
+        self.remark("z", "pauses", "more", 0.5)                         # a contradiction does not make the rule young again
+        self.assertEqual(self.now("pauses").state, "review_due")
+        self.assertIn("still hold", to_markdown(self.store.entries(), now=self.today))
+        self.store.add(kind="accepted", project="y", used={"pauses": 0.35}, by=ANA)
+        self.assertEqual(self.now("pauses").state, "learned")
+
+    def test_confirming_starts_the_age_again(self):
+        self.learn()
+        self.later(400)
+        before = self.now("pauses").confidence
+        done = confirm(self.store, "pauses", by=ANA)["id"]
+        got = self.now("pauses")
+        self.assertEqual((got.state, got.confidence, done in got.because), ("learned", 0.95, True))
+        self.assertLess(before, 0.5)
+        self.later(400)
+        self.assertEqual(self.now("pauses").state, "review_due")
+        for aspect in ("titles", "nonsense"):
+            with self.assertRaises(PreferenceError):
+                confirm(self.store, aspect, by=ANA)
+
+    def test_an_instruction_does_not_age(self):
+        self.always("music", False)
+        self.later(4000)
+        self.assertEqual((self.now("music").state, self.now("music").confidence), ("instructed", 0.95))
+
+    def test_a_rejected_rule_needs_new_feedback(self):
+        self.learn()
+        self.learn("a")                                                 # an older remark of the same project may not step in either
+        self.store.add(kind="accepted", project="f", used={"pauses": 0.35}, by=ANA)
+        turned = reject(self.store, "pauses", by=ANA)["id"]
+        self.assertIsNone(self.now("pauses"))
+        self.learn("de")
+        self.assertEqual(self.now("pauses").state, "too_little")
+        self.learn("g")
+        self.assertEqual((self.now("pauses").state, len(self.now("pauses").because)), ("learned", 3))
+        self.store.add(kind="withdraw", entry=turned, by=ANA)
+        self.assertEqual(len(self.now("pauses").because), 7)
+        with self.assertRaises(PreferenceError):
+            reject(self.store, "music", by=ANA)
+
+    def test_an_old_confirmation_does_not_survive_the_rejection(self):
+        self.learn()
+        confirm(self.store, "pauses", by=ANA)
+        reject(self.store, "pauses", by=ANA)
+        self.learn("def")
+        self.assertEqual(self.now("pauses").confidence, 0.75)
+
+    def test_limiting_a_rule_to_a_project(self):
+        self.learn()
+        limit(self.store, "pauses", "A", by=ANA)
+        self.assertEqual((self.now("pauses"), self.now("pauses", "b"), self.now("pauses", "a").value), (None, None, 0.35))
+        self.always("captions", False)
+        self.always("captions", True)
+        self.learn("abc", "captions", "on", False)
+        limit(self.store, "captions", "d", by=ANA)
+        self.assertEqual((self.now("captions"), self.now("captions", "d").value), (None, True))         # neither the older instruction nor the rule under it returns
+        for aspect, project in (("music", "d"), ("captions", "*")):
+            with self.assertRaises(PreferenceError):
+                limit(self.store, aspect, project, by=ANA)
+
+    def test_conflicts_show_both_sides_and_ask(self):
+        told = self.always("captions", True)
+        self.assertIsNone(self.items("captions")["general", "stated"].conflict)
+        self.later(5)
+        against = self.remark("a", "captions", "off", True)
+        self.remark("b", "captions", "on", False)                       # fits
+        self.always("captions", False, "c")
+        self.remark("c", "captions", "off", True)                       # this project has its own rule
+        item = self.items("captions")["general", "stated"]
+        self.assertEqual([s["evidence"] for s in item.conflict.sides], [[told], [against]])
+        self.assertEqual([s["last"] for s in item.conflict.sides], ["2026-01-01", "2026-01-06"])
+        self.assertTrue("?" in item.conflict.question and item.used and item.confidence < 0.95)
+        self.assertIsNone(self.items("captions")["c", "stated"].conflict)
+        self.always("captions", True)                                   # said again: settled
+        self.assertIsNone(self.items("captions")["general", "stated"].conflict)
+        for p, says in zip("abcd", ("off", "on", "off", "on")):
+            self.remark(p, "titles", says, True)
+        mixed = self.items("titles")["general", "learned"]
+        self.assertEqual((mixed.used, [len(s["evidence"]) for s in mixed.conflict.sides]), (False, [2, 2]))
+
+    def test_a_project_instruction_against_its_own_later_remark(self):
+        self.always("pauses", 0.5, "a")
+        self.remark("b", "pauses", "less", 0.5)
+        self.assertIsNone(self.items("pauses")["a", "stated"].conflict)
+        self.remark("a", "pauses", "less", 0.5)
+        self.assertIsNotNone(self.items("pauses")["a", "stated"].conflict)
+
+    def test_history_and_explanation(self):
+        self.learn()
+        self.later(1)
+        reject(self.store, "pauses", by=ANA, note="depends on the topic")
+        first = self.always("music", False)
+        self.store.add(kind="withdraw", entry=first, by=ANA)
+        rows = [(r["did"], r["before"], r["after"]) for r in history(self.store.entries(), "pauses")]
+        self.assertEqual(rows, [("remark", None, ("too_little", None)), ("remark", ("too_little", None), ("learned", 0.35)), ("reject", ("learned", 0.35), None)])
+        self.assertEqual([(r["did"], r["after"]) for r in history(self.store.entries(), "music")], [("instruction", ("instructed", False)), ("withdraw", None)])
+        self.assertEqual(len(history(self.store.entries())), 5)
+        self.learn("def")
+        text = explain(self.store.entries(), "pauses", now=self.today)
+        for word in ("kept_pause_s", "0.35", "2026-01-02", "agreement 1.00", *self.now("pauses").because):
+            self.assertIn(word, text)
+        for call in (explain, history):
+            with self.assertRaises(PreferenceError):
+                call(self.store.entries(), "colour")
+        for a in ASPECTS:
+            explain(self.store.entries(), a)
+
+    def test_an_old_store_stays_readable(self):
+        old = [{"id": f"f-{n}", "kind": "remark", "aspect": "pauses", "says": "less", "used": 0.5, "project": p, "by": ANA, "note": "bila sam bolesna"} for n, p in enumerate("abc")]
+        old[2]["at"] = "2025-12-30T10:00:00+00:00"
+        old.append({"id": "f-9", "kind": "accepted", "used": {"pauses": 0.35}, "project": "d", "by": ANA, "at": "sometime"})
+        self.store.path.parent.mkdir(parents=True)
+        self.store.path.write_text("".join(json.dumps(e) + "\n" for e in old), encoding="utf-8")
+        self.assertEqual((self.now("pauses").state, self.now("pauses").value), ("learned", 0.35))
+        self.assertEqual((self.items("pauses")["general", "learned"].first, len(history(self.store.entries()))), ("2025-12-30", 2))
+        for e in old:
+            e.pop("at", None)
+        self.store.path.write_text("".join(json.dumps(e) + "\n" for e in old), encoding="utf-8")
+        got = self.now("pauses")
+        self.assertEqual((got.state, "date unknown" in got.confidence_why, got.confidence), ("learned", True, 0.38))
+        self.assertIn("date unknown", to_markdown(self.store.entries(), now=self.today))
+
+    def test_personal_things_do_not_belong_in_a_note(self):
+        for note in ("Dijagnosticirana mi je depresija", "my cancer treatment", "Glasao za njih", "as a Catholic", "kao musliman", "her pregnancy", "on je gay"):
+            with self.subTest(note), self.assertRaisesRegex(PreferenceError, "personal"):
+                self.remark("a", "music", "off", True, note=note)
+        self.assertEqual(self.store.entries(), [])
+        for note in ("Glazba je preglasna", "captions were disabled", "the crack in the wall is not visible", "previše titlova, umara", "right side is dark", "sick beat"):
+            self.remark("a", "music", "off", True, note=note)
+
+    def test_erasing_a_person_keeps_what_they_turned_down(self):
+        self.learn()
+        marko = "human:Marko"
+        reject(self.store, "pauses", by=marko, note="private")
+        self.always("music", True)
+        limit(self.store, "music", "secret-project", by=marko)
+        taken = self.learn("abc", "titles", "off", True) and reject(self.store, "titles", by=marko)["id"]
+        self.store.add(kind="withdraw", entry=taken, by=marko)
+        self.store.erase(person=marko)
+        text = self.store.path.read_text(encoding="utf-8")
+        for word in ("Marko", "private", "secret-project"):
+            self.assertNotIn(word, text)
+        self.assertEqual((self.now("pauses"), self.now("music"), self.now("music", "secret-project")), (None, None, None))
+        self.assertEqual(self.now("titles").state, "learned")            # that rejection had been taken back
+        self.store.erase(person=ANA)
+        self.assertEqual(self.store.entries(), [])
+
+    def test_answers_are_checked_like_everything_else(self):
+        good = dict(kind="reject", aspect="pauses", value=0.35, project="*", seen=["f-1"], by=ANA)
+        for bad in ({"by": "model:x"}, {"seen": []}, {"seen": "f-1"}, {"seen": [1]}, {"value": 9}, {"project": "a"}, {"says": "less"}, {"aspect": "x"}):
+            with self.subTest(bad=bad), self.assertRaises(PreferenceError):
+                self.store.add(**{**good, **bad})
+        self.assertFalse(self.store.path.exists())
+
+    def test_commands(self):
+        def run(*args):
+            with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
+                return main(["--store", str(self.dir / "prefs"), *args]), out.getvalue()
+        self.today = datetime.datetime.now(datetime.timezone.utc)
+        self.learn()
+        self.assertEqual(run("confirm", "pauses", "--by", ANA)[0], 0)
+        self.assertEqual(json.loads(run("profile", "--json")[1])[0]["confidence"], 0.95)
+        self.assertIn("## pauses", run("profile")[1])
+        self.assertIn("confirm", run("explain", "pauses")[1])
+        self.assertEqual(run("limit", "pauses", "--project", "a", "--by", ANA)[0], 0)
+        self.assertEqual([run(c, "pauses", "--by", ANA)[0] for c in ("reject", "confirm")], [2, 2])
+        self.assertEqual(json.loads(run("history", "pauses")[1])[-1]["did"], "limit")
+        self.assertEqual(run("export", str(self.dir / "profile.md"))[0], 0)
+        self.assertTrue((self.dir / "profile.md").read_text(encoding="utf-8").startswith("# Creator profile"))
+        self.store.path.write_text("{broken", encoding="utf-8")
+        for args in (("profile",), ("explain", "pauses"), ("history",), ("reject", "pauses", "--by", ANA), ("export", str(self.dir / "x.md"))):
+            self.assertEqual(run(*args)[0], 2, args)
+        self.assertFalse((self.dir / "x.md").exists())
 
 
 if __name__ == "__main__":
