@@ -12,8 +12,8 @@ from source_reading.statements import amounts
 TEXT = {
     "en": {
         "conflict": "Make the place where the sources differ the tension of the video, and show both sides before you judge.",
-        "test": "Try the stated value yourself on camera and keep the result, whatever it is.",
-        "open": "No source that was read answers this, so the search itself can be the story: {q}",
+        "test": "Try the stated value yourself on camera and keep the result, whatever it is: {q}",
+        "open": "Nothing that was read answers this, so the search itself can be the story: {q}",
         "careful": "Keep the reservation of the source: it does not state this as certain.",
         "chapters": "Raise the first question at the start, take the others one by one, and answer the first one at the end: {q}",
         "temperature": "Close shot of a thermometer at the place where it matters: {q}",
@@ -38,7 +38,7 @@ TEXT = {
     },
     "hr": {
         "conflict": "Neka mjesto gdje se izvori razlikuju bude napetost videa; pokaži obje strane prije nego što prosudiš.",
-        "test": "Isprobaj navedenu vrijednost pred kamerom i zadrži rezultat, kakav god bio.",
+        "test": "Isprobaj navedenu vrijednost pred kamerom i zadrži rezultat, kakav god bio: {q}",
         "open": "Nijedan pročitani izvor na ovo ne odgovara, pa sama potraga može biti priča: {q}",
         "careful": "Zadrži ogradu izvora: on ovo ne tvrdi kao sigurno.",
         "chapters": "Postavi prvo pitanje na početku, ostala obradi redom, a na prvo odgovori na kraju: {q}",
@@ -65,7 +65,7 @@ TEXT = {
 }
 RISKS = {
     "health": r"health\w*|medic\w+|disease\w*|cancer|allerg\w+|dose|dosage|symptom\w*|infect\w+|therap\w+|spores?|zdravl\w+|lije[kč]\w*|bolest\w*|rak|alergi\w+|doz[aeu]|simptom\w*|spor[ea]",
-    "food": r"forag\w+|wild\w*|edible\w*|poisonous|toxic\w*|look-?alikes?|otrovn\w+|jestiv\w*|samonik\w+|branj\w+|brati|beru|sakuplja\w*",
+    "food": r"forag\w+|wild (?:mushrooms?|fungi|plants?|species|berries|food)|edible\w*|poisonous|toxic\w*|look-?alikes?|otrovn\w+|jestiv\w*|samonik\w+|branj\w+|brati|beru|sakuplja\w*",
     "chemicals": r"chemical\w*|pesticid\w*|fungicid\w*|bleach|peroxide|formal\w+|lime|chlorin\w*|acid|poison\w*|kemikalij\w*|pesticid\w*|fungicid\w*|izbjeljiva\w+|peroksid\w*|vapn\w*|klor\w*|kiselin\w*|otrov\w*",
     "safety": r"autoclav\w*|pressure|boil\w*|steam\w*|steril\w+|electric\w*|voltage|flam\w+|explos\w+|knife|saw|autoklav\w*|tlak\w*|kipu\w+|par[aeu]|struj\w+|napon\w*|zapaljiv\w*|eksploz\w+|nož\w*|pil[aeu]",
     "law": r"law|laws|legal\w*|illegal\w*|permit\w*|licen[cs]e\w*|regulat\w+|banned|zakon\w*|dozvol\w+|propis\w*|zabran\w+|kazn\w+",
@@ -84,7 +84,7 @@ def line(rule: str, language: str, based_on: Iterable[str], q: str = "", **more)
 
 
 def of_question(claims: Sequence[Mapping], n: int) -> list[Mapping]:
-    return [c for c in claims if f"q{n + 1}" in c["questions"]]
+    return [c for c in claims if f"q{n + 1}" in c["key_for"]]
 
 
 def _kinds(claims: Iterable[Mapping]) -> dict[str, list[str]]:
@@ -107,8 +107,8 @@ def directions(questions: Sequence[str], claims: Sequence[Mapping], conflicts: S
             out.append(line("open", language, [f"q{i + 1}"], q))
         measured = {x for ids in _kinds(mine).values() for x in ids}
         if measured:
-            out.append(line("test", language, sorted(measured)))
-    careful = [c["id"] for c in claims if c["careful"]]
+            out.append(line("test", language, sorted(measured), q))
+    careful = [c["id"] for c in claims if c["careful"] and c["key_for"]]
     return out + ([line("careful", language, careful)] if careful else [])
 
 

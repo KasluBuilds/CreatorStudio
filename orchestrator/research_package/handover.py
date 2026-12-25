@@ -11,9 +11,10 @@ from . import suggest
 
 
 def outline_of(package: Mapping, reading: Mapping) -> Outline:
-    """Questions are the person's. Only quotes that are claims of the package go in."""
-    ids = {c["id"] for c in package["claims"]}
-    kept = {**reading, "statements": [s for s in reading["statements"] if s["id"] in ids],
+    """Questions are the person's. Only the key quotes of the package go in."""
+    ids = {c["id"]: c for c in package["claims"] if c["key_for"]}
+    raw = {s["id"]: s for s in reading["statements"]}
+    kept = {**reading, "statements": [{**raw[i], "questions": [int(q[1:]) - 1 for q in c["key_for"]]} for i, c in ids.items()],
             "differences": [d for d in reading["differences"] if d["first"] in ids and d["second"] in ids]}
     show: dict[str, list[str]] = {}
     names = {q["id"]: q["text"] for q in package["questions"]}

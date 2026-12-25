@@ -22,6 +22,8 @@ from outline import check as check_outline
 from production.config import ProductionConfig
 from research_package import ChoiceError, PackageError, add_paraphrase, build, check
 from research_package.__main__ import main
+from research_package.assemble import _fits, asked_amounts
+from research_package.build import _to_open
 from research_package.check import fingerprint
 from research_package.suggest import TEXT, unsupported
 from research_providers import Response
@@ -129,7 +131,7 @@ class BuildTests(Case):
         self.assertEqual((straw["type"], straw["questions"], straw["url"], straw["published"], straw["retrieved_on"]), ("quotation", ["q1"], A, "2025-03-04", "2026-12-25"))
         self.assertEqual(p["source_groups"]["primary"], [])                         # nothing is upgraded
         self.assertEqual({s["site"] for s in p["sources"]}, {"growers.example.org", "farm.example.net", "en.wikipedia.org"})
-        self.assertEqual((p["freshness"]["oldest_source"]["published"], p["freshness"]["renew_on"]), ("2012-01-02", "2027-06-23"))
+        self.assertEqual((p["freshness"]["oldest_source"]["dated"], p["freshness"]["renew_on"]), ("2012-01-02", "2027-06-23"))
         why = " ".join(x["text"] + x.get("age", "") for x in p["why_now"])
         for part in ("evergreen", "0.4 of 1", "no news source answered", "at least 1200 views", "2 day(s) before"):
             self.assertIn(part, why)
@@ -240,6 +242,35 @@ class SourceTests(Case):
         page = html("Substrates that are used can be cleaned with bleach, and poisonous wild species look alike.")
         p = self.make({A: page})
         self.assertLessEqual({"chemicals", "food"}, {x["rule"] for x in p["risks"]})
+
+
+    def test_a_question_for_a_temperature_needs_a_quote_that_states_one(self):
+        vague = "Fruiting of these mushrooms depends on temperature and on light."
+        p = self.make({A: html(STRAW, vague)})
+        self.assertEqual([c["key_for"] for c in p["claims"]], [["q1"], []])
+        self.assertIn("NOT_STATED", {x.get("code") for x in p["unknowns"]})
+        heat = next(t for t in p["talking_points"] if t["question"] == HEAT)
+        self.assertEqual((heat["evidence"], heat["cover"][0]["rule"]), ([], "cover_none"))
+        self.assertEqual(asked_amounts("Koliko dugo traje inkubacija?"), {"time"})
+        self.assertEqual(asked_amounts("Koja je temperatura potrebna?"), {"temperature"})
+        self.assertEqual(asked_amounts(SUBSTRATE), set())
+
+    def test_an_amount_fits_only_when_the_sentences_share_words(self):
+        water = {"text": "Mushrooms grow well at substrate moisture levels of 50 to 75%.", "language": "en"}
+        self.assertFalse(_fits(water, {"text": "This species performed better with 53 % yield on all of them.", "language": "en"}))
+        self.assertTrue(_fits({"text": WARM, "language": "en"}, {"text": "A temperature of 18 °C is right for the fruiting of oyster mushrooms.", "language": "en"}))
+
+    def test_sources_of_other_sites_and_with_fitting_titles_are_opened_first(self):
+        found = [{"url": u, "title": t} for u, t in (("https://en.wikipedia.org/wiki/1", "Oyster"), ("https://en.wikipedia.org/wiki/2", "Oyster"), ("https://doi.org/10.1/x", "Olives"),
+                                                    ("https://doi.org/10.2/y", "Cultivation of oyster mushroom on substrates"))]
+        order = [x["url"][-1] for x in _to_open({"title": "oyster mushroom cultivation", "items": []}, {"sources": found}, [SUBSTRATE])]
+        self.assertEqual(order, ["y", "1", "x", "2"])
+
+    def test_a_page_that_was_changed_lately_is_not_old(self):
+        page = html(STRAW, date="2005-01-01").replace(b"</head>", b"<meta property='article:modified_time' content='2026-11-01'></head>")
+        p = self.make({A: page})
+        self.assertNotIn("OLD", {x.get("code") for x in p["unknowns"]})
+        self.assertEqual(p["freshness"]["newest_source"]["dated"], "2026-11-01")
 
 
 class CheckTests(Case):

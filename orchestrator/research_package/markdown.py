@@ -13,7 +13,7 @@ def _basis(x: Mapping) -> str:
 def _claim(c: Mapping, s: Mapping) -> list[str]:
     who = ", ".join(s["authors"][:3]) or s["publisher"] or s["site"]
     out = [f"- **{c['id']}** \"{e(c['text'], 1200)}\" (QUOTATION)",
-           f"  - {e(s['title'])}; {e(who, 300)}; {s['kind']}; published {s['published'] or 'not stated'}; read {s['retrieved_on']}; {md_code(c['url'])}",
+           f"  - {e(s['title'])}; {e(who, 300)}; {s['kind']}; published {s['published'] or 'not stated'}{', changed ' + s['modified'][:10] if s['modified'] else ''}; read {s['retrieved_on']}; {md_code(c['url'])}",
            f"  - confidence {c['confidence']['level']}: {e(c['confidence']['reason'], 600)}"]
     return out + ([f"  - DIFFERS from {', '.join(c['differs_from'])}"] if c["differs_from"] else [])
 
@@ -27,16 +27,20 @@ def to_markdown(p: Mapping) -> str:
     out += [f"- Made on {fresh['made_on']}, renew on {fresh['renew_on']}. {e(fresh['text'], 300)}"]
     for name in ("newest", "oldest"):
         x = fresh[f"{name}_source"]
-        out += [f"- {name.capitalize()} quoted source: {x['published']}, {e(sources[x['source']]['title'])}"] if x else []
+        out += [f"- {name.capitalize()} quoted source: {x['dated']}, {e(sources[x['source']]['title'])}"] if x else []
     out += ["", "## Why now", "", *(f"- {e(x['text'], 700)} (ANALYSIS by {e(x['by'])}{'; ' + x['age'] if x.get('age') else ''})" for x in p["why_now"]), "", "## What the sources say", ""]
     shown: set[str] = set()
     for q in p["questions"]:
         mine = [c for c in claims if q["id"] in c["questions"]]
         out += [f"### {q['id']}: {e(q['text'], 400)}", ""]
-        for c in mine:
+        key = [c for c in mine if q["id"] in c["key_for"]]
+        for c in key:
             out += [f"- {c['id']}, quoted above"] if c["id"] in shown else _claim(c, sources[c["source"]])
             shown.add(c["id"])
-        out += ([] if mine else ["No source that was read has a matching sentence."]) + [""]
+        out += [] if key else ["No source that was read has a matching sentence." if not mine else "No quote states what is asked."]
+        rest = [c for c in mine if c not in key]
+        out += ["", "Weaker matches, probably beside the question:", ""] if rest else []
+        out += [f"- {c['id']} \"{e(c['text'], 1200)}\" (QUOTATION; {e(sources[c['source']]['title'])}, {c['published'] or 'no date'}, {md_code(c['url'])})" for c in rest] + [""]
     if p["conflicts"]:
         out += ["## Where the sources differ", ""]
         for d in p["conflicts"]:

@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 from typing import Any, Mapping, Sequence
+from urllib.parse import urlsplit
 
 from outline import check as check_outline
 from outline import to_markdown as outline_markdown
@@ -15,6 +16,8 @@ from research_providers import Budget, InputRejected, build_packet
 from source_reading import Web, build_report, read_sources, save_report
 from source_reading import to_packet as reading_packet
 from source_reading.kinds import SOCIAL, source_kind
+from source_reading.statements import stems
+from source_reading.web import site
 
 from .assemble import package as assemble
 from .check import PAGES, check, fingerprint
@@ -68,7 +71,7 @@ def build(choice: Mapping, folder: str | os.PathLike, *, transport=None, web: We
     _write(work / "search.json", found)
     reading = _stored(work / "reading.json")
     if reading is None:
-        got = read_sources(_to_open(choice["topic"], found["report"]), choice["questions"], folder / PAGES, topic=choice["topic"]["title"], web=web, limit=limit, today=now.date())
+        got = read_sources(_to_open(choice["topic"], found["report"], choice["questions"]), choice["questions"], folder / PAGES, topic=choice["topic"]["title"], web=web, limit=limit, today=now.date())
         reading = got.to_dict()
         packet = reading_packet(got, audience=choice["audience"], language=language, today=now.date()) if got.statements else found["packet"]
         if packet:                                       # none when neither the search nor the reading gave anything
@@ -92,7 +95,7 @@ def _search(choice: Mapping, work: Path, transport, budget: Budget, also: Sequen
     return {"packet": packet, "report": report.to_dict()}
 
 
-def _to_open(topic: Mapping, report: Mapping) -> list[dict]:
+def _to_open(topic: Mapping, report: Mapping, questions: Sequence[str]) -> list[dict]:
     """The topic's own addresses first, originals before copies; a discussion is a lead and is not opened."""
     own = []
     for x in sorted(topic["items"], key=lambda x: bool(x.get("copy_of"))):
@@ -100,7 +103,13 @@ def _to_open(topic: Mapping, report: Mapping) -> list[dict]:
             continue
         own.append({"url": x["url"], "title": str(x.get("title") or ""), "publisher": str(x.get("publisher") or ""), "published": str(x.get("published") or "")[:10] or None,
                     "lead_only": source_kind(x["url"])[0] == SOCIAL, "found_by": [{"provider": str(x.get("source") or "topic_radar"), "channel": "topic", "words": topic["title"]}]})
-    return own[:OWN_FIRST] + list(report["sources"]) + own[OWN_FIRST:]
+    wanted, seen, turns = stems(" ".join([topic["title"], *questions])), {}, []
+    for x in report["sources"]:                          # words of the title count, and a site that had its turn steps back: five pages of one site are one voice
+        parts = urlsplit(x["url"])
+        host = parts.path.split("/")[1] if parts.hostname == "doi.org" else site(x["url"])          # the number before the slash is the publisher's
+        turns.append((2 * seen.get(host, 0) - len(wanted & stems(x["title"])), x))
+        seen[host] = seen.get(host, 0) + 1
+    return own[:OWN_FIRST] + [x for _, x in sorted(turns, key=lambda t: t[0])] + own[OWN_FIRST:]
 
 
 def _finish(p: dict, reading: Mapping, folder: Path) -> dict:

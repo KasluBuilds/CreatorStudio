@@ -6,10 +6,11 @@ with the rule. suggestion: an idea by a simple rule, tied to the quotes or quest
 from __future__ import annotations
 
 import datetime as dt
+import re
 from typing import Mapping, Sequence
 
 from source_reading.kinds import ACADEMIC, COMMENTARY, PRIMARY, REFERENCE, SOCIAL, UNKNOWN
-from source_reading.statements import _meet, amounts
+from source_reading.statements import _meet, amounts, stems
 from source_reading.web import site
 
 from . import suggest
@@ -20,6 +21,9 @@ NOTE = ("Nobody has checked whether the quotes are true or answer the question; 
         "Nothing here is a line to speak.")
 OLD_AFTER_YEARS = 5
 RENEW_AFTER_DAYS = {"breaking": 1, "temporary_spike": 3, "emerging": 7, "weak_signal": 14, "not_enough_history": 14, "established": 60, "evergreen": 180}
+KEY_PER_QUESTION = 4                     # as many as a section of the outline takes
+ASKED = {"temperature": r"temperat\w*|how (?:hot|warm|cold)|stupnj\w*", "time": r"how long|how many (?:days|weeks|months|hours|minutes)|koliko (?:dugo|traje|dana|tjedana|mjeseci|sati|minuta)",
+         "pH": r"ph", "share": r"humidity|percentage|what share|vlag\w*|vlažnost\w*|post(?:o|ot\w*)"}
 OLD_NEWS_DAYS = 30                      # for a topic whose state is breaking, temporary_spike or emerging
 
 
@@ -38,6 +42,7 @@ def package(choice: Mapping, report: Mapping, reading: Mapping, language: str, n
         conflicts.append(analysis(f"The sources differ about: {d['what']}. {d['note']}", claims=[c["id"] for c in pair],
                                   sides=[{"claim": c["id"], "quote": c["text"], "source": c["source"], "published": c["published"]} for c in pair]))
     copies = [set(x["sites"]) for x in report["same_words"]]
+    _choose_key(claims, questions, topic["title"], {s["id"]: s for s in sources})
     for c in claims:
         c["confidence"] = _confidence(c, claims, copies)
     quoted = {c["source"] for c in claims}
@@ -79,13 +84,50 @@ def _claims(report: Mapping, reading: Mapping, sources: Sequence[Mapping]) -> li
     return list(out.values())
 
 
+def _choose_key(claims: list[dict], questions: Sequence[str], topic: str, sources: Mapping[str, Mapping]) -> None:
+    """Sets `key_for`: the questions a quote is most likely to help with. Counting words, not understanding.
+
+    A question that asks for a temperature, a time, a share or a pH needs a quote that states one. Then words shared with the
+    question, then with the topic, then the kind of source; a site that is already there steps back. Disputed quotes always stay."""
+    about = stems(topic)
+    for c in claims:
+        c["key_for"] = []
+    for i, q in enumerate(questions, 1):
+        wanted, left, taken = asked_amounts(q), [], []
+        for c in claims:
+            if f"q{i}" not in c["questions"]:
+                continue
+            if c["differs_from"]:
+                c["key_for"].append(f"q{i}")
+                taken.append(c)
+            elif not wanted or wanted & {a.what for a in amounts(c["text"], c["language"])}:
+                words, title = stems(c["text"]), stems(sources[c["source"]]["title"])
+                left.append((2 * len(words & (stems(q) - about)) + len(words & about) + len(title & about) + (c["kind"] in (PRIMARY, ACADEMIC)), c))
+        while left and len(taken) < KEY_PER_QUESTION:
+            best = max(left, key=lambda x: x[0] - 2 * sum(site(t["url"]) == site(x[1]["url"]) for t in taken))
+            left.remove(best)
+            taken.append(best[1])
+            best[1]["key_for"].append(f"q{i}")
+    claims.sort(key=lambda c: (not c["key_for"], c["questions"][0]))
+
+
+def asked_amounts(question: str) -> set[str]:
+    return {what for what, words in ASKED.items() if re.search(rf"(?<!\w)(?:{words})(?!\w)", question, re.I)}
+
+
+def _fits(a: Mapping, b: Mapping) -> bool:
+    """Amounts of one kind that meet, in sentences that share words. "50 to 75 %" of water and "53 %" of yield do not fit."""
+    wa, wb = stems(a["text"]), stems(b["text"])
+    return len(wa & wb) >= 3 and len(wa & wb) >= 0.3 * min(len(wa), len(wb)) and any(
+        x.what == y.what != "year" and _meet(x, y) for x in amounts(a["text"], a["language"]) for y in amounts(b["text"], b["language"]))
+
+
 def _confidence(c: Mapping, claims: Sequence[Mapping], copies: Sequence[set]) -> dict:
     """low or medium. High needs a person, so the program never gives it. One site is one voice; the same words elsewhere are a copy."""
     here = site(c["url"])
     others = [o for o in claims if site(o["url"]) != here and {here, site(o["url"])} not in copies and set(o["questions"]) & set(c["questions"])]
-    mine = [a for a in amounts(c["text"], c["language"]) if a.what != "year"]
-    meets = sorted({site(o["url"]) for o in others for a in mine for b in amounts(o["text"], o["language"]) if a.what == b.what and _meet(a, b)})
-    against = [text for bad, text in ((c["differs_from"], "another source differs"), (c["careful"], "the source itself words it carefully"), (c["cut"], "the sentence may be cut"),
+    meets = sorted({site(o["url"]) for o in others if _fits(c, o)})
+    against = [text for bad, text in ((not c["key_for"], "a weaker match with the question"), (c["differs_from"], "another source differs"), (c["careful"], "the source itself words it carefully"), (c["cut"], "the sentence may be cut"),
                                       (c["kind"] in (SOCIAL, COMMENTARY, UNKNOWN), f"the kind of source is {c['kind']}")) if bad]
     if meets:
         voices = f"{', '.join(meets)} gives an amount that fits; whether both speak of the same thing was not judged"
@@ -147,15 +189,22 @@ def _unknowns(topic: Mapping, report: Mapping, claims: Sequence[Mapping], source
         mine = [c for c in claims if f"q{i}" in c["questions"]]
         if not mine:
             out.append(analysis(f"No source that was read answers: {q}", code="UNANSWERED", question=f"q{i}"))
-        elif len({site(c["url"]) for c in mine}) == 1:
+            continue
+        key = [c for c in mine if f"q{i}" in c["key_for"]]
+        if not key:
+            out.append(analysis(f"Quotes touch it, but none states what is asked ({', '.join(sorted(asked_amounts(q)))}): {q}", code="NOT_STATED", question=f"q{i}"))
+        elif len({site(c["url"]) for c in key}) == 1:
             out.append(analysis(f"Only one site speaks about: {q}", code="ONE_VOICE", question=f"q{i}"))
     news = topic.get("state") in ("breaking", "temporary_spike", "emerging")
     for s in sources:
-        when = day(f"{s['published']}-01-01"[:10]) if s["published"] else None
-        if not s["published"]:
+        if s["id"] not in {c["source"] for c in claims if c["key_for"]}:
+            continue
+        newest = _dated(s)
+        when = day(f"{newest}-01-01"[:10])
+        if not newest:
             out.append(analysis(f"No date is stated, so its age is unknown: {s['title'] or s['url']}", code="UNDATED", source=s["id"]))
         elif when and (today - when).days > (OLD_NEWS_DAYS if news else OLD_AFTER_YEARS * 365.25):
-            out.append(analysis(f"Old source ({s['published']}), look for something newer: {s['title'] or s['url']}", code="OLD", source=s["id"]))
+            out.append(analysis(f"Old source ({newest}), look for something newer: {s['title'] or s['url']}", code="OLD", source=s["id"]))
     failed = [x for x in report["not_read"] if x["state"] == "failed"]
     out += [analysis(f"Could not be used: {x['title'] or x['url']}. {x['reason']}", code="SOURCE_FAILED", url=x["url"]) for x in failed]
     rest = len(report["not_read"]) - len(failed)
@@ -165,10 +214,15 @@ def _unknowns(topic: Mapping, report: Mapping, claims: Sequence[Mapping], source
     return out + [analysis(str(x), "topic_radar", code="TOPIC") for x in topic.get("unknown") or []]
 
 
+def _dated(s: Mapping) -> str:
+    """The last day the page states about itself: an encyclopaedia article from 2005 that was changed this year is not old."""
+    return max(s["published"] or "", s["modified"] or "")[:10]
+
+
 def _freshness(topic: Mapping, sources: Sequence[Mapping], quoted: set, today: dt.date) -> dict:
-    dated = sorted((s["published"], s["id"]) for s in sources if s["id"] in quoted and s["published"])
+    dated = sorted((_dated(s), s["id"]) for s in sources if s["id"] in quoted and _dated(s))
     days = RENEW_AFTER_DAYS.get(topic.get("state"), 30)
     return {**analysis(f"Renew after {days} day(s): a rule by the state of the topic ({topic.get('state') or 'not known'}), not a measurement."),
             "made_on": today.isoformat(), "renew_on": (today + dt.timedelta(days=days)).isoformat(),
-            "newest_source": {"published": dated[-1][0], "source": dated[-1][1]} if dated else None, "oldest_source": {"published": dated[0][0], "source": dated[0][1]} if dated else None,
-            "undated_sources": sorted(s["id"] for s in sources if s["id"] in quoted and not s["published"])}
+            "newest_source": {"dated": dated[-1][0], "source": dated[-1][1]} if dated else None, "oldest_source": {"dated": dated[0][0], "source": dated[0][1]} if dated else None,
+            "undated_sources": sorted(s["id"] for s in sources if s["id"] in quoted and not _dated(s))}
