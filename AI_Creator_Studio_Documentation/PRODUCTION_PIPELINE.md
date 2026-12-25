@@ -17,7 +17,7 @@ python -B -m production status <slug>
 ```
 
 `start` first plays every recording through (`upload_checks`; `--quick` reads only the headers) and says what is damaged, silent or unusual. It stops before anything is created when a main
-recording (a video with picture and sound, or the ones in `dialogue_sources`) is refused; `--anyway` goes on. Other broken files are only named. The result is kept in `analysis/footage_check.json` and in the report.
+recording (a video with picture and sound, or the ones in `dialogue_sources`) is refused; `--anyway` goes on. Other broken files are only named; a recording that cannot be read at all is one of them, so look at the list when your main recording is missing from it. The result is kept in `analysis/footage_check.json` and in the report.
 Then it catalogues the footage in place. Originals are only read, and their content hash is checked again at the end.
 
 `run` ends in one of three ways:
@@ -40,7 +40,7 @@ Then it catalogues the footage in place. Originals are only read, and their cont
 | `NO_PICTURE` | A recording with sound only cannot be edited yet. |
 | `DISK_SPACE` | Rendering would probably fill the drive. The need is estimated from length and size. |
 | `SPEAKER_UNKNOWN` | Who speaks? Only a person may say so, and nothing counts as the creator's words before that. |
-| `STORY_NOT_PLANNABLE` | The planner found no moment to build on. Correct a copy of `analysis/moments-to-mark.json` and set `annotations=<file>`. Word rules (`story_signals`) have filled in the likely rows as suggestions (`model:` as annotator); a row counts as yours only with `human:<name>`. The pipeline itself calls no language model. |
+| `STORY_NOT_PLANNABLE` | The planner found no moment to build on. Correct a copy of `analysis/moments-to-mark.json` and set `annotations=<file>`. Word rules (`story_signals`) have filled in the likely rows as suggestions (`model:` as annotator); a row counts as yours only with your name in `human:<name>`. Once you have changed the file it is never written over. The pipeline itself calls no language model. |
 | `RESEARCH_SETTINGS` | A research setting cannot be used: the topic, the language, a service name or the search address. |
 | `PRICES_INVALID` | The price list cannot be read. |
 | `RESOLVE_UNCERTAIN` | A Resolve step may or may not have happened. Look, record the answer, then continue. It is never repeated blindly. |

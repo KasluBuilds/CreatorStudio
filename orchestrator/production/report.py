@@ -91,8 +91,11 @@ def _research_lines(ctx: Context, state: dict) -> list[str]:
 
 def _cost_lines(ctx: Context) -> list[str]:
     t = ctx.read_json("costs/summary.json")["total"]
-    money = [f"{what} {value:.2f} {cur}" for what, sums in (("estimated", t["estimated"]), ("charged by providers", t["charged"])) for cur, value in sums.items()]
-    return ["", "## Cost", "", "- " + ("; ".join(money) or "no amount is known: there is no price list and no provider reported a charge") + " (details: `costs/summary.txt`)"]
+    amount = lambda v: f"{v:.2f}" if v == 0 or v >= 0.01 else "less than 0.01"
+    money = [f"{what} {'at least ' if unknown else ''}{amount(value)} {cur}" for what, sums, unknown in (
+        ("estimated", t["estimated"], t["unknown"]), ("charged by providers", t["charged"], t["charge_not_reported"])) for cur, value in sums.items()]
+    out = ["", "## Cost", "", "- " + ("; ".join(money) or "no amount is known: there is no price for the work done and no provider reported a charge") + " (details: `costs/summary.txt`)"]
+    return out + ([f"- Not in the estimate: {'; '.join(sorted({u['what'] for u in t['unknown']}))}"] if t["unknown"] else [])
 
 
 def _feedback_lines(ctx: Context, state: dict) -> list[str]:

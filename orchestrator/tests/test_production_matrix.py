@@ -205,6 +205,15 @@ class Matrix(unittest.TestCase):
         kept = json.loads((self.root / "Projects/m/analysis/footage_check.json").read_text(encoding="utf-8"))
         self.assertEqual(kept["files"][0]["verdict"], "refused")
 
+    def test_a_folder_in_incoming_is_found_by_its_name(self):
+        clip(self.root / "Incoming" / "film" / "a.mp4")
+        code, text = self.cli("start", "film", "--project", "m", "--no-run", "--quick", "--set", 'dialogue_sources=["b.mp4"]')
+        self.assertEqual((code, "dialogue_sources names files that are not in the footage folder: b.mp4" in text), (1, True), text)
+        code, text = self.cli("start", "film", "--project", "m", "--no-run", "--quick")
+        self.assertEqual(code, 0, text)
+        self.assertIn("only the headers were read", "\n".join(Project(self.root / "Projects/m").log.tail(20)))
+        self.assertEqual(self.cli("start", "nowhere")[0], 1)
+
     # -------------------------------------------------------------------------------------------------------------- a crash
     def test_a_killed_run_goes_on_and_delivers_once(self):
         clip(self.footage / "a.mp4")

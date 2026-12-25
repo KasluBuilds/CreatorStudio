@@ -107,14 +107,11 @@ def _print(res: RunResult, project: Project, out) -> int:
     return EXIT[res.status]
 
 
-def check_footage(folder: str, quick: bool, cfg: ProductionConfig, out):
+def check_footage(folder: Path, quick: bool, cfg: ProductionConfig, out):
     """(report, may go on). Damage is found here, before hours of work, and not in the finished video. Only a recording that would carry
     the story stops the start; a broken file beside it is named and stays unused."""
     from upload_checks import check_folder
-    try:
-        report = check_folder(folder, decode=not quick)
-    except NotADirectoryError as exc:
-        raise ConfigError(str(exc)) from exc
+    report = check_folder(folder, decode=not quick)
     for name, p in _found(report):
         print(f"  {p.level}: {name}{p.message}" + (f"\n    {p.what_to_do}" if p.what_to_do else ""), file=out)
     named = {n.replace("\\", "/") for n in cfg.dialogue_sources}
@@ -125,6 +122,9 @@ def check_footage(folder: str, quick: bool, cfg: ProductionConfig, out):
             return place in named or place.rsplit("/", 1)[-1] in named
         return f.kind == "video" and (f.verdict == "unknown" or "width" in f.facts and "sample_rate" in f.facts)
     main = [f for f in report.files if carries(f)]
+    missing = named - {x for f in report.files for x in (f.name.replace("\\", "/"), f.name.replace("\\", "/").rsplit("/", 1)[-1])}
+    if missing:
+        raise ConfigError(f"dialogue_sources names files that are not in the footage folder: {', '.join(sorted(missing))}")
     return report, bool(main) and all(f.verdict != "refused" for f in main)
 
 
@@ -171,7 +171,7 @@ def main(argv=None, out=None, services=None) -> int:
     try:
         if a.cmd == "start":
             cfg = _settings(a.set, ProductionConfig())      # refuse a bad setting before anything is created
-            checked, usable = check_footage(a.folder, a.quick, cfg, out)
+            checked, usable = check_footage(ingest.resolve_source(root, a.folder), a.quick, cfg, out)
             if not usable and not a.anyway:
                 print("needs input [FOOTAGE_REFUSED]\n  nothing was catalogued\n  next: correct the files named above, or add --anyway to go on with them", file=out)
                 return 2
@@ -179,7 +179,11 @@ def main(argv=None, out=None, services=None) -> int:
             project = Project(info["project_dir"])
             save(project.dir, cfg)
             util.atomic_write_text(project.dir / FOOTAGE_CHECK, util.pretty_json(checked.to_dict()))
+            if a.quick:
+                project.log.event("production.warning", "footage check: only the headers were read (--quick), so damage inside a recording was not looked for", "WARN", stage="ingest")
             for name, p in _found(checked):
+                if p.code == "JUST_CHANGED":            # true at the start only
+                    continue
                 project.log.event("production.warning", f"footage check, {p.level}: {name}{p.message}", "WARN", stage="ingest")
             print(f"project {info['project']}: {info['items']} file(s) catalogued", file=out)
             return 0 if a.no_run else _print(run(project, services=services), project, out)
