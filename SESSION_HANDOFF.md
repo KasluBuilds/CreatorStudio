@@ -129,9 +129,6 @@ Leases are not judged here (this file never reads the clock): run `cd orchestrat
 | `costs` | claude:repository-coordinator | ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's overnight mission of 2026-12-25, which asks for this subsystem; Lukas may reassign it |
 | `upload_checks` | claude:repository-coordinator | ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's overnight mission of 2026-12-25, which asks for this subsystem; Lukas may reassign it |
 | `subject_detection` | claude:repository-coordinator | ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's overnight mission of 2026-12-25, which asks for this subsystem; Lukas may reassign it |
-| `topic_sources` | claude:repository-coordinator | ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's mission of 2026-12-25 afternoon (coordination/mission-2026-12-25-pm/MISSION.md), which asks for this subsystem; Lukas may reassign it |
-| `topic_radar` | claude:repository-coordinator | ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's mission of 2026-12-25 afternoon (coordination/mission-2026-12-25-pm/MISSION.md), which asks for this subsystem; Lukas may reassign it |
-| `research_package` | claude:repository-coordinator | ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's mission of 2026-12-25 afternoon (coordination/mission-2026-12-25-pm/MISSION.md), which asks for this subsystem; Lukas may reassign it |
 
 Unresolved ownership: `creator_state`, `media_analysis`, `speaker_attribution`, `cross_package_tests`. Touching these needs an integration agreement (see PROJECT_OPERATING_PROTOCOL.md).
 
