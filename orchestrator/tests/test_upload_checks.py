@@ -175,6 +175,23 @@ class Incoming(Folder):
         make_constant(src, self.root / "fixed")
         self.assertEqual(check_folder(self.root / "fixed", now=LATER).files[0].facts["audio_streams"], 2)
 
+    def test_a_further_sound_nobody_can_read_does_not_prevent_the_copy(self):
+        """As newer phones do it: ordinary sound first, spatial sound in a format of its own second."""
+        src = self.dir / "phone.mov"
+        ff("-f", "lavfi", "-i", "testsrc2=s=854x480:r=25:d=2", "-f", "lavfi", "-i", "sine=440:d=2", "-map", "0", "-map", "1", "-map", "1",
+           "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", src)
+        data = bytearray(src.read_bytes())
+        at = data.index(b"mp4a", data.rindex(b"stsd"))
+        data[at:at + 4] = b"apac"
+        for box in (b"esds", b"wave"):
+            if 0 < (k := data.find(box, at)) < at + 200:
+                data[k:k + 4] = b"free"
+        src.write_bytes(data)
+        self.assertEqual(codes(self.one("phone.mov")[0]), {"SEVERAL_SOUNDS"})
+        c = make_constant(src, self.root / "fixed")
+        self.assertEqual(len(c.left_out), 1)
+        self.assertEqual(check_folder(self.root / "fixed", now=LATER).files[0].facts["audio_streams"], 1)
+
     def test_failed_copy_leaves_nothing_and_deletes_nothing_else(self):
         src = film(self.dir / "a.mp4")
         (self.root / "fixed").mkdir()

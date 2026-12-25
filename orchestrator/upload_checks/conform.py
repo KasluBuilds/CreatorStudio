@@ -6,6 +6,7 @@ it was checked. Pictures are repeated or left out so that every moment stays whe
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import uuid
 from dataclasses import dataclass
@@ -37,6 +38,7 @@ class Conformed:
     duration_s: float
     original_duration_s: float
     sdr: bool
+    left_out: tuple[str, ...] = ()          # further sound streams this ffmpeg cannot read
 
 
 def choose_rate(average: float | None) -> Fraction:
@@ -64,6 +66,16 @@ def _begins(path: Path, prober: media.Prober) -> float:
         return 0.0
 
 
+def _sounds(streams: list[dict], runner) -> tuple[list[int], tuple[str, ...]]:
+    """Which sound streams can be copied. The first one is always tried, because it is the one that counts; a further one in a format this ffmpeg
+    cannot read (spatial sound of newer phones) must not prevent the copy."""
+    if len(streams) < 2:
+        return list(range(len(streams))), ()
+    known = set(re.findall(r"^ D.A... (\S+)", run_tool("ffmpeg", ["-hide_banner", "-codecs"], runner=runner, timeout=60).stdout or "", re.M))
+    good = [i for i, a in enumerate(streams) if i == 0 or a["codec"] in known]
+    return good, tuple(f"sound {i + 1} ({a['codec'] or 'unknown format'})" for i, a in enumerate(streams) if i not in good)
+
+
 def make_constant(source, out_dir, *, rate: Fraction | None = None, sdr: bool = False, runner=None, timeout: float = 6 * 3600) -> Conformed:
     source, out_dir = Path(source).resolve(), Path(out_dir).resolve()
     if not source.is_file():
@@ -87,8 +99,12 @@ def make_constant(source, out_dir, *, rate: Fraction | None = None, sdr: bool = 
     keep = [] if sdr or not hdr else ["-color_primaries", "bt2020", "-color_trc", v["color_transfer"], "-colorspace", "bt2020nc"]
     picture = [f"fps={rate.numerator}/{rate.denominator}:start_time=0", *([TO_SDR] if sdr else []), "scale=trunc(iw/2)*2:trunc(ih/2)*2"]
     fmt = "yuv420p10le" if hdr and not sdr else "yuv420p"
+    try:
+        sounds, left_out = _sounds(info["audio"], runner)
+    except ToolError as exc:
+        raise ConformError("TOOL_FAILED", str(exc)) from exc
     # first_pts/start_time=0: sound or picture that begins late keeps its place against the other
-    args = ["-hide_banner", "-nostdin", "-loglevel", "level+error", "-n", *SAFE_INPUT, "-i", str(source), "-map", "0:v:0", "-map", "0:a?",
+    args = ["-hide_banner", "-nostdin", "-loglevel", "level+error", "-n", *SAFE_INPUT, "-i", str(source), "-map", "0:v:0", *(x for i in sounds for x in ("-map", f"0:a:{i}")),
             "-vf", ",".join(picture), "-c:v", "libx264", "-preset", "medium", "-crf", "16", "-pix_fmt", fmt, *keep,
             "-af", "aresample=async=1:first_pts=0", "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart", "-f", "mp4", str(part)]
     try:
@@ -97,7 +113,7 @@ def make_constant(source, out_dir, *, rate: Fraction | None = None, sdr: bool = 
         except ToolError as exc:
             raise ConformError("TOOL_FAILED", str(exc)) from exc
         if p.returncode or not part.is_file():
-            raise ConformError("TOOL_FAILED", " ".join((p.stderr or "ffmpeg failed").replace(str(source), source.name).split())[:300])
+            raise ConformError("TOOL_FAILED", " ".join((p.stderr or "ffmpeg failed").replace(str(source), source.name).replace(str(part), part.name).split())[:300])
         if errors := tool_errors(p.stderr, source):         # ffmpeg goes on after damage, and the copy would look sound
             raise ConformError("DAMAGED", f"{len(errors)} error(s) while reading the recording: {'; '.join(dict.fromkeys(errors))[:300]}. Copy it from the camera again")
         made = _info(part, prober)
@@ -108,9 +124,9 @@ def make_constant(source, out_dir, *, rate: Fraction | None = None, sdr: bool = 
         begins = _begins(source, prober) if length < wanted - slack else 0.0        # some formats count the time before the first picture
         if not wanted - begins - slack <= length <= wanted + max(slack, LONGER_S):
             wrong.append(f"it is {length:.2f} s long instead of {wanted:.2f} s")
-        if len(made["audio"]) != len(info["audio"]):
-            wrong.append(f"{len(made['audio'])} sound stream(s) instead of {len(info['audio'])}")
-        for what, new, old in (("picture", m, v), *(("sound", *x) for x in zip(made["audio"], info["audio"]))):
+        if len(made["audio"]) != len(sounds):
+            wrong.append(f"{len(made['audio'])} sound stream(s) instead of {len(sounds)}")
+        for what, new, old in (("picture", m, v), *(("sound", *x) for x in zip(made["audio"], [info["audio"][i] for i in sounds]))):
             if new["duration_seconds"] and old["duration_seconds"] and new["duration_seconds"] < old["duration_seconds"] - slack:
                 wrong.append(f"the {what} ends after {new['duration_seconds']:.2f} s instead of {old['duration_seconds']:.2f} s")
         if abs(m["display_width"] - v["display_width"]) > 1 or abs(m["display_height"] - v["display_height"]) > 1:
@@ -123,4 +139,4 @@ def make_constant(source, out_dir, *, rate: Fraction | None = None, sdr: bool = 
         os.rename(part, target)                 # fails when the name was taken meanwhile (Windows)
     finally:
         part.unlink(missing_ok=True)
-    return Conformed(target, rate, length, wanted, sdr)
+    return Conformed(target, rate, length, wanted, sdr, left_out)

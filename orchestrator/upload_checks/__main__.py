@@ -49,6 +49,8 @@ def main(argv=None, out=None) -> int:
                 raise ValueError("--rate must be 1 to 240")
             c = make_constant(a.file, a.out, rate=a.rate, sdr=a.sdr)
             say(f"written: {c.file}\n  {float(c.frame_rate):.3f} pictures per second, {c.duration_s:.2f} s (original {c.original_duration_s:.2f} s). The original is unchanged.")
+            if c.left_out:
+                say(f"  not copied, because this ffmpeg cannot read it: {', '.join(c.left_out)}")
             return 0
         if a.cmd == "delivery":
             about = json.loads(open(a.about, encoding="utf-8-sig").read()) if a.about else None
