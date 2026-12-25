@@ -43,7 +43,7 @@ Requested by the user as "Phase 1" on 2026-11-08. The numbered phases below were
 
 ## Phase 1 — Safe Resolve operations
 
-`orchestrator/resolve_executor/` (M-RSV-02). `[~]` below means: exercised live once on disposable projects with generated media: 26 of 26 live checks on a disposable project with generated media, `E-RSV-LIVE-0001`; never on real footage.
+`orchestrator/resolve_executor/` (M-RSV-02). `[~]` below means: exercised live once on disposable projects with generated media (26 of 26 checks, `E-RSV-LIVE-0001`), never on real footage.
 
 - [~] Build a small disposable test project and test MCP read operations.
 - [~] Validate exact source in/out frame semantics; explain the observed 95/100-frame result.
