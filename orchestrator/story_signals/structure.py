@@ -128,13 +128,12 @@ def _weighty(words: Iterable[str]) -> Counter:
 
 
 def _part_of(short: list[str], long: list[str], breaks_off: bool) -> bool:
-    """Does the longer line say all of the shorter one, in the same order, and add nothing that changes the meaning?"""
+    """The same words, or a line that breaks off and is the beginning of the other. Any other word can turn the meaning ("avoid", "dry",
+    "allegedly"), and no list knows them all, so everything else is for a person."""
     if breaks_off and short:            # what comes after the point where it broke off cannot contradict it
         n = len(short) - 1
-        if short[:n] == long[:n] and len(long) > n and long[n].startswith(short[n]):
-            return True
-    rest = iter(long)
-    return all(w in rest for w in short) and _weighty(short) == _weighty(long)
+        return short[:n] == long[:n] and len(long) > n and long[n].startswith(short[n])
+    return short == long
 
 
 def _judge(ix: Index, group: list[int]) -> dict:
@@ -148,7 +147,7 @@ def _judge(ix: Index, group: list[int]) -> dict:
         return (x.text.end == "finished" or (x.text.end == "open" and not x.punctuated), length[p] >= 0.8 * longest, -len(pauses[p]))
     out = {"lines": [x.index for x in lines], "times": [[x.source_id, x.start_s, x.end_s] for x in lines], "words": [x.text.raw for x in lines],
            "better": None, "why": "", "confidence": 0.0, "question": None}
-    # decided only when every line is a part of the next longer one: then nothing that was said differently is lost
+    # decided only when nothing that was said differently is lost
     spoken = {p: _spoken(ix.lines[p]) for p in group}
     by_length = sorted(group, key=lambda p: len(spoken[p]))
     apart = [(a, b) for a, b in zip(by_length, by_length[1:]) if not _part_of(spoken[a], spoken[b], ix.lines[a].text.end == "broken" or (ix.lines[a].punctuated and ix.lines[a].text.end == "open"))]

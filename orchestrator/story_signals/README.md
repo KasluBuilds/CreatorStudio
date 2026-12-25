@@ -33,9 +33,8 @@ rows = suggest_marks(signals, all_lines=True)      # rows as in analysis/moments
 - "Not important" and "no results yet" are not counted. A negation holds for its clause: "No, the most important thing is ..." counts, because a comma, a colon, a dash, "but" and
   the like end a clause. A list of phrases ("don't forget", "no doubt", "not only") is known to deny nothing. All this is a word rule: without punctuation, with other phrases or
   with irony it goes wrong in both directions. "To" and "on" point back in Croatian and not in English; the language is taken from common words of the line or recording.
-- A take is better when it is finished, says more, has fewer fillers, or is the later one, in this order. It is decided only when each line of
-  the group is contained in the next longer one, word for word and in the same order, and the longer one adds no number, no negation and no word such as "only", "almost" or "more".
-  A line that breaks off is compared up to that point. Everything else is a question for a person, also takes that only differ in an ending, a question against a statement, and
+- A take is better when it is finished, says more, has fewer fillers, or is the later one, in this order. It is decided only between lines with the same words, fillers aside,
+  and against a line that breaks off and is the beginning of the other. Everything else is a question for a person: one word more or another ending, a question against a statement, and
   equally complete takes in different recordings.
 - The work grows with the length, not with its square: 5000 lines took about 3 s on the development machine.
 

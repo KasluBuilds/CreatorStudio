@@ -203,7 +203,6 @@ class MeaningTests(unittest.TestCase):
         (("Pilu držimo objema ruk-", "Pilu držimo objema rukama, nikad jednom."), 1),
         (("The bench goes against the", "The bench goes against the wall."), 1),
         (("We cut the board along the line.", "We cut the board along the line."), 1),
-        (("Hold the saw with both hands today.", "Hold the saw with both hands."), 1),
     ]
 
     def marked(self, text):
@@ -230,6 +229,12 @@ class MeaningTests(unittest.TestCase):
                  ("The wood was dry when we painted it.", "The wood wasn't dry when we painted it."), ("You shouldn't use this oil on wet wood.", "You should use this oil on wet wood."),
                  ("Nećemo koristiti ovaj lak na drvu.", "Koristiti ćemo ovaj lak na drvu."), ("Dodajte malo soli u hladnu vodu.", "Dodajte puno soli u hladnu vodu."),
                  ("Turn the heat off before you pour.", "Turn the heat on before you pour."), ("The oil is good and the lacquer is bad.", "The oil is bad and the lacquer is good."),
+                 ("Hold the saw with both hands today.", "Hold the saw with both hands."),            # one word more: a person decides
+                 ("Najvažnije je da lak stavite na suho drvo.", "Najvažnije je da lak stavite na drvo."),
+                 ("Zapamtite da je ovaj lak rijetko dobar za stol.", "Zapamtite da je ovaj lak dobar za stol."),
+                 ("The most important thing is to avoid using oil here.", "The most important thing is using oil here."),
+                 ("Uvijek prvo isključite pilu iz struje.", "Prvo isključite pilu iz struje."),
+                 ("The fake result came after two weeks.", "The result came after two weeks."),
                  ("Stavite dvije žlice soli u toplu vodu.", "Ne, stavite tri žlice soli u toplu vodu-"))
         for a, b in pairs:
             for lines in ((a, b), (b, a), (a, b, a)):
