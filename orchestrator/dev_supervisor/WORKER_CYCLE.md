@@ -40,7 +40,8 @@ Each kind is counted per task (`RETRIES` in the code). Waits start at 15 s (60 s
 
 | Kind | Retries | Then |
 |---|---|---|
-| failure of the provider: HTTP 429; HTTP 5xx, unreachable or no answer in time (`unavailable`); an answer that cannot be used (`invalid_answer`) | 2 each | another verified zero-cost implementation route of at least the same capability, recorded as `fallback`; without one BLOCKED |
+| HTTP 429, HTTP 503 | 2 each | another verified zero-cost implementation route of at least the same capability, recorded as `fallback`; without one BLOCKED |
+| other HTTP 5xx, provider unreachable or no answer in time (counted with 503 as `unavailable`), answer that cannot be used (`invalid_answer`) | 2 each | as above |
 | dead process, interrupted session, launch error | 2 each | BLOCKED |
 | timeout, context exhausted (new session, same worktree), no sign of life, missing worker record, other worker error | 1 each | BLOCKED |
 | incomplete commit, failed tests, rejected review | 2 each, with the findings in the prompt | BLOCKED |
