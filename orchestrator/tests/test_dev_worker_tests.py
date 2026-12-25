@@ -100,13 +100,13 @@ class Env(unittest.TestCase):
         self.now = T0 + 100
 
     def make_scanner(self, **kw):
-        def spawn(task_id, worktree, state_dir, *, resume=False, timeout=1800.0, base="origin/main"):
+        def spawn(task_id, worktree, state_dir, *, resume=False, timeout=1800.0, base="origin/main", log_path=None):
             self.next_pid += 1
             p = FakeProc(self.next_pid)
             on_disk = (self.store.read(W.DOC) or {}).get("entries", {}).get(next(
                 (w.worker_id for w in self.registry.workers.values() if w.task_id == task_id), ""), {})
             self.spawned.append({"task": task_id, "worktree": worktree, "state_dir": state_dir, "resume": resume, "pid": p.pid,
-                                 "base": base, "on_disk": (on_disk.get("state"), on_disk.get("runner_pid"), bool(on_disk.get("launched_at")))})
+                                 "base": base, "log": log_path, "on_disk": (on_disk.get("state"), on_disk.get("runner_pid"), bool(on_disk.get("launched_at")))})
             self.procs.append(p)
             return p
         args = dict(git_for=lambda path: self.gits.get(str(path), self.git), spawn=spawn, pid_alive=lambda pid: pid in self.alive,
@@ -352,6 +352,29 @@ class Recovery(Env):
         e = self.entry()
         self.assertEqual((e["state"], e["attempts"], self.spawned[-1]["resume"], len(self.spawned)), ("RUNNING", 2, True, 2))
         self.assertEqual(len(self.events("worker_tests_interrupted")), 1)
+
+    def test_the_last_output_of_a_dead_runner_is_in_the_note(self):
+        p = self.launch()
+        log = Path(self.spawned[0]["log"])
+        self.assertEqual((log.parent, log.name), (self.state / "test_evidence", f"runner_{TID}_{self.git.head[:12]}.log"))
+        self.assertTrue(log.parent.is_dir())
+        fake = "gh" + "p_" + "A1b2" * 9
+        log.write_text("first line " + "x" * 300 + f"\ntoken {fake}\nanother run is alive\n", encoding="utf-8")
+        p.code = 2
+        self.scanner.scan()
+        note = self.events("worker_tests_interrupted")[0]
+        text = json.dumps(note)
+        self.assertIn("; last output: ", text)
+        self.assertIn("another run is alive", text)
+        self.assertNotIn(fake, text)
+        self.assertNotIn("first line", text)
+        self.assertNotIn("\\n", text.split("last output")[1])
+
+    def test_without_a_log_the_note_is_unchanged(self):
+        p = self.launch()
+        p.code = 2
+        self.scanner.scan()
+        self.assertNotIn("last output", json.dumps(self.events("worker_tests_interrupted")[0]))
 
     def test_after_a_restart_a_dead_runner_is_relaunched(self):
         self.launch()

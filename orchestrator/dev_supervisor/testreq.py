@@ -355,13 +355,15 @@ def _execute(argv: Sequence[str], cwd: str, env: Dict[str, str], timeout: float,
 
 
 def spawn_run(task_id: str, worktree: str, state_dir: str, *, resume: bool = False, timeout: float = DEFAULT_TIMEOUT,
-              base: str = "origin/main", popen: Optional[Callable[..., Any]] = None) -> "subprocess.Popen[bytes]":
+              base: str = "origin/main", popen: Optional[Callable[..., Any]] = None,
+              log_path: Optional[os.PathLike] = None) -> "subprocess.Popen[bytes]":
     """Start ``testreq run`` for one task as a child process and return at once (T-DEV-073).
 
     The argument list is fixed text plus the task id, the worktree, the state directory and the timeout: nothing from a
     task record is ever passed on a command line, and the child itself runs only what the requirement grammar allows. The
     environment is the same minimal one the runner gives its own children (no tokens). The child has its own process group
-    (a Ctrl+C in the Supervisor's window does not stop a run) and no console window; it writes the evidence record, not a log."""
+    (a Ctrl+C in the Supervisor's window does not stop a run) and no console window; it writes the evidence record.
+    What it prints goes to the end of ``log_path`` when one is given (why it refused or crashed), otherwise nowhere."""
     if not isinstance(task_id, str) or not re.fullmatch(r"T-[A-Z0-9]+-\d{3}", task_id):
         raise TestReqError(f"not a task id: {str(task_id)[:40]!r}")
     argv = [sys.executable, "-B", "-m", "dev_supervisor.testreq", "run", "--task", task_id, "--repo", str(worktree),
@@ -374,8 +376,13 @@ def spawn_run(task_id: str, worktree: str, state_dir: str, *, resume: bool = Fal
         flags = {"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | 0x08000000}   # + CREATE_NO_WINDOW
     else:
         flags = {"start_new_session": True}
-    return (popen or subprocess.Popen)(argv, cwd=str(Path(__file__).resolve().parents[1]), env=clean_env(dict(os.environ), str(state_dir)),
-                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **flags)
+    def start(out: Any) -> "subprocess.Popen[bytes]":
+        return (popen or subprocess.Popen)(argv, cwd=str(Path(__file__).resolve().parents[1]), env=clean_env(dict(os.environ), str(state_dir)),
+                                           stdin=subprocess.DEVNULL, stdout=out, stderr=out, **flags)
+    if log_path is None:
+        return start(subprocess.DEVNULL)
+    with open(log_path, "ab") as fh:                    # the child has its own copy of the handle; ours is closed at once
+        return start(fh)
 
 
 _RAN = re.compile(r"(?m)^Ran (\d+) tests? in ")
