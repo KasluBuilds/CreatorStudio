@@ -1,6 +1,6 @@
 # Research Agent — Topics, Trends, Evidence and References
 
-**Status:** Separate Research service is DECIDED; detailed workflows are PROPOSED. Implemented and unit-tested on synthetic data, with small live runs observed: `orchestrator/research/` (source scoring, claim status, briefs), `research_providers` (finds sources) and `source_reading` (opens them, takes exact quotes, writes the research report). `production` uses the last two in its research stage. Nothing here verifies a fact: a person does. Status of record: `PROJECT_STATUS.json`.
+**Status:** Separate Research service is DECIDED; detailed workflows are PROPOSED. Implemented and unit-tested on synthetic data, with small live runs observed: `orchestrator/research/` (source scoring, claim status, briefs), `research_providers` (finds sources) and `source_reading` (opens them, takes exact quotes, writes the research report). `research_package` joins them for one topic a person chose (unit-tested, one live build observed, not used for a real video). `production` uses `research_providers` and `source_reading` in its research stage. Nothing here verifies a fact: a person does. Status of record: `PROJECT_STATUS.json`.
 
 ## 1. Mission
 
@@ -66,14 +66,31 @@ What exists today (details in the package READMEs):
 |---|---|
 | Source list with citations and dates | `source_reading.build_report`: `report.json` and `report.md` |
 | Fact-check packet | quotes marked `unverified`, differences between sources, open questions, and a list of what a person must check |
-| Topic opportunity brief, reference-video analysis, editing note, visual brief | not part of these packages |
+| Topic opportunity brief | `research_package`: `package.md` with why now, key quotes, differences, what is not known, directions, risks and the day to renew. Implemented, unit-tested; one live build OBSERVED on 2026-12-25 |
+| Visual research brief | `research_package`: `visuals.md`, simple suggestions tied to a question or quote. Implemented, unit-tested. It searches no media |
+| Reference-video analysis, editing research note | not part of these packages |
+
+### From a topic to a video
+
+```
+topic_sources -> topic_radar -> choice (a person) -> research_package -> outline and talking points -> recording -> production
+```
+
+| Step | What it does | State |
+|---|---|---|
+| `topic_sources`, `topic_radar` | collect what is being published and searched for, and rank topics with reasons | being built separately; see their READMEs and `PROJECT_STATUS.json` |
+| choice | a named person picks one topic and writes the angle, the audience and the questions; a program is refused | the file is read by `research_package` (unit-tested) |
+| `research_package` | searches, reads, joins exact quotes with typed analysis and suggestions, checks every quote against the stored page | implemented, unit-tested; live only as described in its README |
+| outline and talking points | what to cover, with which evidence, and what only the creator can add; never a line to speak | implemented, unit-tested |
+| `production` | takes `production_settings.json` as the project's `production.json`; it searches and reads again by itself | the settings load (unit-tested); a real run with them is NOT TESTED |
 
 Sources in use, all free and without a key: Wikipedia (hr, en), Crossref, Europe PMC, arXiv; on request GDELT (news), Hacker News (discussions, leads only) and a SearXNG web search whose address the user sets. PDFs are read when the optional module `pymupdf` is installed.
 
 ## 8. Open implementation questions
 
 - Which further sources/APIs are available and permitted?
-- How often should trends be scanned?
-- How should the system score topic relevance versus trend popularity?
+- How often should trends be scanned, and how should relevance weigh against popularity? This belongs to `topic_radar`; its rule is an estimate until the creator has judged real lists.
 - How should Croatian-language sources and English-language source adaptation be balanced?
-- What research budget/time limit should apply per video?
+- What research budget/time limit should apply per video? Today per run: 25 requests and 180 s for the search, 40 requests and 180 s for reading at most 12 sources. Whether that is enough for a real video is not known.
+- When must a package be made again? Today a rule by the state of the topic (1 to 180 days), not measured.
+- Should `production` take over the packet of `research_package` instead of searching again?
