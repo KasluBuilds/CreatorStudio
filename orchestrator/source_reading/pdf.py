@@ -60,7 +60,8 @@ try:
                 break
             out["pages"].append(blocks)
 except Exception as e:
-    out["error"] = "it is damaged (" + type(e).__name__ + ")"
+    short = isinstance(e, MemoryError) or any(w in str(e).lower() for w in ("alloc", "memory"))       # "realloc (536870912 bytes) failed"
+    out["error"] = "it needs more memory than it may have" if short else "it is damaged (" + type(e).__name__ + ")"
 sys.stdout.write("\n" + json.dumps(out))
 """
 _REFERENCES = re.compile(r"(?:\d{1,2}\.?\s*)?(?:references|bibliography|literature cited|works cited|literatura|popis literature|literaturverzeichnis)\s*:?", re.I)
@@ -96,7 +97,7 @@ def clean_pages(got: dict) -> tuple[list[tuple[int, str]], list[str]]:
             empty.append(number)
         rows += [(number, t) for t in texts]
     blocks = rows
-    for i, (number, t) in enumerate(rows):
+    for i, (number, t) in reversed(list(enumerate(rows))):
         after = [x for _, x in rows[i + 1:i + 21] if len(x.split()) >= 5]
         # a table of contents has this line too; in a list of references most entries name a year
         if _REFERENCES.fullmatch(t) and i and after and sum(bool(_YEAR.search(x)) for x in after) >= len(after) / 2:

@@ -8,7 +8,7 @@ _WORDS = {"hr": "je su se nije nisu koji koja koje što kao ili jer ali ako kada
 # Slovenian, Czech and Serbian use many of the small words above. One of these has to be there too; Bosnian and Montenegrin share most of them.
 _CROATIAN = set("""prije poslije uvijek gdje tko također tijekom uvjet uvjeti uvjeta uvjetima tjedan tjedna tjedana stupanj stupnja stupnjeva vrijeme mjesto mjesta mjestu
 dvije bijela bijele bijeli riječ riječi tijelo mlijeko cvijet primjer primjerice uopće opće općina tisuća tisuće vrijednost vrijednosti smjesa smjese mješavina svijet svijetu
-svijeta lijepo lijek vrijedi cijeli cijela cijelo djeca dijelovi dijela članak sveučilište""".split())
+svijeta lijepo lijek vrijedi cijeli cijela cijelo djeca dijelovi dijela sveučilište""".split())
 _FAMILY = {"hr", "sr", "bs", "sh", "cnr", "me"}          # what looks like hr can be any of these
 _WORD = re.compile(r"[^\W\d_]+")
 

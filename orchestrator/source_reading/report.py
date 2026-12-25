@@ -149,7 +149,7 @@ def _to_check(report: Mapping, quotes: Mapping[str, Mapping]) -> list[str]:
 
 def _incomplete(s: Mapping) -> str:
     """What is missing in the search, or "" when it was whole."""
-    names = Counter(f["provider"] or "query" for f in s["failures"])
+    names = Counter(f["provider"] or "query" for f in s["failures"] if f["provider"] != "cache")       # an answer that could not be kept is still an answer
     fewer = s["planned"] is not None and s["made"] < s["planned"]
     parts = [f"{s['made']} of {s['planned']} searches were made"] * fewer + ["the limit of the run was reached"] * s["budget_exhausted"] + \
             [f"problems with {', '.join(f'{k}: {n}' for k, n in names.items())}"] * bool(names)

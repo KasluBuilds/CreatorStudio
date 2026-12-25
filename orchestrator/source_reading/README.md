@@ -40,15 +40,15 @@ English question finds nothing on a Croatian page.
   or e-mail. 429 and 503 are asked at most three times, silence twice, as late as `Retry-After` says; a site that wants more than
   30 s is left alone for the rest of the run. `Reading.retries` counts them. Paywalls and refusals are not worked around.
 - **Text** (`extract.py`): menus, scripts, reference lists, footnote numbers and parts hidden by an attribute or a well-known class are left out, and so is struck-out text (`<del>`, `<s>`); words are not changed. `10<sup>6</sup>` is kept as
-  `10^6`. Where a formula or a button stood inside a sentence the text says `[left out]`, and that sentence is never quoted. Rules in a
+  `10^6`. Where a formula, an embedded object or, inside a sentence, a button stood the text says `[left out]`, and that sentence is never quoted. Rules in a
   style sheet are not evaluated, so text hidden that way can be read as visible. The
   date is the one the page states. Pages that need JavaScript give `NO_TEXT`.
 - **PDF** (`pdf.py`): at most 60 pages, taken apart in a separate process with limits (60 s, 800 MB), up to the list of references (known by its heading and by years
   in the entries after it; an appendix behind it is not read). A quote keeps its page number, and `cut` marks one that does not begin or end like a sentence, because a page or column break may have cut it. What was left out is in `notes`. A hyphen at the end of a line stays, so a word split there is not found by its stem.
 - **About the page**: author, publisher, dates, language and main address come from meta tags, JSON-LD, `<html lang>` and
   `<link rel=canonical>`; `came_from` names the place. What the page does not state is taken from the index that found it, and marked so, or
-  stays empty. Of several objects in a data block only the one with this page's address counts, or the only one when it names no address; `itemprop`
-  attributes are not used. Only the language is worked out from the words when it is missing (hr, en, de; Bosnian and Montenegrin look like hr; a short Croatian text without a typically Croatian word gives nothing); it is then marked
+  stays empty. Of several objects in a data block only the one with this page's address counts. A single article without an address counts when the page's own entry points to it, when its
+  title is the page's title, or when neither a title nor such an entry speaks against it; otherwise nothing is stated. `itemprop` attributes are not used. Only the language is worked out from the words when it is missing (hr, en, de; Bosnian and Montenegrin look like hr; a short Croatian text without a typically Croatian word gives nothing); it is then marked
   "detected" and not used for reading numbers. A main address counts only when it is https, on the same site and not the front page.
 - **One page, several addresses**: the same address, main address or text counts once (`SAME_PAGE`, `SAME_TEXT`). A shared main address needs nearly the same text too.
   A work whose title says that it was retracted is not quoted.

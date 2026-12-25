@@ -9,6 +9,7 @@ import time
 from collections import Counter
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
+from typing import Mapping
 from urllib.parse import urljoin
 
 from research.sources import normalize_url
@@ -22,7 +23,7 @@ BLOCKS = {"p", "li", "td", "th", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote
 SKIP = {"script", "style", "noscript", "template", "svg", "nav", "footer", "aside", "form", "button", "select", "textarea", "iframe",
         "object", "head", "math", "dialog", "del", "s", "strike"}
 LEFT_OUT = "[left out]"              # stands where a part of a sentence is missing; such a sentence is never quoted
-_IN_SENTENCES = {"math", "object", "button"}         # left out, but they can be a word or a number of a sentence
+_BUTTON = "\ufdd0"                   # the same for a button, until it is known whether it stood inside a sentence; no page can hold this character
 _MARKS = re.compile(rf"(?:\s*{re.escape(LEFT_OUT)})+")
 VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
 _HIDDEN = re.compile(r"display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*0(?![.\d])|opacity\s*:\s*0(?:\.0*)?(?![.\d])|"
@@ -77,11 +78,13 @@ class _Reader(HTMLParser):
         self.next: list[str] = []
         self.hidden = 0
         self.cited: list[str] = []
+        self.headings: list[str] = []                  # the <h1> of the page
         self.raised = False                            # at the start of a <sup>
 
     def _flush(self):
         text, cited = (re.sub(r"\s+", " ", "".join(x)).strip() for x in (self.now, self.cited))
-        text = re.sub(rf"(?<=[.!?…]){_MARKS.pattern}|{_MARKS.pattern}$", "", _MARKS.sub(" " + LEFT_OUT, text)).strip()       # a button after a sentence is no loss
+        text = re.sub(rf"(?<=[.!?…])(?:\s*{_BUTTON})+|(?:\s*{_BUTTON})+$|^(?:{_BUTTON}\s*)+", "", text)       # beside a sentence it is no loss
+        text = _MARKS.sub(" " + LEFT_OUT, text.replace(_BUTTON, LEFT_OUT)).strip()
         if text and text != cited:                     # a block that is only a <cite> names a work and says nothing
             self.blocks.append(text)
         self.now, self.cited = [], []
@@ -109,8 +112,13 @@ class _Reader(HTMLParser):
         if tag == "br":
             self.now.append(" ")
         self.raised = tag == "sup" or self.raised and tag not in BLOCKS
-        if not self.skipping and (tag in _IN_SENTENCES or tag == "img" and "math" in a.get("class", "")) and (tag != "button" or "".join(self.now).strip()):
-            self.now.append(f" {LEFT_OUT} ")
+        if not self.skipping:
+            if tag in ("math", "object") or tag == "img" and "math" in a.get("class", "") or tag == "script" and a.get("type", "").lower().startswith("math/"):
+                self.now.append(f" {LEFT_OUT} ")
+            elif tag == "button":
+                self.now.append(f" {_BUTTON} ")
+        if tag == "h1" and len(self.headings) < 10:
+            self.headings.append("")
         if tag in VOID:
             return
         if tag in BLOCKS:
@@ -164,6 +172,8 @@ class _Reader(HTMLParser):
                 data = "^" + data.lstrip()                  # 10<sup>6</sup> is not 106
             self.raised = False
             self.now.append(data)
+            if self.open["h1"] and self.headings:
+                self.headings[-1] += data
             if self.open["cite"]:
                 self.cited.append(data)
 
@@ -181,7 +191,7 @@ def _decode(page: Page) -> str:
                 continue
             text = page.body.decode("cp1252" if name.lower() in ("iso-8859-1", "latin-1", "latin1", "us-ascii") else name)
             text.encode("utf-8")                            # half characters cannot be stored
-            return text.replace("\0", "")
+            return text.replace("\0", "").replace(_BUTTON, "")
         except (LookupError, UnicodeError, ValueError):
             continue
     raise ReadError("PAGE_NOT_READABLE", "the characters of the page cannot be decoded")
@@ -228,26 +238,47 @@ def _name(value: str) -> str:
 _WORKS = re.compile(r"(?:Article|Posting|WebPage|Report|Book|Chapter|Thesis|CreativeWork|HowTo|Recipe)$")
 
 
-def _of_this_page(works: list[dict], addresses: set[str], base: str) -> list[dict]:
-    """The works that are this page and not one it links to or shows beside it: by their address, or, when only one work (besides
-    the page as such) is described and it names no address, that one. Otherwise none."""
+def _types(x: Mapping) -> list[str]:
+    types = x.get("@type")
+    return [t for t in (types if isinstance(types, list) else [types]) if isinstance(t, str)]
+
+
+def _same_title(a: str, b: str) -> bool:
+    """The same words, or one is the other with more around it ("Title - Name of the site")."""
+    a, b = (f" {' '.join(re.findall(r'[^\W_]+', x.casefold()))} " for x in (a, b))
+    return a == b != "  " or min(len(a.split()), len(b.split())) >= 2 and (a in b or b in a)
+
+
+def _of_this_page(works: list[dict], addresses: set[str], base: str, titles: list[str]) -> list[dict]:
+    """The works that are this page, not one it reviews, links to or shows beside it. That is known by the address. A single
+    article without an address counts too, when the page's own entry points to it, when its title is the title of the page, or
+    when neither a title nor such an entry speaks against it."""
     def named(x):
         whole = x.get("mainEntityOfPage")
         found = [x.get("url"), *((whole.get("@id"), whole.get("url")) if isinstance(whole, dict) else (whole,))]
         found = [v for v in found if isinstance(v, str) and v.strip()] or [v for v in [x.get("@id")] if isinstance(v, str) and "://" in v]
         return {normalize_url(_join(base, v)) for v in found} - {""}
-    alone = [x for x in works if x.get("@type") != "WebPage"] or works
-    return [x for x in works if named(x) & addresses or len(alone) == 1 and x is alone[0] and not named(x)]
+    own = [x for x in works if named(x) & addresses]
+    page = [x for x in own if "WebPage" in _types(x)]
+    alone = [x for x in works if "WebPage" not in _types(x)] or works
+    if len(alone) != 1 or any(alone[0] is x for x in own) or not any(t.endswith(("Article", "Posting", "WebPage")) for t in _types(alone[0])):
+        return own
+    x = alone[0]
+    pointed = any(isinstance(p.get("mainEntity"), dict) and x.get("@id") and p["mainEntity"].get("@id") == x["@id"] for p in page)
+    title = next((v for v in (x.get("headline"), x.get("name")) if isinstance(v, str) and v.strip()), "")
+    fits = any(_same_title(title, t) for t in titles) if title else not page
+    return [*own, x] if pointed or fits and not named(x) else own
 
 
 def _about(reader: _Reader, address: str) -> dict:
     """What the page says about itself. Nothing is guessed: a value that is not stated is missing, and `came_from` names the place."""
     data = _statements(reader)
     known = {str(x["@id"]): x for x in data if "@id" in x and "name" in x}
-    kinds = [(x, [t for t in (x.get("@type") if isinstance(x.get("@type"), list) else [x.get("@type")]) if isinstance(t, str)]) for x in data]
+    kinds = [(x, _types(x)) for x in data]
     links = {_join(address, x) for x in reader.canonical} - {""}
     here = {normalize_url(x) for x in (address, *(links if len(links) == 1 and site(next(iter(links))) == site(address) else ()))}
-    works = _of_this_page([x for x, types in kinds if not types or any(_WORKS.search(t) for t in types)], here, address)      # not a comment, a shop or a person
+    works = _of_this_page([x for x, types in kinds if not types or any(_WORKS.search(t) for t in types)], here, address,
+                          ["".join(reader.title), reader.meta.get("og:title", ""), *reader.headings])      # not a comment, a shop or a person
     works.sort(key=lambda x: x.get("@type") == "WebPage")                      # what the article says about itself goes first
     out: dict = {"came_from": {}, "notes": []}
 

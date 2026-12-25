@@ -91,6 +91,7 @@ def read_sources(sources: Iterable[Mapping | str], questions: Sequence[str], fol
     states: list[SourceState] = []
     found: list[Statement] = []
     seen: dict[str, str] = {}              # address as given, text hash, or address without its accidents -> the source it belongs to
+    claimed: dict[str, str] = {}           # main address -> the first source that names it
     texts: dict[str, dict[str, int]] = {}  # source -> its blocks and their lengths
     opened = 0
     for item in sources:
@@ -135,19 +136,18 @@ def read_sources(sources: Iterable[Mapping | str], questions: Sequence[str], fol
         same = next((seen[x] for x in sorted(addresses) if x in seen), None)
         blocks = {b: len(b) for b in page["text"].split("\n\n")}
         main = normalize_url(page["canonical"]) if page["canonical"] else ""
-        if not same and main in seen:
-            if _alike(blocks, texts[seen[main]]):
-                same = seen[main]
-            else:                                            # some sites name one main address for many articles
-                page = {**page, "canonical": "", "notes": [*page["notes"], f"it names the same main address as {seen[main]}, but its text is another one; both were kept"]}
-        elif main:
-            addresses.add(main)
+        others = [x for x in dict.fromkeys([seen.get(main), claimed.get(main), *(claimed.get(x) for x in sorted(addresses))]) if x]
+        same = same or next((x for x in others if _alike(blocks, texts[x])), None)
+        if not same and others:                              # some sites name one main address for many articles
+            page = {**page, "canonical": "", "notes": [*page["notes"], f"it shares a main address with {others[0]}, but its text is another one; both were kept"]}
         if same or page["text_sha256"] in seen:
             why = f"SAME_PAGE: the same page as {same}" if same else f"SAME_TEXT: identical to {seen[page['text_sha256']]}"
             states.append(SourceState(url, title, FAILED, f"{why}; one origin counts once", **listed))
             continue
         seen.update({x: url for x in (*addresses, page["text_sha256"])})
         texts[url] = blocks
+        if main:
+            claimed.setdefault(main, url)
         got, refused = find_statements(page["final_url"], page["text"], questions, topic=topic, language=page["numbers_language"])
         got = [_placed(s, page) for s in got]
         found += got
@@ -159,8 +159,8 @@ def read_sources(sources: Iterable[Mapping | str], questions: Sequence[str], fol
                    web.retries)
 
 
-_RETRACTED = re.compile(r"^\W*(?:retracted|withdrawn)(?: (?:article|paper|publication|study))?\s*[:\]\u2013\u2014-]|^\W*retracted (?:article|paper)\b|"
-                        r"\bretraction (?:note|notice)\b|^\W*retraction\s*:", re.I)
+_RETRACTED = re.compile(r"^\W*(?:(?:retracted|withdrawn|povučeno)(?: (?:article|paper|publication|study))?\s*[:\]]|retraction(?: note| notice)?(?: to)?\s*:|retraction (?:note|notice)\b|"
+                        r"(?-i:RETRACTED)\b)|[\[(]retracted(?: (?:article|paper))?[\])]\W*$", re.I)
 
 
 def _alike(a: Mapping[str, int], b: Mapping[str, int]) -> bool:

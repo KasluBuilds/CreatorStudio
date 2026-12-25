@@ -22,7 +22,7 @@ from source_reading import (Answer, HttpsTransport, Page, ReadError, Web, amount
 from source_reading import pdf
 from source_reading.__main__ import main
 from source_reading.language import detect
-from source_reading.reading import _continues
+from source_reading.reading import _RETRACTED, _continues
 from source_reading.statements import stems
 from source_reading.web import within
 
@@ -233,12 +233,18 @@ class ExtractTests(Case):
         shown = {"It needs 10<sup>6</sup> spores.": "It needs 10^6 spores.", "It needs 10<sup><i>-6</i></sup> g.": "It needs 10^-6 g.", "On the 1<sup>st</sup> day.": "On the 1st day.",
                  "Keep it at <del>25</del> 18 °C, <s>dark</s> light.": "Keep it at 18 °C, light.", "It does <cite>not</cite> need it.": "It does not need it.",
                  "From <math><mn>15</mn></math> to 30 °C.": "From [left out] to 30 °C.", "From <img class='mwe-math-image' alt='15'> to 30 °C.": "From [left out] to 30 °C.",
-                 "Grow <button>oyster</button> mushrooms.": "Grow [left out] mushrooms.", "A whole sentence. <button>Share</button>": "A whole sentence.", "<button>Play</button> The film.": "The film."}
+                 "Grow <button>oyster</button> mushrooms.": "Grow [left out] mushrooms.", "A whole sentence. <button>Share</button>": "A whole sentence.", "<button>Play</button> The film.": "The film.",
+                 "Use fresh air. <math>15</math> to 20 °C": "Use fresh air. [left out] to 20 °C", "Keep it at approx. <math>15</math> °C": "Keep it at approx. [left out] °C",
+                 "Keep it at 20 °C plus <math>5</math>": "Keep it at 20 °C plus [left out]", "From <script type='math/tex'>15</script> to 30 °C.": "From [left out] to 30 °C.",
+                 "It is dry.<object>15</object> <button>Share</button>": "It is dry. [left out]"}
         for body, want in shown.items():
             with self.subTest(body):
                 self.assertIn(want, self.text(html(body)).text.split("\n\n"))
         whole = "Oyster mushrooms start fruiting at a temperature from [left out] to 30 °C."
         self.assertEqual(find_statements("https://a.org", whole, Q), ([], 1))
+        for part in ("in fresh air. <math>15</math> to 20 °C", "of approx. <math>15</math> °C", "of 20 °C plus <math>5</math>"):
+            text = self.text(html(f"Oyster mushrooms need a fruiting temperature {part}")).text
+            self.assertFalse([s.quote for s in find_statements("https://a.org", text, Q)[0] if "°C" in s.quote], part)
         self.assertEqual(([a.what for a in amounts("10^6 days at 5 m^2 and 20^0 kg")]), [])
 
     def test_a_hidden_part_whose_end_may_be_left_out_ends_with_its_parent(self):
@@ -267,9 +273,9 @@ class ExtractTests(Case):
         self.assertNotIn("Menu", t.text)
 
     def test_dates_only_as_the_page_states_them(self):
-        ld = '<script type="application/ld+json">{"@graph": [{"datePublished": "2021-3-5T10:00"}]}</script>'
+        ld = '<script type="application/ld+json">{"@graph": [{"@type": "Article", "datePublished": "2021-3-5T10:00"}]}</script>'
         for head, want in (("<meta property='article:published_time' content='2020-02-03T00:00Z'>", "2020-02-03"), (ld, "2021-03-05"), ("", None), ("<meta name='date' content='2020-02-31'>", None), ("<meta name='date' content='0000-01-01'>", None),
-                           ('<script type="application/ld+json">{"@graph": null, "datePublished": "2022-01-02"}</script>', "2022-01-02"),
+                           ('<script type="application/ld+json">{"@graph": null, "@type": "Article", "datePublished": "2022-01-02"}</script>', "2022-01-02"),
                            ("<meta name='date' content='last week'>", None), ('<script type="application/ld+json">{broken</script>', None)):
             with self.subTest(head=head[:40]):
                 self.assertEqual(self.text(html("x", head=head)).published, want)
@@ -537,10 +543,25 @@ class AboutTests(Case):
         self.assertEqual(self.ld(other, right), ("2020-01-01", ("Right Person",)))
         for things in ((other,), (other, news("https://b.org/x", "Third", 2002)), (news(None, "A", 2001), news(None, "B", 2002))):
             self.assertEqual(self.ld(*things), (None, ()))
-        for key, url in (("mainEntityOfPage", {"@id": "https://a.org/x"}), ("mainEntityOfPage", "https://www.a.org/x"), ("@id", "https://a.org/x#article"), ("@id", "#article")):
+        for key, url in (("mainEntityOfPage", {"@id": "https://a.org/x"}), ("mainEntityOfPage", "https://www.a.org/x"), ("@id", "https://a.org/x#article")):
             self.assertEqual(self.ld(news(url, "Right Person", 2020, key), {"@type": "WebPage", "@id": "https://a.org/x", "datePublished": "1999-01-01"})[0], "2020-01-01")
         t = self.about(body=("<span itemprop='comment' itemscope><meta itemprop='datePublished' content='2012-02-02'><meta itemprop='dateModified' content='2012-02-02'>Nice</span>",))
         self.assertEqual((t.published, t.modified), (None, None))
+
+    def test_a_work_without_an_address_must_fit_the_page(self):
+        """Second review of pull request 297, R1. The page is called "Oyster & straw"."""
+        ana = {"author": {"name": "Ana"}, "datePublished": "2020-01-01"}
+        page, yes, no = {"@type": "WebPage", "@id": "https://a.org/x"}, ("2020-01-01", ("Ana",)), (None, ())
+        book = {"@type": "Book", "name": "Oyster & straw", **ana, "review": {"@type": "Review", "author": {"name": "A Blogger"}}}
+        for things, want in (((book,), no), (({"@type": "Recipe", **ana},), no),
+                             (({"@type": "Article", **ana},), yes), (({"@type": "Article", **ana}, page), no),
+                             (({"@type": "Article", "headline": "Another story", **ana},), no), (({"@type": "Article", "headline": "Another story", **ana}, page), no),
+                             (({"@type": "BlogPosting", "headline": "Oyster & Straw", **ana}, page), yes), (({"@type": ["Article", "Thing"], "name": "Oyster straw - A Farm", **ana},), yes),
+                             (({"@type": "Article", "@id": "#a", "headline": "Another story", **ana}, {**page, "mainEntity": {"@id": "#a"}}), yes)):
+            with self.subTest(things=things):
+                self.assertEqual(self.ld(*things), want)
+        data = json.dumps({"@type": "Article", "headline": "Growing on straw", **ana})
+        self.assertEqual(self.about(f"<script type='application/ld+json'>{data}</script>", body=("</p><h1>Growing <i>on</i> straw</h1><p>",)).authors, ("Ana",))
 
     def test_languages_that_look_like_croatian(self):
         sl = ("Bukov ostrigar je goba, ki raste na lesu listavcev. Za rast potrebuje temperaturo od 15 do 20 stopinj in visoko vlago. Na slami se goji od jeseni do pomladi, ker je takrat hladno. "
@@ -548,7 +569,7 @@ class AboutTests(Case):
         cs = "Hlíva je houba, která roste na dřevě. Na slámě se pěstuje od podzimu do jara. Houba je jedlá a používá se v kuchyni. Od té doby se pěstuje na celém světě a za rok je sklizeň."
         sr = ("Bukovača je gljiva koja raste na drvetu i nije otrovna. Za rast je potrebna temperatura od 15 do 20 stepeni, a slama se može koristiti kao podloga. Ako je vlažno, brzo raste, "
               "ali kada su vreće pune, one se zatvore i nisu više otvarane.")
-        self.assertEqual([detect(x) for x in (sl, cs, sr)], ["", "", ""])
+        self.assertEqual([detect(x) for x in (sl, cs, sr, sr + " Ovaj članak je kratak.")], ["", "", "", ""])
         bs = sr + " Prije toga je važno znati gdje je mjesto za uzgoj."
         self.assertEqual([detect(bs), self.about(body=(bs,) * 3, lang="sr").notes, self.about(body=(bs,) * 3, lang="bs-BA").notes], ["hr", (), ()])
 
@@ -606,14 +627,21 @@ class ArticleTests(ResearchCase):
         head = "<link rel=canonical href='https://a.org/blog'>"
         got = self.read({"https://a.org/blog/1x": html(A, head=head), "https://a.org/blog/2x": html(B + " And this article goes on with other words of its own.", head=head)})
         self.assertEqual([s.state for s in got.sources], ["read", "read"])
-        self.assertIn("same main address", got.sources[1].notes[0])
+        self.assertIn("shares a main address", got.sources[1].notes[0])
+        pages = {"https://a.org/blog": html(A, head=head), "https://a.org/blog/2x": html(B + " And this article goes on with other words of its own.", head=head)}
+        for order in (list(pages), list(pages)[::-1]):
+            with tempfile.TemporaryDirectory() as folder:
+                got = read_sources(order, Q, folder, web=web(pages))
+                self.assertEqual([s.state for s in got.sources], ["read", "read"], order)
 
     def test_a_withdrawn_work_is_known_by_its_title(self):
         page = html(A).replace(b"Oyster &amp; straw", b"RETRACTED ARTICLE: Oyster growth")
         got = self.read({"https://a.org/1": page, "https://b.org/1": html(B)}, ["https://a.org/1", {"url": "https://b.org/1", "title": "[Retracted] On straw"}])
         self.assertEqual([(s.state, s.retracted) for s in got.sources], [("failed", True)] * 2)
-        got = self.read({"https://c.org/1": html(A)}, [{"url": "https://c.org/1", "title": "Retracted mating in fungi"}])
-        self.assertEqual(got.sources[0].state, "read")
+        for title in ("On straw [RETRACTED]", "On straw (Retracted)", "RETRACTED: On straw", "Retraction notice to On straw", "WITHDRAWN: On straw"):
+            self.assertTrue(_RETRACTED.search(title), title)
+        for title in ("Retracted mating in fungi", "Withdrawn - a novel", "How a retraction note is written", "Why papers are retracted"):
+            self.assertFalse(_RETRACTED.search(title), title)
 
     def test_a_page_that_failed_does_not_block_its_twin(self):
         got = self.read({"https://www.a.org/1": Answer(500), "https://a.org/1": html(A)})
@@ -724,6 +752,18 @@ class PdfTests(ResearchCase):
             with self.assertRaisesRegex(ReadError, "almost no text .stopped at the list of references on page 2"):
                 extract(Page("https://a.org/y", "https://a.org/y", "application/pdf", None, b""))
 
+        contents = [f"{n}. Chapter {n} of this document, first printed in 1999" for n in range(3)]
+        blocks, notes = pdf.clean_pages(pages_of([fill, "References", *contents], [A], ["References"], ["Test A: The fruiting temperature of oyster mushrooms, 1999."]))
+        self.assertEqual((blocks[-1], notes), ((2, A), ["stopped at the list of references on page 3 of 4"]))
+
+    def test_a_file_that_needs_too_much_memory_is_not_called_damaged(self):
+        real = "import pymupdf\npymupdf.TOOLS.mupdf_display_errors(False)\n"
+        self.assertIn(real, pdf._CHILD)
+        for error, want in (("RuntimeError('code=2: realloc (536870912 bytes) failed')", "more memory"), ("MemoryError()", "more memory"), ("RuntimeError('syntax error')", "damaged .RuntimeError")):
+            child = pdf._CHILD.replace(real, f"class pymupdf:\n    def open(**_):\n        raise {error}\n")
+            with mock.patch.object(pdf, "_CHILD", child), self.assertRaisesRegex(ReadError, want):
+                pdf.read_pages(b"")
+
     def test_a_sentence_over_a_page_break_is_marked(self):
         fill = "This document was made up for a test of the reader and says nothing else about the matter."
         got = self.one(pages_of([fill, "Oyster mushrooms show no fruiting at a"], ["temperature between 25 and 30 °C, when fruiting is stopped by heat.", A]))
@@ -812,6 +852,8 @@ class ReportTests(ResearchCase):
         r = self.report(found=whole)
         self.assertFalse(any("search was incomplete" in x for x in r["to_check"]))
         self.assertIn("Every planned search was made", to_markdown(r))
+        r = self.report(found={**whole, "failures": [{"provider": "cache", "error": "X", "message": "disk full"}]})
+        self.assertFalse(any("search was incomplete" in x for x in r["to_check"]), r["to_check"])
         r = self.report(found={**whole, "status": "partial", "searches": [{}] * 20, "budget_exhausted": True})
         self.assertEqual((r["searches"]["made"], r["searches"]["planned"], r["searches"]["budget_exhausted"]), (20, 25, True))
         for text in (" ".join(r["to_check"]), to_markdown(r)):
