@@ -340,8 +340,9 @@ class LaunchPathAudit(unittest.TestCase):
     def test_only_reviewed_modules_call_popen_directly(self):
         """testreq.py (T-DEV-065) runs a task's python or node test commands, built from a fixed grammar and never claude,
         and needs Popen to kill the whole child process tree on a timeout. It is listed only while the module exists, so
-        this audit holds before and after it is merged; any other module still fails here."""
-        expected = ["live_autonomy.py", "worker_spawner.py"] + (["testreq.py"] if (PKG / "testreq.py").exists() else [])
+        this audit holds before and after it is merged. trial.py (T-DEV-080) starts its own scripted Python worker, never
+        claude: its live mode uses make_worker_launcher. Any other module still fails here."""
+        expected = ["live_autonomy.py", "trial.py", "worker_spawner.py"] + (["testreq.py"] if (PKG / "testreq.py").exists() else [])
         self.assertEqual(sorted(self.calls()["popen"]), sorted(expected))
 
     def test_no_module_imports_a_subprocess_function_by_name_or_aliases_subprocess(self):

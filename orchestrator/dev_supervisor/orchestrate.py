@@ -12,7 +12,7 @@ one stopped. Existing parts do the work: ``task_select`` (which task), ``dispatc
 
 Stages: ACTIVATING -> LAUNCH -> RUNNING -> CHECK -> TEST -> PUBLISH -> REVIEW -> MERGE -> CLOSING -> DONE, or BLOCKED with a
 reason. A failure goes back to LAUNCH a bounded number of times (``RETRIES``), then to another verified route of at least the
-same capability (429 and 503 only) or to BLOCKED. Uncommitted work is never deleted: it stays in the task's worktree and the
+same capability (failures of the provider only) or to BLOCKED. Uncommitted work is never deleted: it stays in the task's worktree and the
 entry records where. See WORKER_CYCLE.md. Standard library only.
 """
 from __future__ import annotations
@@ -42,7 +42,7 @@ WORKER_STAGES = ("ACTIVATING", "LAUNCH", "RUNNING")
 KEEP = 50                                  # recovery and review records kept in the state document
 
 # How often one task may be retried for one kind of failure before it falls back to another route or is BLOCKED.
-RETRIES = {"rate_limited": 2, "unavailable": 2, "timeout": 1, "dead_process": 2, "interrupted": 2, "context_exhausted": 1,
+RETRIES = {"rate_limited": 2, "unavailable": 2, "invalid_answer": 2, "timeout": 1, "dead_process": 2, "interrupted": 2, "context_exhausted": 1,
            "stale": 1, "stale_record": 1, "launch_error": 2, "worker_error": 1, "incomplete_commit": 2, "scope": 1,
            "merge_conflict": 1, "tests_failed": 2, "review_rejected": 2, "review_invalid": 2, "publish_failed": 3,
            "merge_refused": 3, "base_moved": 10, "driver_error": 3}
@@ -50,7 +50,7 @@ WAIT_S = {"rate_limited": 60.0, "unavailable": 60.0}
 DEFAULT_WAIT_S = 15.0
 MAX_WAIT_S = 900.0
 SELECT_EVERY_S = 10.0
-ROUTE_FAILURES = ("rate_limited", "unavailable")
+ROUTE_FAILURES = ("rate_limited", "unavailable", "invalid_answer")
 
 NEXT = {"ACTIVATING": "wait until the task is ACTIVE in the registry", "LAUNCH": "start a worker",
         "RUNNING": "watch the worker", "CHECK": "check commit, scope and base", "TEST": "run the task's test requirements",
@@ -90,10 +90,19 @@ def classify_failure(w: Worker, facts: Mapping[str, Any]) -> Tuple[str, str]:
             return "launch_error", last
     if re.search(r"(?<!\d)429(?!\d)|rate.?limit", text, re.I):
         return "rate_limited", "HTTP 429 from the provider route"
-    if re.search(r"(?<!\d)503(?!\d)|service unavailable|overloaded", text, re.I):
-        return "unavailable", "HTTP 503 from the provider route"
     if re.search(r"prompt is too long|context (window|length|limit)|maximum context", text, re.I):
         return "context_exhausted", "the session ran out of context"
+    if re.search(r"(?<!\d)503(?!\d)|service unavailable|overloaded", text, re.I):
+        return "unavailable", "HTTP 503 from the provider route"
+    # Only an error in the form the API client reports it, at the start of the worker's error text: a tool of the worker that
+    # could not connect somewhere, or a sentence about an API error, is not the provider's failure. Neither is a refused request (4xx).
+    api = re.search(r'(?:^|"result": ")\s*(API (?:Error|returned)\b[^\n]{0,400})', text, re.I | re.M)
+    api = None if api and re.match(r"API Error:? *\(?4\d\d(?!\d)", api.group(1), re.I) else api
+    if api and re.search(r"API Error:? *\(?5\d\d(?!\d)|unable to connect|connection (?:error|refused|reset|closed)|ECONN\w+|ENOTFOUND|EAI_AGAIN|fetch failed"
+                         r"|timed? ?out|ETIMEDOUT", api.group(1), re.I):
+        return "unavailable", "the provider route could not be reached or did not answer in time"
+    if api and re.search(r"(?:empty|malformed|invalid|unparsable|unexpected end of|not valid) [^\n]{0,40}(?:response|JSON|body|stream)", api.group(1), re.I):
+        return "invalid_answer", "the provider route sent an answer that cannot be used"
     if w.exit_code in (130, 0xC000013A, 0xC000013A - (1 << 32), -2) or "error_during_execution" in text:
         return "interrupted", f"the session was interrupted (exit code {w.exit_code})"
     if w.status == WorkerStatus.EXITED:

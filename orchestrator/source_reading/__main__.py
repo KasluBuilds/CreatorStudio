@@ -1,15 +1,23 @@
-"""`python -B -m source_reading read --question Q ... (--url U ... | --report research_report.json) --folder DIR [--out new.json]`"""
+"""`python -B -m source_reading read --question Q ... (--url U ... | --report research_report.json) --folder DIR [--out new.json]`
+`python -B -m source_reading report --reading new.json --folder DIR [--report research_report.json] --out NEW_FOLDER`"""
 import argparse
 import json
 import sys
 from pathlib import Path
 
 from .reading import READ, read_sources, to_packet
+from .report import build_report, save_report, to_markdown
 
 
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="source_reading", description=__doc__)
-    r = p.add_subparsers(dest="command", required=True).add_parser("read", help="open sources and take quotes that match the questions")
+    commands = p.add_subparsers(dest="command", required=True)
+    w = commands.add_parser("report", help="join a saved reading into report.json and report.md; asks no site")
+    w.add_argument("--reading", required=True, help="the file that `read --out` wrote")
+    w.add_argument("--folder", required=True, help="the stored pages; every quote is compared with them again")
+    w.add_argument("--report", help="the research_providers report the sources came from")
+    w.add_argument("--out", required=True, help="a new folder")
+    r = commands.add_parser("read", help="open sources and take quotes that match the questions")
     r.add_argument("--topic", default="")
     r.add_argument("--question", action="append", default=[])
     r.add_argument("--url", action="append", default=[])
@@ -21,10 +29,16 @@ def main(argv=None) -> int:
     try:
         if a.out and Path(a.out).exists():
             raise ValueError(f"{a.out} already exists and is not replaced")
+        d = json.loads(Path(a.report).read_text(encoding="utf-8")) if a.report else {}
+        d = d.get("report", d)
+        if a.command == "report":
+            saved = json.loads(Path(a.reading).read_text(encoding="utf-8"))
+            report = build_report(saved.get("reading", saved), a.folder, found=d or None)
+            save_report(report, a.out)
+            print(to_markdown(report))
+            return 0 if any(q["quotes"] for q in report["questions"]) else 1
         sources = list(a.url)
         if a.report:
-            d = json.loads(Path(a.report).read_text(encoding="utf-8"))
-            d = d.get("report", d)
             sources += d["sources"]
             a.topic = a.topic or d.get("topic", "")
         got = read_sources(sources, a.question, a.folder, topic=a.topic, limit=a.limit)

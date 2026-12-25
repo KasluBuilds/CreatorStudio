@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import math
 import os
+from dataclasses import replace
 from itertools import combinations
 
 from edit_plan.capability import TITLE_CENTERS, caption_center, caption_size
@@ -90,6 +91,25 @@ def _tall(ctx: Context) -> bool:
     return ctx.plan.timeline.height > ctx.plan.timeline.width
 
 
+def _spoken_cps(ctx: Context, c) -> float:
+    """Letters per second of the speech a caption quotes, over all captions that share its lines; 0 when it is not known."""
+    ref = c.transcript_ref
+    if ref is None:
+        return 0.0
+    group = [x for x in ctx.plan.captions if (r := x.transcript_ref) and r.source_id == ref.source_id
+             and r.start_frame < ref.end_frame and ref.start_frame < r.end_frame]
+    whole = replace(c, transcript_ref=replace(ref, start_frame=min(x.transcript_ref.start_frame for x in group),
+                                              end_frame=max(x.transcript_ref.end_frame for x in group)))
+    heard = sum(b - a for a, b in _heard(ctx, whole)) / float(ctx.map.rate)
+    # What was said, not what is shown: a text shown twice was spoken once, and more letters than the transcript has were never spoken.
+    letters = sum(map(len, {" ".join(x.text.split()) for x in group}))
+    if ctx.transcript and ref.source_id in ctx.transcript:
+        a, b = whole.transcript_ref.start_frame, whole.transcript_ref.end_frame
+        letters = min(letters, len(" ".join(" ".join(e["text"].split()) for e in ctx.transcript[ref.source_id]
+                                            if e["start_frame"] < b and a < e["end_frame"])))
+    return letters / heard if heard else 0.0
+
+
 def caption_timing(ctx: Context) -> Outcome:
     lim, rate, out = ctx.limits, float(ctx.map.rate), Outcome()
     for c in _captions(ctx):
@@ -108,7 +128,9 @@ def caption_timing(ctx: Context) -> Outcome:
             found.append(("CAPTION_SHORT", f"on screen for {seconds:.2f} s, default minimum {lim.caption_min_s:g} s"))
         elif seconds > lim.caption_max_s:
             found.append(("CAPTION_LONG", f"on screen for {seconds:.2f} s, default maximum {lim.caption_max_s:g} s"))
-        if cps > lim.caption_max_cps:
+        if lim.caption_max_cps < cps <= min(lim.caption_spoken_max_cps, 1.2 * _spoken_cps(ctx, c)):
+            found.append(("CAPTION_FAST", f"{cps:.1f} characters per second, about as fast as it is spoken"))   # no room to show it longer
+        elif cps > lim.caption_max_cps:
             found.append(("CAPTION_UNREADABLE", f"{cps:.1f} characters per second, limit {lim.caption_max_cps:g}"))
         elif cps > lim.caption_target_cps:
             found.append(("CAPTION_FAST", f"{cps:.1f} characters per second, target {lim.caption_target_cps:g}"))
