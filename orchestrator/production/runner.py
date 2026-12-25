@@ -9,16 +9,16 @@ from __future__ import annotations
 import traceback
 from dataclasses import dataclass, field
 
-from creator_state import recovery, schema, util
+from creator_state import recovery, schema
 from creator_state.project import Project, StateError, UncertainOperationError
 
 from . import changes, stages
 from .config import load as load_config
 from .context import Context, Services, StageResult
 from .errors import ConfigError, NeedsInput, StageFailed
+from .lock import AlreadyRunning, LockUnavailable, RunLock
 
 RUN_LOCK = ".production.lock"
-LOCK_STALE_S = 48 * 3600.0      # longer than any run; after a crash remove the file by hand to continue earlier
 
 
 @dataclass
@@ -71,16 +71,16 @@ def run(project: Project, *, services: Services | None = None, until: str | None
     """Continue the project as far as it goes. `until`: stop after this stage. Never raises for a bad project or stage."""
     if until is not None and until not in schema.STAGE_IDS:
         raise ValueError(f"unknown stage {until!r}")
-    lock = util.FileLock(project.dir / RUN_LOCK, timeout=0.2, stale_after=LOCK_STALE_S)
     try:
-        lock.__enter__()
-    except util.LockTimeout:
-        return RunResult("needs_input", None, "ALREADY_RUNNING", "another production run holds this project",
-                         f"wait for it; if it crashed, delete {RUN_LOCK} in the project folder")
-    try:
-        return _run(project, services or Services(), until)
-    finally:
-        lock.__exit__()
+        with RunLock(project.dir / RUN_LOCK) as lock:
+            if lock.crashed:
+                project.log.event("production.after_crash", "the run before this one ended without finishing; continuing from the recorded state", "WARN")
+            return _run(project, services or Services(), until)
+    except AlreadyRunning:
+        return RunResult("needs_input", None, "ALREADY_RUNNING", "another production run is working on this project",
+                         "wait until it is finished, or stop it in its own window")
+    except LockUnavailable as exc:
+        return RunResult("needs_input", None, "PROJECT_NOT_WRITABLE", str(exc), "make the project folder writable, then run again")
 
 
 def _run(project: Project, services: Services, until: str | None) -> RunResult:
