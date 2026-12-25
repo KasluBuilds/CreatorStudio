@@ -258,6 +258,30 @@
       ],
       "owner": "claude:repository-coordinator",
       "owner_status": "ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's overnight mission of 2026-12-25, which asks for this subsystem; Lukas may reassign it"
+    },
+    "topic_sources": {
+      "paths": [
+        "orchestrator/topic_sources/",
+        "orchestrator/tests/test_topic_sources.py"
+      ],
+      "owner": "claude:repository-coordinator",
+      "owner_status": "ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's mission of 2026-12-25 afternoon (coordination/mission-2026-12-25-pm/MISSION.md), which asks for this subsystem; Lukas may reassign it"
+    },
+    "topic_radar": {
+      "paths": [
+        "orchestrator/topic_radar/",
+        "orchestrator/tests/test_topic_radar.py"
+      ],
+      "owner": "claude:repository-coordinator",
+      "owner_status": "ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's mission of 2026-12-25 afternoon (coordination/mission-2026-12-25-pm/MISSION.md), which asks for this subsystem; Lukas may reassign it"
+    },
+    "research_package": {
+      "paths": [
+        "orchestrator/research_package/",
+        "orchestrator/tests/test_research_package.py"
+      ],
+      "owner": "claude:repository-coordinator",
+      "owner_status": "ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's mission of 2026-12-25 afternoon (coordination/mission-2026-12-25-pm/MISSION.md), which asks for this subsystem; Lukas may reassign it"
     }
   },
   "shared_files": {
