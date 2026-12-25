@@ -31,16 +31,13 @@ def analysis(text: str, by: str = "program", **more) -> dict:
     return {"type": "analysis", "by": by, "text": text, **more}
 
 
-def package(choice: Mapping, report: Mapping, reading: Mapping, language: str, now: dt.datetime) -> dict:
-    """`report`: source_reading.build_report. Only quotes that it found again on the stored pages come in."""
+def package(choice: Mapping, report: Mapping, reading: Mapping, language: str, now: dt.datetime, found: Mapping = {}) -> dict:
+    """`found`: address -> title in the index. `report`: source_reading.build_report. Only quotes that it found again on the stored pages come in."""
     topic, questions, today = choice["topic"], choice["questions"], now.date()
-    sources = [_source(s, i) for i, s in enumerate(report["sources"], 1)]
-    claims, conflicts = _claims(report, reading, sources), []
-    by_id = {c["id"]: c for c in claims}
-    for d in report["conflicts"]:
-        pair = [by_id[d["first"]], by_id[d["second"]]]
-        conflicts.append(analysis(f"The sources differ about: {d['what']}. {d['note']}", claims=[c["id"] for c in pair],
-                                  sides=[{"claim": c["id"], "quote": c["text"], "source": c["source"], "published": c["published"]} for c in pair]))
+    sources = [_source(s, i, found) for i, s in enumerate(report["sources"], 1)]
+    claims, same = _claims(report, reading, sources)
+    conflicts = _conflicts(report, {c["id"]: c for c in claims}, same)
+    disputes = [d for d in conflicts if d["close"]]
     copies = [set(x["sites"]) for x in report["same_words"]]
     _choose_key(claims, questions, topic["title"], {s["id"]: s for s in sources})
     for c in claims:
@@ -57,31 +54,58 @@ def package(choice: Mapping, report: Mapping, reading: Mapping, language: str, n
                           "note": "primary: only what the address rules or the index call an official or government source. A scholarly work stays 'academic', "
                                   "because whether it is the original study was not established."},
         "conflicts": conflicts, "context": _context(topic, claims, sources, today), "unknowns": _unknowns(topic, report, claims, sources, questions, today),
-        "directions": suggest.directions(questions, claims, conflicts, language), "visuals": suggest.visuals(questions, claims, conflicts, language),
+        "directions": suggest.directions(questions, claims, disputes, language), "visuals": suggest.visuals(questions, claims, disputes, language),
         "risks": suggest.risks(questions, claims, choice["angle"], language), "freshness": _freshness(topic, sources, quoted, today)}
 
 
-def _source(s: Mapping, n: int) -> dict:
-    return {"id": f"src{n}", "title": s["title"], "url": s["final_url"], "site": site(s["final_url"]), "publisher": s.get("publisher") or "", "authors": list(s.get("authors") or ()),
+def _source(s: Mapping, n: int, found: Mapping) -> dict:
+    title, listed = s["title"], found.get(s["url"]) or ""
+    if stems(listed) and not stems(listed) & stems(title):          # some journals give every page the name of the journal
+        title = listed
+    return {"id": f"src{n}", "title": title, "url": s["final_url"], "site": site(s["final_url"]), "publisher": s.get("publisher") or "", "authors": list(s.get("authors") or ()),
             "published": s["published"], "modified": s.get("modified"), "retrieved_on": s["retrieved_on"], "language": s.get("language") or "",
             "kind": s.get("kind") or UNKNOWN, "kind_reason": s.get("kind_reason") or "", "stated_by": dict(s.get("came_from") or {}), "notes": list(s.get("notes") or ()),
             "file": s["file"], "text_sha256": s["text_sha256"]}
 
 
-def _claims(report: Mapping, reading: Mapping, sources: Sequence[Mapping]) -> list[dict]:
+def _claims(report: Mapping, reading: Mapping, sources: Sequence[Mapping]) -> tuple[list[dict], dict[str, str]]:
+    """The claims, and for every quote the id it is listed under: a sentence that a page repeats is one claim."""
     raw, by_url = {s["id"]: s for s in reading["statements"]}, {s["url"]: s for s in sources}
     out: dict[str, dict] = {}
+    first: dict[tuple, str] = {}
+    same: dict[str, str] = {}
     for n, q in enumerate(report["questions"], 1):
         for x in q["quotes"]:
-            if x["id"] in out:
-                out[x["id"]]["questions"].append(f"q{n}")
-                continue
             r = raw[x["id"]]
             s = by_url[r["url"]]
+            name = same[x["id"]] = first.setdefault((s["id"], x["quote"]), x["id"])
+            if name in out:
+                if f"q{n}" not in out[name]["questions"]:
+                    out[name]["questions"].append(f"q{n}")
+                continue
             out[x["id"]] = {"type": "quotation", "id": x["id"], "text": x["quote"], "questions": [f"q{n}"], "source": s["id"], "url": x["url"], "place": x["place"],
                             "start": r["start"], "end": r["end"], "published": s["published"], "retrieved_on": s["retrieved_on"], "kind": s["kind"],
-                            "language": s["language"], "careful": x["careful"], "cut": x["cut"], "differs_from": x["differs_from"]}
-    return list(out.values())
+                            "language": s["language"], "careful": x["careful"], "cut": x["cut"], "differs_from": []}
+    return list(out.values()), same
+
+
+def _conflicts(report: Mapping, claims: Mapping[str, dict], same: Mapping[str, str]) -> list[dict]:
+    """All of them, both sides. `close`: the sentences share half of their words, so they probably speak of the same thing.
+    Only a close one is a dispute for the video; two studies with different yields are not."""
+    out, seen = [], set()
+    for d in report["conflicts"]:
+        a, b = claims[same[d["first"]]], claims[same[d["second"]]]
+        if (d["what"], a["id"], b["id"]) in seen:
+            continue
+        seen.add((d["what"], a["id"], b["id"]))
+        wa, wb = stems(a["text"]), stems(b["text"])
+        close = len(wa & wb) >= 3 and len(wa & wb) >= 0.5 * min(len(wa), len(wb))
+        if close:
+            a["differs_from"].append(b["id"])
+            b["differs_from"].append(a["id"])
+        out.append(analysis(f"The sources differ about: {d['what']}. " + (d["note"] if close else "They share few words, so they probably speak of different things."), close=close,
+                            claims=[a["id"], b["id"]], sides=[{"claim": c["id"], "quote": c["text"], "source": c["source"], "published": c["published"]} for c in (a, b)]))
+    return sorted(out, key=lambda x: not x["close"])
 
 
 def _choose_key(claims: list[dict], questions: Sequence[str], topic: str, sources: Mapping[str, Mapping]) -> None:
@@ -91,7 +115,7 @@ def _choose_key(claims: list[dict], questions: Sequence[str], topic: str, source
     question, then with the topic, then the kind of source; a site that is already there steps back. Disputed quotes always stay."""
     about = stems(topic)
     for c in claims:
-        c["key_for"] = []
+        c["key_for"], c["not_mentioned"] = [], []
     for i, q in enumerate(questions, 1):
         wanted, left, taken = asked_amounts(q), [], []
         for c in claims:
@@ -100,7 +124,11 @@ def _choose_key(claims: list[dict], questions: Sequence[str], topic: str, source
             if c["differs_from"]:
                 c["key_for"].append(f"q{i}")
                 taken.append(c)
-            elif not wanted or wanted & {a.what for a in amounts(c["text"], c["language"])}:
+                continue
+            if wanted:                                   # a temperature, but of what?
+                rest = re.findall(r"[^\W\d_]{4,}", _ASKED.sub(" ", q))
+                c["not_mentioned"] = [w for w in rest if stems(w) and not stems(w) & (stems(c["text"]) | about)]
+            if not wanted or wanted & {a.what for a in amounts(c["text"], c["language"])}:
                 words, title = stems(c["text"]), stems(sources[c["source"]]["title"])
                 left.append((2 * len(words & (stems(q) - about)) + len(words & about) + len(title & about) + (c["kind"] in (PRIMARY, ACADEMIC)), c))
         while left and len(taken) < KEY_PER_QUESTION:
@@ -109,6 +137,9 @@ def _choose_key(claims: list[dict], questions: Sequence[str], topic: str, source
             taken.append(best[1])
             best[1]["key_for"].append(f"q{i}")
     claims.sort(key=lambda c: (not c["key_for"], c["questions"][0]))
+
+
+_ASKED = re.compile(rf"(?<!\w)(?:{'|'.join(ASKED.values())})(?!\w)", re.I)
 
 
 def asked_amounts(question: str) -> set[str]:
@@ -127,7 +158,7 @@ def _confidence(c: Mapping, claims: Sequence[Mapping], copies: Sequence[set]) ->
     here = site(c["url"])
     others = [o for o in claims if site(o["url"]) != here and {here, site(o["url"])} not in copies and set(o["questions"]) & set(c["questions"])]
     meets = sorted({site(o["url"]) for o in others if _fits(c, o)})
-    against = [text for bad, text in ((not c["key_for"], "a weaker match with the question"), (c["differs_from"], "another source differs"), (c["careful"], "the source itself words it carefully"), (c["cut"], "the sentence may be cut"),
+    against = [text for bad, text in ((not c["key_for"], "a weaker match with the question"), (c["differs_from"], "another source differs"), (c["not_mentioned"], f"it does not mention: {', '.join(c['not_mentioned'])}"), (c["careful"], "the source itself words it carefully"), (c["cut"], "the sentence may be cut"),
                                       (c["kind"] in (SOCIAL, COMMENTARY, UNKNOWN), f"the kind of source is {c['kind']}")) if bad]
     if meets:
         voices = f"{', '.join(meets)} gives an amount that fits; whether both speak of the same thing was not judged"

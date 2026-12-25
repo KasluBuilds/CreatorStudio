@@ -255,6 +255,16 @@ class SourceTests(Case):
         self.assertEqual(asked_amounts("Koja je temperatura potrebna?"), {"temperature"})
         self.assertEqual(asked_amounts(SUBSTRATE), set())
 
+    def test_sentences_about_other_things_are_no_dispute(self):
+        p = self.make({A: html("The substrates are used in a bag with a diameter of 250 mm and a height of 850 mm."), B: html("The grains that are used for other substrates are packed in a small bag of 20 cm.")})
+        self.assertEqual([d["close"] for d in p["conflicts"]], [False])
+        self.assertEqual([len(d["sides"]) for d in p["conflicts"]], [2])
+        self.assertFalse([x for x in p["directions"] if x["rule"] == "conflict"])
+
+    def test_a_sentence_that_a_page_repeats_is_one_claim(self):
+        p = self.make({A: html(STRAW, WARM, STRAW + " More follows here.", title="Journal")}, topic={"items": [{"url": A, "title": "Growing oysters"}]})
+        self.assertEqual([c["text"] for c in p["claims"]].count(STRAW), 1)
+
     def test_an_amount_fits_only_when_the_sentences_share_words(self):
         water = {"text": "Mushrooms grow well at substrate moisture levels of 50 to 75%.", "language": "en"}
         self.assertFalse(_fits(water, {"text": "This species performed better with 53 % yield on all of them.", "language": "en"}))

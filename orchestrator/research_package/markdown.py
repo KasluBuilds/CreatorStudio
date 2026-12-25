@@ -6,6 +6,9 @@ from typing import Mapping
 from research.safety import md_code, md_escape as e
 
 
+SHOWN = 5                               # weaker matches per question; package.json has all
+
+
 def _basis(x: Mapping) -> str:
     return f" (SUGGESTION, from {', '.join(x['based_on'])})"
 
@@ -40,7 +43,8 @@ def to_markdown(p: Mapping) -> str:
         out += [] if key else ["No source that was read has a matching sentence." if not mine else "No quote states what is asked."]
         rest = [c for c in mine if c not in key]
         out += ["", "Weaker matches, probably beside the question:", ""] if rest else []
-        out += [f"- {c['id']} \"{e(c['text'], 1200)}\" (QUOTATION; {e(sources[c['source']]['title'])}, {c['published'] or 'no date'}, {md_code(c['url'])})" for c in rest] + [""]
+        out += [f"- {c['id']} \"{e(c['text'], 1200)}\" (QUOTATION; {e(sources[c['source']]['title'])}, {c['published'] or 'no date'}, {md_code(c['url'])})" for c in rest[:SHOWN]]
+        out += ([f"- {len(rest) - SHOWN} more in research/report.md"] if len(rest) > SHOWN else []) + [""]
     if p["conflicts"]:
         out += ["## Where the sources differ", ""]
         for d in p["conflicts"]:

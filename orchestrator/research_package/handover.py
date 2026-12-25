@@ -15,7 +15,8 @@ def outline_of(package: Mapping, reading: Mapping) -> Outline:
     ids = {c["id"]: c for c in package["claims"] if c["key_for"]}
     raw = {s["id"]: s for s in reading["statements"]}
     kept = {**reading, "statements": [{**raw[i], "questions": [int(q[1:]) - 1 for q in c["key_for"]]} for i, c in ids.items()],
-            "differences": [d for d in reading["differences"] if d["first"] in ids and d["second"] in ids]}
+            
+            "differences": [{"first": d["claims"][0], "second": d["claims"][1]} for d in package["conflicts"] if d["close"] and set(d["claims"]) <= ids.keys()]}
     show: dict[str, list[str]] = {}
     names = {q["id"]: q["text"] for q in package["questions"]}
     for v in package["visuals"]:

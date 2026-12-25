@@ -79,7 +79,7 @@ def build(choice: Mapping, folder: str | os.PathLike, *, transport=None, web: We
         _write(work / "reading.json", reading)
     report = build_report(reading, folder / PAGES, found=found["report"], today=now.date())
     save_report(report, work)
-    return _finish(assemble(choice, report, reading, language, now), reading, folder)
+    return _finish(assemble(choice, report, reading, language, now, {x["url"]: x["title"] for x in found["report"]["sources"]}), reading, folder)
 
 
 def _search(choice: Mapping, work: Path, transport, budget: Budget, also: Sequence[str], forms: Sequence[str]) -> dict:
