@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import uuid
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
@@ -14,11 +15,12 @@ from pathlib import Path
 from creator_state import media
 from quality_control.media import SAFE_INPUT, ToolError, run_tool
 
-from .incoming import HDR
+from .incoming import HDR, tool_errors
 
 RATES = tuple(Fraction(*x) for x in ((24000, 1001), (24, 1), (25, 1), (30000, 1001), (30, 1), (50, 1), (60000, 1001), (60, 1)))
 NEAR = 0.03                 # a phone's average lies this close to the rate it was set to
 LENGTH_SLACK_S = 0.15
+LONGER_S = 1.0              # the last picture may be shown a little longer; a copy that is shorter lost something
 TO_SDR = "zscale=t=linear:npl=203,format=gbrpf32le,zscale=p=bt709,tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p"
 
 
@@ -55,6 +57,13 @@ def _info(path: Path, prober: media.Prober) -> dict:
     return info
 
 
+def _begins(path: Path, prober: media.Prober) -> float:
+    try:
+        return max(0.0, float(prober.probe(path)["data"]["format"]["start_time"]))
+    except (KeyError, TypeError, ValueError):
+        return 0.0
+
+
 def make_constant(source, out_dir, *, rate: Fraction | None = None, sdr: bool = False, runner=None, timeout: float = 6 * 3600) -> Conformed:
     source, out_dir = Path(source).resolve(), Path(out_dir).resolve()
     if not source.is_file():
@@ -74,31 +83,36 @@ def make_constant(source, out_dir, *, rate: Fraction | None = None, sdr: bool = 
     out_dir.mkdir(parents=True, exist_ok=True)
     if shutil.disk_usage(out_dir).free < 3 * before.st_size + 500_000_000:
         raise ConformError("LITTLE_SPACE", "the copy can become three times as large as the original; free some space")
-    part = out_dir / f"{target.stem}.part.mp4"
+    part = out_dir / f"{target.name}.{uuid.uuid4().hex[:8]}.part"        # ours alone; the ingestion leaves *.part out
     keep = [] if sdr or not hdr else ["-color_primaries", "bt2020", "-color_trc", v["color_transfer"], "-colorspace", "bt2020nc"]
     picture = [f"fps={rate.numerator}/{rate.denominator}:start_time=0", *([TO_SDR] if sdr else []), "scale=trunc(iw/2)*2:trunc(ih/2)*2"]
     fmt = "yuv420p10le" if hdr and not sdr else "yuv420p"
     # first_pts/start_time=0: sound or picture that begins late keeps its place against the other
-    args = ["-hide_banner", "-nostdin", "-loglevel", "error", "-n", *SAFE_INPUT, "-i", str(source), "-map", "0:v:0", "-map", "0:a:0?",
+    args = ["-hide_banner", "-nostdin", "-loglevel", "level+error", "-n", *SAFE_INPUT, "-i", str(source), "-map", "0:v:0", "-map", "0:a?",
             "-vf", ",".join(picture), "-c:v", "libx264", "-preset", "medium", "-crf", "16", "-pix_fmt", fmt, *keep,
-            "-af", "aresample=async=1:first_pts=0", "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart", str(part)]
+            "-af", "aresample=async=1:first_pts=0", "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart", "-f", "mp4", str(part)]
     try:
-        part.unlink(missing_ok=True)            # our own leftover of an interrupted run
         try:
             p = run_tool("ffmpeg", args, runner=runner, timeout=timeout)
         except ToolError as exc:
             raise ConformError("TOOL_FAILED", str(exc)) from exc
         if p.returncode or not part.is_file():
             raise ConformError("TOOL_FAILED", " ".join((p.stderr or "ffmpeg failed").replace(str(source), source.name).split())[:300])
+        if errors := tool_errors(p.stderr, source):         # ffmpeg goes on after damage, and the copy would look sound
+            raise ConformError("DAMAGED", f"{len(errors)} error(s) while reading the recording: {'; '.join(dict.fromkeys(errors))[:300]}. Copy it from the camera again")
         made = _info(part, prober)
         m, length, wanted = made["video"][0], made["container"]["duration_seconds"], info["container"]["duration_seconds"]
-        wrong = []
+        wrong, slack = [], max(LENGTH_SLACK_S, 2 / float(rate))
         if m["frame_rate"]["kind"] != "constant" or Fraction(m["frame_rate"]["fps_rational"]) != rate:
             wrong.append("the frame rate is not constant")
-        if abs(length - wanted) > max(LENGTH_SLACK_S, 2 / float(rate)):
+        begins = _begins(source, prober) if length < wanted - slack else 0.0        # some formats count the time before the first picture
+        if not wanted - begins - slack <= length <= wanted + max(slack, LONGER_S):
             wrong.append(f"it is {length:.2f} s long instead of {wanted:.2f} s")
-        if bool(made["audio"]) != bool(info["audio"]):
-            wrong.append("the sound is missing")
+        if len(made["audio"]) != len(info["audio"]):
+            wrong.append(f"{len(made['audio'])} sound stream(s) instead of {len(info['audio'])}")
+        for what, new, old in (("picture", m, v), *(("sound", *x) for x in zip(made["audio"], info["audio"]))):
+            if new["duration_seconds"] and old["duration_seconds"] and new["duration_seconds"] < old["duration_seconds"] - slack:
+                wrong.append(f"the {what} ends after {new['duration_seconds']:.2f} s instead of {old['duration_seconds']:.2f} s")
         if abs(m["display_width"] - v["display_width"]) > 1 or abs(m["display_height"] - v["display_height"]) > 1:
             wrong.append("the picture has another size")
         after = source.stat()

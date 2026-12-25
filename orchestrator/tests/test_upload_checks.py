@@ -17,6 +17,7 @@ from upload_checks import ConformError, check_delivery, check_folder, make_const
 from upload_checks.__main__ import main  # noqa: E402
 from upload_checks.conform import choose_rate  # noqa: E402
 from upload_checks.delivery import moov_first  # noqa: E402
+from upload_checks.incoming import Played  # noqa: E402
 
 TOOLS = bool(shutil.which("ffmpeg") and shutil.which("ffprobe"))
 LATER = lambda: 4e9                   # a clock far after the files were written
@@ -99,8 +100,7 @@ class Incoming(Folder):
     def test_changing_frame_rate_and_the_copy(self):
         src = film(self.dir / "a.mp4", seconds=4, rate="30", vf="setpts='if(lt(N,60),N/30,2+(N-60)/24)/TB'", extra=("-fps_mode", "vfr"))
         r, rep = self.one()
-        self.assertIn("FRAME_RATE_NOT_CONSTANT", codes(r))
-        self.assertEqual(rep.verdict, "refused")
+        self.assertEqual((codes(r), rep.verdict), ({"FRAME_RATE_NOT_CONSTANT"}, "refused"))       # and not DAMAGED
         before = (src.stat().st_mtime_ns, src.read_bytes())
         for bad in (self.dir, self.dir / "sub", self.root):
             with self.assertRaises(ConformError) as e:
@@ -143,15 +143,49 @@ class Incoming(Folder):
             make_constant(self.root / "sdr" / "a.constant.mp4", self.root / "again", sdr=True)
         self.assertEqual(e.exception.code, "NOT_HDR")
 
-    def test_failed_copy_leaves_nothing(self):
+    def test_uneven_picture_times_are_not_damage(self):
+        for name, vf in (("skips.mp4", "setpts='(N+floor(N/47))/30/TB'"), ("jitter.mp4", "setpts='(N/30+0.001*mod(N*7,5))/TB'")):
+            ff("-f", "lavfi", "-i", "testsrc2=s=854x480:r=30:d=6", "-f", "lavfi", "-i", "sine=440:d=6", "-vf", vf, "-fps_mode", "passthrough",
+               "-enc_time_base:v", "1/90000", "-video_track_timescale", "90000", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", self.dir / name)
+            with self.subTest(name):
+                self.assertNotIn("DAMAGED", codes(self.one(name)[0]))
+
+    def test_no_copy_and_no_delivery_of_a_damaged_file(self):
+        """ffmpeg goes on after damage and reports success, so its messages count."""
+        data = bytearray(film(self.root / "w.mp4", seconds=4, extra=("-movflags", "+faststart")).read_bytes())
+        (self.dir / "cut.mp4").write_bytes(data[:len(data) // 2])
+        at = data.index(b"mdat") + len(data) // 3
+        data[at:at + len(data) // 4] = b"\x55" * (len(data) // 4)
+        (self.dir / "[error] a.mp4").write_bytes(data)
+        for f in self.dir.iterdir():
+            with self.subTest(f.name):
+                with self.assertRaises(ConformError) as e:
+                    make_constant(f, self.root / "fixed")
+                self.assertEqual(e.exception.code, "DAMAGED")
+                r = check_delivery(f, "youtube", {"title": "a"})
+                self.assertIn("DAMAGED", codes(r))
+                self.assertNotIn(str(self.dir), str(e.exception) + json.dumps(r.to_dict(), ensure_ascii=False).replace("\\\\", "\\"))
+        self.assertEqual(list((self.root / "fixed").iterdir()), [])
+
+    def test_a_name_is_not_a_message_and_every_sound_is_copied(self):
+        src = self.dir / "[error] two.mkv"
+        ff("-f", "lavfi", "-i", "testsrc2=s=854x480:r=25:d=2", "-f", "lavfi", "-i", "anullsrc=d=2", "-f", "lavfi", "-i", "sine=440:d=2", "-map", "0", "-map", "1", "-map", "2",
+           "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-t", "2", src)
+        self.assertEqual(codes(self.one(src.name)[0]), {"SEVERAL_SOUNDS", "SOUND_SILENT"})
+        make_constant(src, self.root / "fixed")
+        self.assertEqual(check_folder(self.root / "fixed", now=LATER).files[0].facts["audio_streams"], 2)
+
+    def test_failed_copy_leaves_nothing_and_deletes_nothing_else(self):
         src = film(self.dir / "a.mp4")
+        (self.root / "fixed").mkdir()
+        (self.root / "fixed" / "a.constant.part.mp4").write_text("mine")
 
         def broken(argv, **kw):
             Path(argv[-1]).write_bytes(b"half")
             return subprocess.CompletedProcess(argv, 1, "", "no space")
         with self.assertRaises(ConformError):
             make_constant(src, self.root / "fixed", runner=broken)
-        self.assertEqual(list((self.root / "fixed").iterdir()), [])
+        self.assertEqual([p.read_text() for p in (self.root / "fixed").iterdir()], ["mine"])
 
     def test_sound_problems(self):
         film(self.dir / "a.mp4", tone="anullsrc", extra=("-t", "2"))
@@ -216,6 +250,14 @@ class WithoutTools(Folder):
                 return super().probe(path)
         self.assertIn("STILL_CHANGING", codes(check_folder(self.dir, prober=Growing(), decode=False, now=LATER).files[0]))
 
+    def test_a_slow_drive_is_not_damage(self):
+        (self.dir / "a.mp4").write_bytes(b"x" * 100)
+
+        class Slow(Described):
+            def probe(self, _path):
+                return {"status": "failed", "error": "ffprobe timed out after 120 s"}
+        self.assertEqual(codes(check_folder(self.dir, prober=Slow(), now=LATER).files[0]), {"NOT_CHECKED"})
+
     def test_nearest_rate(self):
         for average, want in ((29.98, "30000/1001"), (30.02, "30"), (59.9, "60000/1001"), (25.1, "25"), (13.7, "30"), (None, "30")):
             self.assertEqual(choose_rate(average), Fraction(want))
@@ -227,7 +269,7 @@ class Delivery(Folder):
     def check(self, place, about=ABOUT, **kw):
         f = self.dir / "a.mp4"
         f.write_bytes(b"\0\0\0\x10ftypisom\0\0\0\0" + b"\0\0\0\x08moov" + b"\0\0\0\x08mdat")
-        return check_delivery(f, place, about, prober=Described(**kw))
+        return check_delivery(f, place, about, prober=Described(**kw), played=Played(peak_db=-3.0))
 
     def test_fits_everywhere(self):
         for place in ("youtube", "shorts", "tiktok", "reels"):
@@ -236,7 +278,10 @@ class Delivery(Folder):
     def test_limits(self):
         for place, want, kw in (("shorts", "TOO_LONG", {"duration": "181"}), ("reels", "TOO_SHORT", {"duration": "2"}), ("tiktok", "FRAME_RATE", {"video": {"r_frame_rate": "120/1", "avg_frame_rate": "120/1"}}),
                                 ("reels", "BIT_RATE", {"video": {"bit_rate": "30000000"}}), ("shorts", "NOT_UPRIGHT", {"video": {"width": 1920, "height": 1080}}),
-                                ("reels", "SOUND_CODEC", {"audio": {"codec_name": "mp3"}}), ("reels", "SAMPLE_RATE", {"audio": {"sample_rate": "96000"}})):
+                                ("reels", "SOUND_CODEC", {"audio": {"codec_name": "mp3"}}), ("reels", "SAMPLE_RATE", {"audio": {"sample_rate": "96000"}}),
+                                ("reels", "PICTURE_SIZE", {"video": {"width": 2160, "height": 3840}}), ("reels", "CHANNELS", {"audio": {"channels": 6}}),
+                                ("reels", "PIXEL_FORMAT", {"video": {"pix_fmt": "yuv444p"}}), ("tiktok", "PICTURE_SIZE", {"video": {"width": 200, "height": 320}}),
+                                ("tiktok", "PICTURE_SIZE", {"video": {"width": 2320, "height": 4120}})):
             r = self.check(place, **kw)
             self.assertIn(want, codes(r))
             self.assertEqual(r.verdict, "refused", want)
@@ -252,6 +297,14 @@ class Delivery(Folder):
         self.assertIn("TEXT_TOO_LONG", codes(self.check("tiktok", {"text": "\U0001F344" * 1101})))        # two units each
         self.assertNotIn("TEXT_TOO_LONG", codes(self.check("reels", {"text": "\U0001F344" * 1101})))
         self.assertIn("CREDITS_MISSING", codes(self.check("youtube", {"title": "a", "text": "b", "credits": ["Photo: X, CC BY 4.0"]})))
+        self.assertIn("CREDITS_MISSING", codes(self.check("youtube", {"title": "a", "text": "Photo: X, C 4.0 B by", "credits": "Photo: X, CC BY 4.0"})))
+        self.assertEqual(codes(self.check("youtube", {"title": "a", "text": "Photo: X, CC BY 4.0", "credits": "Photo: X, CC BY 4.0"})), set())
+        self.assertIn("TOO_MANY_HASHTAGS", codes(self.check("reels", {"text": "#a" * 31})))
+        self.assertIn("TOO_MANY_NAMES", codes(self.check("reels", {"text": "@ana " * 21})))
+        self.assertNotIn("TOO_MANY_NAMES", codes(self.check("reels", {"text": "ana@example.com " * 21})))
+        for wrong in ({"title": 5}, {"title": "a", "text": ["x"]}, {"title": "a", "tags": [3]}, {"title": "a", "tags": "one"}):
+            with self.assertRaises(ValueError):
+                self.check("youtube", wrong)
         self.assertIn("TEXTS_NOT_CHECKED", codes(self.check("youtube", None)))
 
     def test_missing_file(self):

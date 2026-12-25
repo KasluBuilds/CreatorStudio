@@ -25,10 +25,10 @@ Exit codes: 0 usable, 1 something was refused or could not be checked, 2 wrong c
 - Files are only read. `make-constant` writes one new file into another folder, never beside the original and never over a file. The copy gets its name only after
   its rate, length, size and sound were compared with the original; a failed one is removed.
 - **Phones and screen recorders** usually record with a changing frame rate, and the pipeline refuses that, because cuts would drift. `make-constant` repeats or
-  leaves out single pictures so that every moment stays in place, and picks the usual rate nearest to the recording (30 when none is near). The picture is encoded again
-  (H.264, CRF 16). It runs only when asked; how such files are handled by default stays open (Q22). Catalogue the folder with the copies, not both.
+  leaves out single pictures so that every moment stays in place, copies every sound stream, and picks the usual rate nearest to the recording (30 when none is near). The picture is encoded again
+  (H.264, CRF 16). A recording that gives errors while it is read is refused, because the copy would hide the damage. It runs only when asked; how such files are handled by default stays open (Q22). Catalogue the folder with the copies, not both.
 - An HDR recording is named. `--sdr` turns it into an ordinary picture; a person must judge the colours.
-- `delivery` compares with limits read on official pages; every limit has its address and day in `platforms.py`. What YouTube only recommends is a remark, not a refusal.
+- `delivery` plays the file through and compares with limits read on official pages; every limit has its address and day in `platforms.py`. What YouTube only recommends is a remark, not a refusal.
   Without `--about` the texts count as not checked. Credits that a licence demands must be in the text word for word.
 
 ## Limits

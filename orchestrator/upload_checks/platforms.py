@@ -40,6 +40,11 @@ class Place:
     tags_max: Limit | None = None       # total letters of all tags
     hashtags_max: Limit | None = None
     caution_over_s: Limit | None = None
+    max_width: Limit | None = None
+    sides: Limit | None = None              # (least, most) pixels for width and height
+    max_channels: Limit | None = None
+    only_420: Limit | None = None           # colour stored as 4:2:0
+    mentions_max: Limit | None = None       # @names
 
 
 YOUTUBE = Place("youtube", "YouTube", _l(256_000_000_000, _YT_SIZE), _l(12 * 3600.0, _YT_SIZE), None,
@@ -52,8 +57,9 @@ SHORTS = Place("shorts", "YouTube Shorts", YOUTUBE.max_bytes, S.SHORTS.max_durat
 TIKTOK = Place("tiktok", "TikTok", _l(4_000_000_000, _TT), S.TIKTOK.max_duration_s, None, _l(("mp4", "mov", "webm"), _TT),
                _l(("h264", "hevc", "vp8", "vp9"), _TT), None, None, S.TIKTOK.frame_rate_range, None, True, None, None,
                _l(2200, _TT_POST, "counted in UTF-16 units"), "caption", None, None,
-               _l(180.0, _TT, "some accounts may post only up to 3 minutes"))
+               _l(180.0, _TT, "some accounts may post only up to 3 minutes"), sides=_l((360, 4096), _TT))
 REELS = Place("reels", "Instagram Reels", _l(300_000_000, _IG, "limit of the publishing API"), S.REELS.max_duration_s, S.REELS.min_duration_s,
               _l(("mp4", "mov"), _IG), _l(("h264", "hevc"), _IG), _l(("aac",), _IG), _l(48000, _IG), S.REELS.frame_rate_range,
-              _l(25_000_000, _IG), True, _l(True, _IG), None, _l(2200, _IG), "caption", None, _l(30, _IG))
+              _l(25_000_000, _IG), True, _l(True, _IG), None, _l(2200, _IG), "caption", None, _l(30, _IG),
+              max_width=_l(1920, _IG), max_channels=_l(2, _IG), only_420=_l(True, _IG), mentions_max=_l(20, _IG))
 PLATFORMS = {p.key: p for p in (YOUTUBE, SHORTS, TIKTOK, REELS)}

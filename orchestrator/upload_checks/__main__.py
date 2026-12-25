@@ -5,12 +5,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from fractions import Fraction
 
 from .conform import ConformError, make_constant
 from .delivery import check_delivery
-from .incoming import check_folder
+from .incoming import check_folder, play
 from .model import REFUSED, UNKNOWN
 from .platforms import PLATFORMS
 
@@ -53,7 +54,8 @@ def main(argv=None, out=None) -> int:
             about = json.loads(open(a.about, encoding="utf-8-sig").read()) if a.about else None
             if about is not None and not isinstance(about, dict):
                 raise ValueError("--about must hold a JSON object")
-            reports = [check_delivery(a.file, x, about) for x in a.places]
+            played = play(a.file) if os.path.isfile(a.file) else None
+            reports = [check_delivery(a.file, x, about, played=played) for x in a.places]
             if a.json:
                 say(json.dumps([r.to_dict() for r in reports], indent=2, ensure_ascii=False))
             for r in reports if not a.json else ():

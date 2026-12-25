@@ -5,9 +5,11 @@ Nothing here changes, moves or deletes a file. The rules for names, kinds and ff
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import time
 from collections import defaultdict
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
@@ -26,7 +28,7 @@ MAX_PATH = 240                      # Windows programs without long-path support
 SPACE_FACTOR = 2.0                  # analysis copies, review renders and exports together; a rough estimate
 RATES = (8000, 11025, 16000, 22050, 24000, 32000, 44100, 48000, 88200, 96000, 176400, 192000)
 HDR = {"smpte2084": "HDR10", "arib-std-b67": "HLG"}
-ERRORS_NAMED = 3
+_ERROR = re.compile(r"(?:\[[^\]]+ @ [0-9a-fA-Fx]+\] )*\[(?:error|fatal)\] (.*)")      # as written by -loglevel level+...
 
 
 def _name_problems(r: FileReport, path: str) -> None:
@@ -93,27 +95,46 @@ def _stream_problems(r: FileReport, info: dict) -> None:
             r.add("SOUND_AND_PICTURE_DIFFER", LOOK, f"sound {sound:.1f} s, picture {picture:.1f} s")
 
 
-def _decode(r: FileReport, path: str, runner, timeout: float) -> None:
-    """Read the whole file as a player would. A header can be intact while the pictures behind it are not."""
-    sound = ["-map", "0:a:0?", "-af", "volumedetect"] if "sample_rate" in r.facts else []
+def tool_errors(stderr: str | None, path) -> list[str]:
+    """What ffmpeg called an error, without the folder of the file."""
+    found = (_ERROR.match(x) for x in (stderr or "").splitlines())
+    return [m[1].replace(str(path), os.path.basename(path)).strip()[:160] for m in found if m]
+
+
+@dataclass(frozen=True)
+class Played:
+    """The whole file read as a player would. A header can be intact while the pictures behind it are not."""
+    failed: str | None = None           # why it could not be done
+    errors: tuple[str, ...] = ()
+    peak_db: float | None = None
+
+
+def play(path, *, runner=None, timeout: float = 3600) -> Played:
+    # fps_mode vfr: the times of the recording are kept; otherwise rounding them to a fixed rate is reported as an error
     try:
-        p = run_tool("ffmpeg", ["-hide_banner", "-nostdin", "-nostats", "-loglevel", "level+info", *SAFE_INPUT, "-i", path,
-                                "-map", "0:v:0?", *sound, "-f", "null", "-"], runner=runner, timeout=timeout)
+        p = run_tool("ffmpeg", ["-hide_banner", "-nostdin", "-nostats", "-loglevel", "level+info", *SAFE_INPUT, "-i", str(path),
+                                "-map", "0:v:0?", "-map", "0:a:0?", "-af", "volumedetect", "-fps_mode", "vfr", "-enc_time_base:v", "demux", "-f", "null", "-"],
+                     runner=runner, timeout=timeout)
     except ToolError as exc:
-        r.add("NOT_DECODED", UNKNOWN, f"the file could not be played through: {exc}")
+        return Played(failed=str(exc))
+    errors = tool_errors(p.stderr, path)
+    if p.returncode and not errors:
+        errors = [f"ffmpeg stopped with exit code {p.returncode}"]
+    peak = re.search(r"max_volume: (-?[\d.]+) dB", p.stderr or "")
+    return Played(errors=tuple(errors), peak_db=float(peak[1]) if peak else None)
+
+
+def add_played(r: FileReport, played: Played, has_sound: bool, advice: str) -> None:
+    if played.failed:
+        r.add("NOT_DECODED", UNKNOWN, f"the file could not be played through: {played.failed}")
         return
-    lines = (p.stderr or "").splitlines()
-    bad = [x.split("] ", 1)[-1].strip()[:160] for x in lines if "[error]" in x or "[fatal]" in x]
-    if p.returncode or bad:
-        named = "; ".join(dict.fromkeys(bad))[:400] or f"exit code {p.returncode}"
-        r.add("DAMAGED", REFUSED, f"{len(bad) or 1} error(s) while playing it through: {named}",
-              "copy it from the camera again; if the original is damaged too, use another take")
-    peak = next((x.rsplit("max_volume:", 1)[1].split()[0] for x in lines if "max_volume:" in x), None)
-    if sound and not p.returncode:
-        try:
-            level = float(peak)
-        except (TypeError, ValueError):
-            r.add("LEVEL_UNKNOWN", UNKNOWN, "the loudness of the sound could not be measured")
+    if played.errors:
+        r.add("DAMAGED", REFUSED, f"{len(played.errors)} error(s) while playing it through: {'; '.join(dict.fromkeys(played.errors))[:400]}", advice)
+    if has_sound:
+        level = played.peak_db
+        if level is None:
+            if not played.errors:
+                r.add("LEVEL_UNKNOWN", UNKNOWN, "the loudness of the sound could not be measured")
             return
         r.facts["peak_db"] = level
         if level < QUIET_DB:
@@ -146,6 +167,9 @@ def check_file(path, name: str, kind: str, prober: media.Prober, *, decode: bool
     if probe["status"] == "unavailable":
         r.add("NOT_CHECKED", UNKNOWN, "ffprobe is missing, so the content was not looked at", "install FFmpeg")
         return r
+    if probe["status"] != "ok" and "timed out" in probe["error"]:
+        r.add("NOT_CHECKED", UNKNOWN, "ffprobe took too long to describe the file", "check the drive, then try again")
+        return r
     if probe["status"] != "ok":
         r.add("DAMAGED", REFUSED, "not a readable media file: " + " ".join(probe["error"].replace(path, name).split())[:200],
               "copy it from the camera again; a recording that was cut off can sometimes be repaired by the camera itself")
@@ -159,7 +183,8 @@ def check_file(path, name: str, kind: str, prober: media.Prober, *, decode: bool
     r.facts |= _facts(info)
     _stream_problems(r, info)
     if decode:
-        _decode(r, path, runner, timeout)
+        add_played(r, play(path, runner=runner, timeout=timeout), "sample_rate" in r.facts,
+                   "copy it from the camera again; if the original is damaged too, use another take")
     if os.stat(path).st_size != st.st_size:
         r.add("STILL_CHANGING", REFUSED, "the file changed while it was checked", "wait until copying has finished, then check again")
     return r

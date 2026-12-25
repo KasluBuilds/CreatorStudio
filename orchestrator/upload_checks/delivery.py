@@ -10,6 +10,7 @@ from typing import Mapping
 
 from creator_state import media
 
+from .incoming import Played, add_played, play
 from .model import LOOK, REFUSED, UNKNOWN, FileReport
 from .platforms import PLATFORMS, Place
 
@@ -70,12 +71,21 @@ def _file(r: FileReport, path: Path, place: Place, info: dict) -> None:
             r.add("PICTURE_CODEC", _must(place.video_codecs), f"{v['codec']} instead of {' or '.join(place.video_codecs.value)}")
         if place.vertical and (v["display_width"] or 0) > (v["display_height"] or 0):
             r.add("NOT_UPRIGHT", REFUSED, f"{v['display_width']}x{v['display_height']} is a wide picture")
+        w, h = v["display_width"] or 0, v["display_height"] or 0
+        if not w or not h:
+            r.add("NO_PICTURE_SIZE", REFUSED, "the size of the picture is unknown")
+        elif place.max_width and w > place.max_width.value:
+            r.add("PICTURE_SIZE", REFUSED, f"{w}x{h}; {place.name} takes at most {place.max_width.value} pixels in width")
+        elif place.sides and not (place.sides.value[0] <= min(w, h) and max(w, h) <= place.sides.value[1]):
+            r.add("PICTURE_SIZE", REFUSED, f"{w}x{h}; {place.name} takes {place.sides.value[0]} to {place.sides.value[1]} pixels for each side")
         rate = v["frame_rate"]["fps_rational"]
         if rate is None:
             r.add("FRAME_RATE_UNKNOWN", UNKNOWN, "the frame rate is not constant or not stated")
         elif place.frame_rates and place.frame_rates.value and not place.frame_rates.value[0] <= Fraction(rate) <= place.frame_rates.value[1]:
             r.add("FRAME_RATE", REFUSED, f"{v['frame_rate']['fps']} pictures per second; {place.name} takes {place.frame_rates.value[0]} to {place.frame_rates.value[1]}")
-        if v["pix_fmt"] not in ("yuv420p", "yuvj420p"):
+        if place.only_420 and "420" not in (v["pix_fmt"] or "") and v["pix_fmt"] not in ("nv12", "p010le"):
+            r.add("PIXEL_FORMAT", REFUSED, f"{v['pix_fmt']}; {place.name} takes only 4:2:0 colour")
+        elif v["pix_fmt"] not in ("yuv420p", "yuvj420p"):
             r.add("PIXEL_FORMAT", LOOK, f"{v['pix_fmt']}: some players show only yuv420p")
         if place.max_bit_rate:
             speed = v["bit_rate"] or (f["bytes"] * 8 / length if length else None)
@@ -89,6 +99,8 @@ def _file(r: FileReport, path: Path, place: Place, info: dict) -> None:
         f |= {"audio_codec": a["codec"], "sample_rate": a["sample_rate"]}
         if place.audio_codecs and a["codec"] not in place.audio_codecs.value:
             r.add("SOUND_CODEC", _must(place.audio_codecs), f"{a['codec']} instead of {' or '.join(place.audio_codecs.value)}")
+        if place.max_channels and (a["channels"] or 0) > place.max_channels.value:
+            r.add("CHANNELS", REFUSED, f"{a['channels']} sound channels; {place.name} takes at most {place.max_channels.value}")
         if place.max_audio_rate and (a["sample_rate"] or 0) > place.max_audio_rate.value:
             r.add("SAMPLE_RATE", _must(place.max_audio_rate), f"{a['sample_rate']} Hz; the limit is {place.max_audio_rate.value} Hz")
     if place.fast_start and f["container"] in ("mp4", "mov") and not moov_first(path):
@@ -112,16 +124,36 @@ def _texts(r: FileReport, place: Place, about: Mapping) -> None:
         size = sum(len(t) + 2 * (" " in t) for t in tags) + len(tags) - 1      # a tag with a space counts with its quotation marks
         if size > place.tags_max.value:
             r.add("TAGS_TOO_LONG", REFUSED, f"the tags have {size} letters together; the limit is {place.tags_max.value}")
-    count = len(re.findall(r"(?<!\w)#\w+", text or ""))
+    count = sum(x.count("#") for x in re.findall(r"(?<!\w)(?:#\w+)+", text or ""))        # "#a#b" are two
     if place.hashtags_max and count > place.hashtags_max.value:
         r.add("TOO_MANY_HASHTAGS", REFUSED, f"{count} hashtags; the limit is {place.hashtags_max.value}")
+    names = len(re.findall(r"(?<![\w.])@\w", text or ""))
+    if place.mentions_max and names > place.mentions_max.value:
+        r.add("TOO_MANY_NAMES", REFUSED, f"{names} names with @; the limit is {place.mentions_max.value}")
     missing = [c for c in about.get("credits") or [] if c.strip() and c.strip() not in (text or "")]
     if missing:
         r.add("CREDITS_MISSING", REFUSED, f"{len(missing)} credit line(s) that the licences demand are not in the {place.text_name}: {missing[0][:120]}")
 
 
-def check_delivery(file, platform: str, about: Mapping | None = None, *, prober: media.Prober | None = None) -> FileReport:
-    """`about`: {"title", "text", "tags", "credits"}; None = the texts are not written yet, which is said."""
+def _about(about: Mapping) -> dict:
+    """The texts in the expected types. One credit line may be given as plain text."""
+    out = dict(about)
+    if isinstance(out.get("credits"), str):
+        out["credits"] = [out["credits"]]
+    for k in ("title", "text"):
+        if not isinstance(out.get(k), (str, type(None))):
+            raise ValueError(f"{k} must be text")
+    for k in ("tags", "credits"):
+        if out.get(k) is not None and not (isinstance(out[k], (list, tuple)) and all(isinstance(x, str) for x in out[k])):
+            raise ValueError(f"{k} must be a list of texts")
+    return out
+
+
+def check_delivery(file, platform: str, about: Mapping | None = None, *, prober: media.Prober | None = None, played: Played | None = None,
+                   runner=None) -> FileReport:
+    """`about`: {"title", "text", "tags", "credits"}; None = the texts are not written yet, which is said. The file is played through once;
+    give `played` (from `play`) when it is checked for several places."""
+    about = None if about is None else _about(about)
     place, path = PLATFORMS[platform], Path(file)
     r = FileReport(path.name, "video", {"platform": platform})
     try:
@@ -135,7 +167,9 @@ def check_delivery(file, platform: str, about: Mapping | None = None, *, prober:
     elif p["status"] != "ok":
         r.add("DAMAGED", REFUSED, "not a readable video file")
     else:
-        _file(r, path, place, media.parse_ffprobe(p["data"], "video"))
+        info = media.parse_ffprobe(p["data"], "video")
+        _file(r, path, place, info)
+        add_played(r, played or play(path, runner=runner), bool(info["audio"]), "render it again")
     if about is None:
         r.add("TEXTS_NOT_CHECKED", LOOK, "title and description were not given, so they were not checked")
     else:
