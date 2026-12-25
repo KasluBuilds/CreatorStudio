@@ -186,7 +186,24 @@ class Matrix(unittest.TestCase):
     def test_changing_frame_rate_is_a_question(self):
         clip(self.footage / "a.mp4", rate="30", extra=("-vf", "setpts='if(lt(N,180),N/30,6+(N-180)/24)/TB'", "-fps_mode", "vfr", "-t", "12"))
         code, text = self.cli("start", str(self.footage), "--project", "m")
+        self.assertEqual((code, "FOOTAGE_REFUSED" in text, "make-constant" in text), (2, True, True), text)
+        self.assertFalse((self.root / "Projects" / "m").exists())           # nothing was catalogued
+        code, text = self.cli("start", str(self.footage), "--project", "m", "--anyway")
         self.assertEqual((code, "VARIABLE_FRAME_RATE" in text), (2, True), text)
+
+    def test_a_main_recording_that_breaks_off_is_refused_before_anything_is_made(self):
+        good = clip(self.footage / "a.mp4", extra=("-movflags", "+faststart"))
+        data = good.read_bytes()
+        good.write_bytes(data[:len(data) // 2])                              # the header is whole, the pictures are not
+        before = good.read_bytes()
+        code, text = self.cli("start", str(self.footage), "--project", "m", "--no-run")
+        self.assertEqual((code, "DAMAGED" in text or "refused: a.mp4" in text), (2, True), text)
+        self.assertFalse((self.root / "Projects" / "m").exists())
+        self.assertEqual(good.read_bytes(), before)
+        code, text = self.cli("start", str(self.footage), "--project", "m", "--no-run", "--anyway")
+        self.assertEqual(code, 0, text)
+        kept = json.loads((self.root / "Projects/m/analysis/footage_check.json").read_text(encoding="utf-8"))
+        self.assertEqual(kept["files"][0]["verdict"], "refused")
 
     # -------------------------------------------------------------------------------------------------------------- a crash
     def test_a_killed_run_goes_on_and_delivers_once(self):

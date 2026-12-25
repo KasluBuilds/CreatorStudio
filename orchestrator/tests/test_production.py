@@ -247,6 +247,39 @@ class HardeningTests(RunnerCase):
         self.assertEqual([report._took(x) for x in (None, 12.2, 150.0)], ["", ", 12 s", ", 2 min"])
 
 
+class PeopleTests(RunnerCase):
+    """Framing of the shorts from faces: optional, and never a reason to stop."""
+    INV = {"sources": [{"source_id": "s1", "path": "a.mp4", "has_video": True, "width": 1920, "height": 1080}]}
+    ROW = {"start_s": 1.0, "end_s": 3.0, "x": 0.8, "width": 0.2, "estimated": True}
+
+    def ask(self, *, model="model.onnx", detector=None, faces=None):
+        r = lambda a, b: mock.Mock(source_id="s1", start_s=a, end_s=b)
+        brief = mock.Mock(short_concepts=[mock.Mock(ranges=[r(1.0, 3.0)]), mock.Mock(ranges=[r(5.0, 6.0)])])
+        ctx = Context(self.project, ProductionConfig(people_model=model), Services(face_detector=detector), "short_form")
+        moved = {"start_s": 0.0, "end_s": 1.0, "x": 0.3, "width": 0.1, "estimated": True}
+        with mock.patch("subject_detection.subject_hints", side_effect=faces) as seen, mock.patch("short_form.motion.subject_hints", return_value=[moved]) as motion:
+            hints = stages._subject_hints(ctx, brief, self.INV)
+        self.assertTrue(all(x["x"] in (0.8, 0.3) for x in hints["s1"]))
+        return [x["x"] for x in hints["s1"]], seen.call_count, motion.call_count, ctx.notes, ctx.read_json(stages.FRAMING)["ranges_answered_by"]
+
+    def test_faces_first_and_movement_where_there_is_none(self):
+        got = self.ask(detector=lambda f: "d", faces=lambda path, a, b, **kw: [self.ROW] if a == 1.0 else [])
+        self.assertEqual(got, ([0.8, 0.3], 2, 1, [], {"faces": 1, "movement": 1, "none": 0}))
+
+    def test_no_model_set_means_movement_and_no_remark(self):
+        self.assertEqual(self.ask(model=None), ([0.3, 0.3], 0, 2, [], {"faces": 0, "movement": 2, "none": 0}))
+
+    def test_a_missing_model_file_is_said_and_does_not_stop(self):
+        xs, seen, _, notes, _ = self.ask(model=str(self.root / "nowhere.onnx"))
+        self.assertEqual((xs, seen, len(notes)), ([0.3, 0.3], 0, 1))
+        self.assertIn("nowhere.onnx cannot be read", notes[0])
+
+    def test_a_detector_that_breaks_is_said_once_and_not_asked_again(self):
+        xs, seen, _, notes, _ = self.ask(detector=lambda f: "d", faces=RuntimeError("bad model"))
+        self.assertEqual((xs, seen, len(notes)), ([0.3, 0.3], 1, 1))
+        self.assertIn("bad model", notes[0])
+
+
 class SpeakerTests(unittest.TestCase):
     def test_a_line_that_is_partly_somebody_elses_is_nobodys(self):
         from speaker_attribution import AttributionStore, Identity

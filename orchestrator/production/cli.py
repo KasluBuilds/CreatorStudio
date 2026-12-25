@@ -1,6 +1,7 @@
 """Command line for producing a video.
 
-    python -B -m production start <footage folder> [--title T] [--set key=value ...]   catalogue footage, write settings, run
+    python -B -m production start <footage folder> [--title T] [--set key=value ...]   check and catalogue footage, write settings, run
+          --quick: read only the headers instead of playing every recording through    --anyway: go on with a main recording that the check refuses
     python -B -m production run <slug> [--until STAGE]                                 continue where the project stopped
     python -B -m production set <slug> key=value ...                                   change production.json
     python -B -m production attribute <slug> --all --by human:<name>                   state that the creator is speaking
@@ -15,7 +16,7 @@ import json
 import sys
 from pathlib import Path
 
-from creator_state import ingest, schema
+from creator_state import ingest, schema, util
 from creator_state.project import Project, StateError
 from media_analysis import pipeline as analysis
 
@@ -26,6 +27,7 @@ from .runner import RunResult, run
 
 STUDIO = Path(__file__).resolve().parents[2]
 WHO = {"creator": "the creator", "other": "somebody else"}
+FOOTAGE_CHECK = "analysis/footage_check.json"
 EXIT = {"completed": 0, "stopped": 0, "needs_input": 2, "failed": 1}
 
 
@@ -105,6 +107,31 @@ def _print(res: RunResult, project: Project, out) -> int:
     return EXIT[res.status]
 
 
+def check_footage(folder: str, quick: bool, cfg: ProductionConfig, out):
+    """(report, may go on). Damage is found here, before hours of work, and not in the finished video. Only a recording that would carry
+    the story stops the start; a broken file beside it is named and stays unused."""
+    from upload_checks import check_folder
+    try:
+        report = check_folder(folder, decode=not quick)
+    except NotADirectoryError as exc:
+        raise ConfigError(str(exc)) from exc
+    for name, p in _found(report):
+        print(f"  {p.level}: {name}{p.message}" + (f"\n    {p.what_to_do}" if p.what_to_do else ""), file=out)
+    named = {n.replace("\\", "/") for n in cfg.dialogue_sources}
+
+    def carries(f) -> bool:
+        place = f.name.replace("\\", "/")
+        if named:
+            return place in named or place.rsplit("/", 1)[-1] in named
+        return f.kind == "video" and (f.verdict == "unknown" or "width" in f.facts and "sample_rate" in f.facts)
+    main = [f for f in report.files if carries(f)]
+    return report, bool(main) and all(f.verdict != "refused" for f in main)
+
+
+def _found(report) -> list:
+    return [("", p) for p in report.problems] + [(f"{f.name}: ", p) for f in report.files for p in f.problems]
+
+
 def parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="production", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--root", default=str(STUDIO), help=argparse.SUPPRESS)
@@ -114,6 +141,8 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--project")
     p.add_argument("--title")
     p.add_argument("--set", nargs="*", default=[], metavar="KEY=VALUE")
+    p.add_argument("--quick", action="store_true", help="check only the headers of the recordings")
+    p.add_argument("--anyway", action="store_true", help="go on although the check refuses a main recording")
     p.add_argument("--no-run", action="store_true", help="catalogue and configure only")
     p = sub.add_parser("run")
     p.add_argument("slug")
@@ -142,9 +171,16 @@ def main(argv=None, out=None, services=None) -> int:
     try:
         if a.cmd == "start":
             cfg = _settings(a.set, ProductionConfig())      # refuse a bad setting before anything is created
+            checked, usable = check_footage(a.folder, a.quick, cfg, out)
+            if not usable and not a.anyway:
+                print("needs input [FOOTAGE_REFUSED]\n  nothing was catalogued\n  next: correct the files named above, or add --anyway to go on with them", file=out)
+                return 2
             info = ingest.ingest(root, a.folder, project_slug=a.project, title=a.title)
             project = Project(info["project_dir"])
             save(project.dir, cfg)
+            util.atomic_write_text(project.dir / FOOTAGE_CHECK, util.pretty_json(checked.to_dict()))
+            for name, p in _found(checked):
+                project.log.event("production.warning", f"footage check, {p.level}: {name}{p.message}", "WARN", stage="ingest")
             print(f"project {info['project']}: {info['items']} file(s) catalogued", file=out)
             return 0 if a.no_run else _print(run(project, services=services), project, out)
         project = Project(root / "Projects" / a.slug)
