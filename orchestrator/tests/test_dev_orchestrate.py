@@ -869,6 +869,37 @@ class _DriverCases(unittest.TestCase):
         self.assertEqual(set(self.launcher.models), {"sim/strong"})
         self.assertEqual(len(self.launcher.models), 3)
 
+    def test_a_provider_that_is_away_or_answers_rubbish_is_left_and_used_again_once_it_works(self):
+        for text, kind in (("API Error: Unable to connect to API (ECONNREFUSED)", "unavailable"),
+                           ("API returned an empty or malformed response (HTTP 200)", "invalid_answer")):
+            with self.subTest(kind):
+                two = [task(1, ["alpha/"], "alpha_mod", priority=2), task(2, ["beta/"], "beta_mod", priority=1)]
+
+                def play(cwd, run, model):
+                    if model == "sim/route-a" and cwd.name == "t-cyc-001":       # down during the first task only
+                        return 1, err_log(text)
+                    write(cwd, path=("alpha" if cwd.name == "t-cyc-001" else "beta") + "/mod.py")
+                    return 0, OK_LOG
+                self.make(play, tasks=two, limits=(1, 1))
+                self.assertEqual(self.run_to("DONE")["route"]["model"], "sim/route-b")
+                self.assertEqual(self.kinds(), [(kind, "retry"), (kind, "retry"), (kind, "fallback")])
+                self.assertEqual(self.run_to("CHECK", "TEST", tid="T-CYC-002")["route"]["model"], "sim/route-a")
+                self.assertEqual(self.launcher.models, ["sim/route-a"] * 3 + ["sim/route-b", "sim/route-a"])
+
+    def test_without_an_eligible_route_nothing_starts_until_there_is_one(self):
+        self.make(routes=[("sim/rev", "groq", 3, ["review"])])
+        for _ in range(3):
+            self.orch.step()
+        doc = self.box.document()
+        self.assertEqual((doc["tasks"], self.launcher.models), ({}, []))
+        self.assertIn("route", " ".join(doc["queue"][0]["reasons"]))
+        p = self.box.state / "verified_routes.json"
+        reg = json.loads(p.read_text())
+        reg["routes"].append({"model": "sim/new", "provider": "gemini", "evidence": "x", "cost_zero": True, "roles": ["implementation"], "capability": 2})
+        p.write_text(json.dumps(reg))
+        self.box.clock.offset += orchestrate.SELECT_EVERY_S + 1
+        self.assertEqual(self.run_to("DONE")["route"]["model"], "sim/new")
+
     def test_a_review_by_the_author_or_for_another_diff_is_never_accepted(self):
         for change in ({"reviewer": "SIM/route-a"}, {"diff": "0" * 16}, {"reviewer": ""}, {"verdict": "LGTM"}):
             with self.subTest(change):
@@ -1003,6 +1034,13 @@ class ClassifyTests(unittest.TestCase):
                 (("rate_limited", 30), self.kind(F, err_log("API Error: 429 {'retry-after': '30'}"), **bad)),
                 (("rate_limited", None), self.kind(F, "", "HTTP 429", **bad)),
                 (("unavailable", None), self.kind(F, err_log("API Error: 503"), **bad)),
+                (("unavailable", None), self.kind(F, err_log("API Error: Connection error."), **bad)),
+                (("unavailable", None), self.kind(F, err_log("API Error: Request timed out."), **bad)),
+                (("unavailable", None), self.kind(F, err_log('API Error: 502 {"error":"bad gateway"}'), **bad)),
+                (("invalid_answer", None), self.kind(F, err_log("API returned an empty or malformed response (HTTP 200)"), **bad)),
+                (("invalid_answer", None), self.kind(F, err_log("API Error: invalid JSON in the response"), **bad)),
+                (("worker_error", None), self.kind(F, err_log("my script got connection refused on port 5000"), **bad)),
+                (("worker_error", None), self.kind(F, err_log("API Error: 400 invalid request"), **bad)),
                 (("context_exhausted", None), self.kind(F, err_log("Prompt is too long"), **bad)),
                 (("timeout", None), self.kind(F, "", failures=["timeout"])),
                 (("launch_error", None), self.kind(F, "", failures=["launch_error:OSError"])),
