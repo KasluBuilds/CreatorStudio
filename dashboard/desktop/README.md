@@ -68,6 +68,16 @@ The **Orbit** tab shows one snapshot JSON written by `python -m dev_supervisor.s
 - **Data-quality badge** on every value: Live, Cached, Stale (its own timestamp is older than the stale threshold), Estimated (label INFERRED) or Unavailable (with the reason). Account usage that is REPORTED or INFERRED stays Unavailable and its number is never shown.
 - Status: implemented and unit-tested with synthetic fixtures (`tests/orbit.test.js`); NOT TESTED in a running Electron window.
 
+## Productions: what every video job is doing
+
+The **Productions** tab shows the file that `python -B -m jobs snapshot --out <file> --watch 10` writes (run in `orchestrator/`; see `orchestrator/jobs/README.md`). Choose it with **Choose jobs file...** (remembered in the app's own folder) or start the app with `--jobs=<file>`. The app only reads this file. It never opens a project.
+
+- The list shows status, finished stages and the current stage of every job. A job opens with its next commands, questions, stages with times, files, quality control, costs, warnings, history and last log lines.
+- **Live / Cached / Stale** follows the age of the file. A job that was running when an old file was written is shown as "Was running 5 min ago", not as running.
+- No file, a missing file, an unreadable file and a file of another kind are each said plainly, without any job.
+- Progress counts stages, not time. Estimate and charge are shown as two figures; unknown costs are named.
+- Status: implemented, tested with made-up data and with snapshots of temporary projects, also in the running window (`--selftest --jobs=<file>` opens every job in both themes); NOT TESTED with a real production.
+
 ## Appearance: Light, Dark or System
 
 The **Light / Dark / System** switch in the header changes only the colours. It does not touch any data, progress figure, synchronization, agent tab, filming-gate behaviour or notification.
@@ -116,7 +126,7 @@ from the repository is only ever shown as text, and links open only this project
 cd dashboard\desktop
 npm ci                          # electron + electron-builder (dev only)
 node node_modules\electron\install.js   # if npm skipped Electron's download
-npm test                        # 79 unit tests, Node only, no network
+npm test                        # unit tests, Node only, no network
 npm start                       # run the app
 npm run dist                    # builds dist\CreatorStudio-Dashboard-<version>-portable.exe
 ```

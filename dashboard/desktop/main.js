@@ -6,6 +6,7 @@ const { isAllowedLink } = require('./src/links');
 const theme = require('./src/theme');
 const orbit = require('./src/orbit');
 const orbitFile = require('./src/orbit-file');
+const jobs = require('./src/jobs');
 
 const args = process.argv.slice(1);
 const flag = (n) => args.includes(n);
@@ -19,11 +20,12 @@ let win = null;
 let controller = null;
 let timer = null;
 let themeMode = theme.DEFAULT_MODE;
+let jobsPath = null;                   // the snapshot of the Productions tab, written by orchestrator/jobs (read-only): chosen by the user or --jobs=<file>
 let orbitPath = null;                  // the snapshot file Orbit reads (read-only): chosen by the user or --orbit=<file>
 
 /** The state sent to the page: the controller's state plus the appearance choice (presentation only). */
 function withTheme(state) {
-  return { ...state, theme: themeMode, resolvedTheme: nativeTheme.shouldUseDarkColors ? 'dark' : 'light', orbit: orbit.fromLoad(orbitFile.load(orbitPath)) };
+  return { ...state, theme: themeMode, resolvedTheme: nativeTheme.shouldUseDarkColors ? 'dark' : 'light', orbit: orbit.fromLoad(orbitFile.load(orbitPath)), jobs: jobs.fromLoad(orbitFile.load(jobsPath, orbitFile.JOBS_MAX_BYTES)) };
 }
 
 function send(state) {
@@ -64,6 +66,7 @@ async function start() {
   controller.init();
   themeMode = theme.load(app.getPath('userData'));
   orbitPath = opt('--orbit') ? path.resolve(opt('--orbit')) : orbitFile.loadSetting(app.getPath('userData'));
+  jobsPath = opt('--jobs') ? path.resolve(opt('--jobs')) : orbitFile.loadSetting(app.getPath('userData'), orbitFile.JOBS_SETTING_FILE);
   theme.apply(nativeTheme, themeMode);               // before the window exists, so the first paint is already themed
   nativeTheme.on('updated', () => send(controller.getState()));     // Windows switched light/dark while in System mode
 
@@ -84,6 +87,13 @@ async function start() {
     send(controller.getState());
     return withTheme(controller.getState());
   });
+  ipcMain.handle('jobs:reload', () => { send(controller.getState()); return withTheme(controller.getState()); });
+  ipcMain.handle('jobs:select', async () => {
+    const r = await dialog.showOpenDialog(win, { title: 'Choose the jobs snapshot file', properties: ['openFile'], filters: [{ name: 'Jobs snapshot (JSON)', extensions: ['json'] }] });
+    if (!r.canceled && r.filePaths[0]) { jobsPath = r.filePaths[0]; orbitFile.saveSetting(app.getPath('userData'), jobsPath, orbitFile.JOBS_SETTING_FILE); }
+    send(controller.getState());
+    return withTheme(controller.getState());
+  });
   ipcMain.handle('link:open', async (_e, url) => { if (isAllowedLink(url)) { await shell.openExternal(url); return true; } return false; });
 
   createWindow();
@@ -91,7 +101,7 @@ async function start() {
     const first = controller.refresh();            // refresh on open; the saved snapshot (if any) is already on screen
     if (SELFTEST) {
       const { runSelftest } = require('./src/selftest');
-      first.then(() => runSelftest({ app, win, controller, opts: { out: opt('--out'), offline: flag('--offline'), expectTheme: opt('--expect-theme'), leaveTheme: flag('--leave-theme') } }))
+      first.then(() => runSelftest({ app, win, controller, opts: { jobs: () => withTheme(controller.getState()).jobs, out: opt('--out'), offline: flag('--offline'), expectTheme: opt('--expect-theme'), leaveTheme: flag('--leave-theme') } }))
         .catch((err) => { console.error('selftest crashed:', err); app.exit(2); });
     }
   });
