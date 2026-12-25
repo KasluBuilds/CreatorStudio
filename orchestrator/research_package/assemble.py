@@ -112,7 +112,8 @@ def _choose_key(claims: list[dict], questions: Sequence[str], topic: str, source
     """Sets `key_for`: the questions a quote is most likely to help with. Counting words, not understanding.
 
     A question that asks for a temperature, a time, a share or a pH needs a quote that states one. Then words shared with the
-    question, then with the topic, then the kind of source; a site that is already there steps back. Disputed quotes always stay."""
+    question, then with the topic, a stated amount and the kind of source; a sentence that only cites another work, and a site
+    that is already there, step back. Disputed quotes always stay."""
     about = stems(topic)
     for c in claims:
         c["key_for"], c["not_mentioned"] = [], []
@@ -130,7 +131,8 @@ def _choose_key(claims: list[dict], questions: Sequence[str], topic: str, source
                 c["not_mentioned"] = [w for w in rest if stems(w) and not stems(w) & (stems(c["text"]) | about)]
             if not wanted or wanted & {a.what for a in amounts(c["text"], c["language"])}:
                 words, title = stems(c["text"]), stems(sources[c["source"]]["title"])
-                left.append((2 * len(words & (stems(q) - about)) + len(words & about) + len(title & about) + (c["kind"] in (PRIMARY, ACADEMIC)), c))
+                left.append((2 * len(words & (stems(q) - about)) + min(1, len(words & about)) + min(2, len(title & about)) + (c["kind"] in (PRIMARY, ACADEMIC))
+                             + any(a.what != "year" for a in amounts(c["text"], c["language"])) - 2 * bool(_CITES.search(c["text"])), c))
         while left and len(taken) < KEY_PER_QUESTION:
             best = max(left, key=lambda x: x[0] - 2 * sum(site(t["url"]) == site(x[1]["url"]) for t in taken))
             left.remove(best)
@@ -139,6 +141,7 @@ def _choose_key(claims: list[dict], questions: Sequence[str], topic: str, source
     claims.sort(key=lambda c: (not c["key_for"], c["questions"][0]))
 
 
+_CITES = re.compile(r"\bet al\b|\([^()]*\b(?:19|20)\d\d[a-z]?\)")
 _ASKED = re.compile(rf"(?<!\w)(?:{'|'.join(ASKED.values())})(?!\w)", re.I)
 
 
@@ -224,7 +227,11 @@ def _unknowns(topic: Mapping, report: Mapping, claims: Sequence[Mapping], source
         key = [c for c in mine if f"q{i}" in c["key_for"]]
         if not key:
             out.append(analysis(f"Quotes touch it, but none states what is asked ({', '.join(sorted(asked_amounts(q)))}): {q}", code="NOT_STATED", question=f"q{i}"))
-        elif len({site(c["url"]) for c in key}) == 1:
+            continue
+        if all(c["not_mentioned"] for c in key):
+            out.append(analysis(f"A quote states a {' or '.join(sorted(asked_amounts(q)))}, but none mentions: {', '.join(key[0]['not_mentioned'])}. It is probably no answer to: {q}",
+                                code="PERHAPS_NO_ANSWER", question=f"q{i}"))
+        if len({site(c["url"]) for c in key}) == 1:
             out.append(analysis(f"Only one site speaks about: {q}", code="ONE_VOICE", question=f"q{i}"))
     news = topic.get("state") in ("breaking", "temporary_spike", "emerging")
     for s in sources:

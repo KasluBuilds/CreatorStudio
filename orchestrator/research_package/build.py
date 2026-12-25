@@ -109,7 +109,12 @@ def _to_open(topic: Mapping, report: Mapping, questions: Sequence[str]) -> list[
         host = parts.path.split("/")[1] if parts.hostname == "doi.org" else site(x["url"])          # the number before the slash is the publisher's
         turns.append((2 * seen.get(host, 0) - len(wanted & stems(x["title"])), x))
         seen[host] = seen.get(host, 0) + 1
-    return own[:OWN_FIRST] + [x for _, x in sorted(turns, key=lambda t: t[0])] + own[OWN_FIRST:]
+    turns = [x for _, x in sorted(turns, key=lambda t: t[0])]
+    best = {}                                            # the best of every index goes first, so that no kind of source is missing
+    for x in turns:
+        best.setdefault((x.get("providers") or [""])[0], x)
+    best = list(best.values())
+    return own[:OWN_FIRST] + best + [x for x in turns if x not in best] + own[OWN_FIRST:]
 
 
 def _finish(p: dict, reading: Mapping, folder: Path) -> dict:

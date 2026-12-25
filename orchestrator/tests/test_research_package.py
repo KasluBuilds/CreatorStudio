@@ -179,6 +179,7 @@ class BuildTests(Case):
         p = self.make()
         mine = [t for t in p["talking_points"] if t["question"] in (SUBSTRATE, HEAT)]
         self.assertEqual([t["question"] for t in mine], [SUBSTRATE, HEAT])
+        self.assertEqual([x["rule"] for x in p["talking_points"][0]["cover"]], ["conflict", "chapters"])
         self.assertTrue(all(t["evidence"] and t["only_you"] and t["cover"] for t in mine))
         texts = [x["text"] for t in p["talking_points"] for x in t["cover"]] + [x for t in p["talking_points"] for x in t["only_you"]]
         self.assertFalse([x for x in texts if reads_like_a_line(x)])
@@ -251,6 +252,8 @@ class SourceTests(Case):
         self.assertIn("NOT_STATED", {x.get("code") for x in p["unknowns"]})
         heat = next(t for t in p["talking_points"] if t["question"] == HEAT)
         self.assertEqual((heat["evidence"], heat["cover"][0]["rule"]), ([], "cover_none"))
+        p = self.make({A: html(STRAW, "The temperature of the straw may rise to about 30 °C in the bags.", "Fruiting comes some weeks later than this.")}, folder=self.dir.with_name("second"))
+        self.assertIn("PERHAPS_NO_ANSWER", {x.get("code") for x in p["unknowns"]})
         self.assertEqual(asked_amounts("Koliko dugo traje inkubacija?"), {"time"})
         self.assertEqual(asked_amounts("Koja je temperatura potrebna?"), {"temperature"})
         self.assertEqual(asked_amounts(SUBSTRATE), set())
@@ -275,6 +278,8 @@ class SourceTests(Case):
                                                     ("https://doi.org/10.2/y", "Cultivation of oyster mushroom on substrates"))]
         order = [x["url"][-1] for x in _to_open({"title": "oyster mushroom cultivation", "items": []}, {"sources": found}, [SUBSTRATE])]
         self.assertEqual(order, ["y", "1", "x", "2"])
+        found = [{**x, "providers": ["wikipedia-en" if "wiki" in x["url"] else "crossref"]} for x in [*found, {"url": "https://doi.org/10.3/z", "title": "Oyster mushroom cultivation"}]]
+        self.assertEqual([x["url"][-1] for x in _to_open({"title": "oyster mushroom cultivation", "items": []}, {"sources": found}, [SUBSTRATE])], ["y", "1", "z", "x", "2"])
 
     def test_a_page_that_was_changed_lately_is_not_old(self):
         page = html(STRAW, date="2005-01-01").replace(b"</head>", b"<meta property='article:modified_time' content='2026-11-01'></head>")
