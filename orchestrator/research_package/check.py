@@ -57,6 +57,8 @@ def _check(p: Mapping, folder: Path, add) -> None:
             add("PAGE_CHANGED", s["id"], page_problem(path))
         elif page["final_url"] != s["url"] or page["text_sha256"] != s["text_sha256"]:
             add("PAGE_CHANGED", s["id"], "the stored page is not the one this package was made from")
+        elif s["retrieved_on"] != page["retrieved_on"] or page["published"] and s["published"] != page["published"]:
+            add("SOURCE_DIFFERS", s["id"], "its dates are not those of the stored page")
     for c in p["claims"]:
         where = str(c.get("id"))
         if where in claims:

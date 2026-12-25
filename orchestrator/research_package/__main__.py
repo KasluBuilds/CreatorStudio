@@ -31,8 +31,10 @@ def main(argv=None) -> int:
     try:
         if a.command == "build":
             made = build(load_choice(a.choice), a.out, also=a.also, forms=a.form, language=a.language)
-            print(f"{len(made['claims'])} quote(s) from {len({x['source'] for x in made['claims']})} source(s), {len(made['conflicts'])} conflict(s), "
-                  f"{sum(x.get('code') in ('UNANSWERED', 'NOT_STATED', 'PERHAPS_NO_ANSWER') for x in made['unknowns'])} open question(s): {Path(a.out) / 'package.md'}")
+            print(f"{len(made['claims'])} quote(s) from {len({x['source'] for x in made['claims']})} source(s), "
+                  f"{len(made['conflicts'])} conflict(s), "
+                  f"{sum(x.get('code') in ('UNANSWERED', 'NOT_STATED', 'PERHAPS_NO_ANSWER') for x in made['unknowns'])} open question(s): "
+                  f"{Path(a.out) / 'package.md'}")
             return 0 if made["claims"] else 1
         if a.command == "paraphrase":
             add_paraphrase(a.folder, a.claim, a.text, a.by)
