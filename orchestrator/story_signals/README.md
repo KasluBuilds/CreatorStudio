@@ -1,7 +1,7 @@
 # story_signals
 
 Reads the transcript of a recording and says which lines may matter, why, and what belongs together. Status: **implemented, unit-tested on
-made-up transcripts; NOT TESTED on a real recording; not yet called by `production`.** Python standard library only, no network, no model.
+made-up transcripts; NOT TESTED on a real recording; called by `production` in the creative plan.** Python standard library only, no network, no model.
 
 **It understands nothing.** It matches Croatian and English word lists, counts words and compares times. It cannot tell whether something is
 funny, true or well said. It finds candidates, so that a person confirms marks instead of starting from an empty file.
