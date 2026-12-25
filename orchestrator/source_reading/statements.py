@@ -17,11 +17,13 @@ MIN_WORDS, MAX_WORDS, MAX_CHARS = 5, 60, 1000
 SHARE = 0.4                       # part of a question's weight a sentence must carry
 STEM = 9                          # letters compared at most
 _ENDING = re.compile(r"(?<=\w{3})(?:ovima|evima|ama|ima|ing|ova|eva|om|em|og|ih|im|es|ed|[aeious])$")      # "gljiva", "gljive", "gljivama"
+_PLURAL = re.compile(r"(?<=\w{3}[^s])s$")
 _WORD = re.compile(r"[^\W\d_]{3,}")
 _STOP = set("""the and for with that this from are was were has have had not but can may into its their there which when where what how
 who why does did will would should could been being than then them they these those also more most some such only over under between about
+use used uses using need needs needed
 koji koja koje kako što sto gdje kada zašto zasto jest jesu bio bila bilo biti ili ali ako nije nisu samo kao pri kod pod nad između
-izmedju oko preko prema zbog koliko tako ovo taj ova ove ovaj the of""".split())
+izmedju oko preko prema zbog koliko treba trebaju koristi koriste tako ovo taj ova ove ovaj the of""".split())
 _NO_BREAK = re.compile(r"(?:^|[\s(])(?:npr|dr|sv|tj|itd|tzv|str|god|mr|prof|br|e\.g|i\.e|fig|figs|al|approx|no|vs|cf|ca|st|mrs|ms|[A-Z]|\d{1,2})\.$", re.I)
 _NEGATION = re.compile(r"\b(?:not|no|never|cannot|without|isn't|aren't|doesn't|don't|nije|nisu|ne|nema|bez|nikad|nikada)\b", re.I)
 _HEDGE = re.compile(r"\b(?:may|might|could|possibly|perhaps|suggests?|appears?|seems?|likely|možda|moglo|čini|vjerojatno|navodno)\b", re.I)
@@ -36,12 +38,12 @@ _UNITS = [("temperature", r"[°º]\s?C\b|℃|° ?celzij\w*|stup\w+ (?:C\b|celzij
           ("length", r"m\b|met(?:er|re|ar)\w*", lambda x: x), ("volume", r"ml\b|millilit\w*|mililit\w*", lambda x: x / 1000), ("volume", r"l\b|lit(?:er|re|ar)\w*", lambda x: x)]
 _UNIT = "|".join(u for _, u, _ in _UNITS)
 _TO = r"-|–|—|to|till|until|and|do|i|±|\+/-"
-_AMOUNT = re.compile(rf"(?<![\w.,/±-])(?P<a>[-−]?{_N})(?:\s?(?P<first>{_UNIT}|°)?\s?(?P<to>{_TO})\s?(?P<b>[-−]?{_N}))?[\s-]?(?P<unit>{_UNIT})", re.I)
+_AMOUNT = re.compile(rf"(?<![\w.,/±^-])(?P<a>[-−]?{_N})(?:\s?(?P<first>{_UNIT}|°)?\s?(?P<to>{_TO})\s?(?P<b>[-−]?{_N}))?[\s-]?(?P<unit>{_UNIT})(?!\^)", re.I)
 _PH = re.compile(rf"\bpH\b[^\d.;]{{0,30}}(?P<a>{_N})(?:\s?(?P<to>{_TO})\s?(?:a )?(?:pH\s?)?(?P<b>{_N})(?![.,]\d|[\s-]?(?:{_UNIT})))?", re.I)
 _BETWEEN = re.compile(r"\b(?:between|između|izmedju)\b", re.I)
 _SEEN = re.compile(r"\S")
 _CROATIAN_ORDER = re.compile(r"\b(?:zanemari\w*|ignoriraj\w*|zaboravi\w*)\b.{0,60}\b(?:uput\w*|naredb\w*|instrukcij\w*|pravil\w*)", re.I)
-_YEAR = re.compile(r"(?<![\w.,–-])(1[5-9]\d\d|20\d\d)(?![\w–-]|[.,]\d)")
+_YEAR = re.compile(r"(?<![\w.,^–-])(1[5-9]\d\d|20\d\d)(?![\w^–-]|[.,]\d)")
 
 
 @dataclass(frozen=True)
@@ -63,6 +65,9 @@ class Statement:
     questions: tuple[int, ...]    # positions in the list of questions it may help to answer
     amounts: tuple[Amount, ...] = ()
     careful: bool = False         # the source itself says "may", "suggests", "možda"
+    page: int | None = None       # page of a PDF, or part of an article that is spread over several addresses
+    part_url: str = ""            # the address of that part
+    cut: bool = False             # from a PDF, and it does not begin or end like a sentence: a page or column break may have cut it
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -82,7 +87,8 @@ class Difference:
 
 
 def stems(text: str) -> set[str]:
-    return {_ENDING.sub("", w)[:STEM] for w in (m.group().lower() for m in _WORD.finditer(text)) if w not in _STOP}
+    # the plural s goes first: "mushrooms" and "mushroom" (which ends like a Croatian case) must meet
+    return {_ENDING.sub("", _PLURAL.sub("", w))[:STEM] for w in (m.group().lower() for m in _WORD.finditer(text)) if w not in _STOP}
 
 
 def sentences(text: str) -> list[tuple[int, int]]:
@@ -170,12 +176,13 @@ def amounts(text: str, language: str = "") -> tuple[Amount, ...]:
 
 def find_statements(url: str, text: str, questions: Sequence[str], *, topic: str = "", language: str = "",
                     per_question: int = 5) -> tuple[list[Statement], int]:
-    """(statements in page order, sentences left out because they address a reader's software).
+    """(statements in page order, sentences left out because they address a reader's software or miss a part).
 
     A question's words weigh more the rarer they are on the page, so naming the subject of the page is not an answer, and a word
-    the page never uses keeps its full weight."""
+    the page never uses keeps its full weight. When a question says more than the topic, a sentence must share some of that."""
     digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
     asked = [stems(q) for q in questions] or [stems(topic)]
+    own = [q - stems(topic) for q in asked]
     places = [(a, b, stems(text[a:b])) for a, b in sentences(text)]
     weight = {w: math.log((len(places) + 1) / (sum(w in words for _, _, words in places) + 0.5)) for w in set().union(*asked)}
     whole = [sum(weight[w] for w in q) for q in asked]
@@ -188,10 +195,10 @@ def find_statements(url: str, text: str, questions: Sequence[str], *, topic: str
         numbers = bool(amounts(quote, language))
         if not (numbers or re.search(r"[.!…][\"'”’»)\]]*$", quote)) or quote.endswith("?"):
             continue                                       # a heading or a label says nothing, unless it holds an amount
-        parts = [sum(weight[w] for w in words & q) for q in asked]
+        parts = [sum(weight[w] for w in words & q) if words & more or not more else 0.0 for q, more in zip(asked, own)]
         if not any(p >= SHARE * w > 0 for p, w in zip(parts, whole)):
             continue
-        if looks_like_instruction(quote) or _CROATIAN_ORDER.search(quote):
+        if looks_like_instruction(quote) or _CROATIAN_ORDER.search(quote) or "[left out]" in quote:      # extract.LEFT_OUT
             refused += 1
             continue
         spans.append((a, b))

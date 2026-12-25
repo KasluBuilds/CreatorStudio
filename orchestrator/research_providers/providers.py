@@ -13,13 +13,13 @@ import re
 import unicodedata
 import xml.etree.ElementTree as ET
 from typing import Any, Optional
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlsplit
 
 from research.discovery import DiscoveryRequest, TopicCandidate
 from research.models import SourceType, TopicKind
 from research.providers import RawHit, SearchQuery
 from research.safety import PLACEHOLDER, sanitize_text
-from research.sources import make_source, normalize_doi, parse_partial_date, stable_source_id
+from research.sources import make_source, normalize_doi, parse_partial_date, stable_source_id, url_problems
 
 from .client import Client, FetchError
 
@@ -149,10 +149,17 @@ def _xml(body: bytes) -> ET.Element:
 class _ApiProvider:
     name = ""
     accept = "application/json"
+    channel = "index"                          # what kind of list it searches: index, reference, news, community, web
+    hosts: frozenset[str] = frozenset()        # to be added to the client's allowlist; empty for the default providers
 
     def __init__(self, client: Client) -> None:
         self._client = client
         self.facts: dict[str, dict] = {}       # hit url -> {"doi", "last_edited", "retracted", "cached_on"}
+        self.problem = ""                      # set by `_parse`: an answer that is usable but not whole
+
+    def _sent(self, words: list[str]) -> list[str]:
+        """The words this service is really asked for."""
+        return words
 
     def _url(self, words: list[str], rows: int) -> str:
         raise NotImplementedError
@@ -163,8 +170,9 @@ class _ApiProvider:
     def search(self, query: SearchQuery) -> list[RawHit]:
         entry = {"provider": self.name, "words": "", "status": "failed", "hits": 0, "from_cache": False}
         self._client.searches.append(entry)
-        words = query_words(query.text)
+        words = self._sent(query_words(query.text))
         entry["words"] = " ".join(words)
+        self.problem = ""
         rows = max(1, min(query.max_results, MAX_ROWS))
         got = self._client.fetch(self._url(words, rows), self._parse, accept=self.accept)
         pairs = got.value[:rows]
@@ -172,13 +180,17 @@ class _ApiProvider:
             # The catalog keeps the first record of a source, so its facts stay; a retraction seen in any answer counts.
             known = self.facts.setdefault(hit.url, {"doi": normalize_doi(hit.doi), "cached_on": got.cached_on, **extra})
             known["retracted"] = bool(known.get("retracted") or extra.get("retracted"))
-        entry.update(status="ok", hits=len(pairs), from_cache=got.cached_on is not None)
+            by = {"provider": self.name, "channel": self.channel, "words": entry["words"]}
+            if by not in known.setdefault("found_by", []):
+                known["found_by"].append(by)
+        entry.update(status="ok", hits=len(pairs), from_cache=got.cached_on is not None, problem=self.problem)
         return [hit for hit, _ in pairs]
 
 
 class WikipediaProvider(_ApiProvider):
     """MediaWiki search on one language edition. A wiki page has no publication date; the API gives the last edit,
     which is recorded as exactly that and not as `published`."""
+    channel = "reference"
 
     def __init__(self, client: Client, language: str) -> None:
         if language not in WIKI_LANGUAGES:
@@ -329,6 +341,101 @@ class ArxivProvider(_ApiProvider):
                                snippet=(e.findtext(f"{_ATOM}summary") or "").strip(),
                                version_of_doi=article, work_id="" if article or not m else f"arxiv:{m[1]}"), {}))
         return out
+
+
+_GDELT_LANGUAGES = {"English": "en", "Croatian": "hr", "German": "de"}
+
+
+class GdeltNewsProvider(_ApiProvider):
+    """News articles from the GDELT DOC 2.0 list (the last three months). GDELT states when it saw an article, not when
+    it was published, so the day goes to `seen_on` and `published` stays unknown."""
+    name, channel, hosts = "gdelt-news", "news", frozenset({"api.gdeltproject.org"})
+
+    def _sent(self, words: list[str]) -> list[str]:
+        words = [w for w in words if len(w) > 2]                                   # it refuses shorter words
+        if not words:
+            raise QueryRejected("QUERY_EMPTY", "GDELT needs a word of at least three letters")
+        return words
+
+    def _url(self, words: list[str], rows: int) -> str:
+        words = [w if w.isalnum() else f'"{w}"' for w in words]
+        return "https://api.gdeltproject.org/api/v2/doc/doc?" + urlencode({
+            "query": " ".join(words), "mode": "ArtList", "format": "json", "maxrecords": rows, "sort": "HybridRel"})
+
+    def _parse(self, body: bytes) -> list[tuple[RawHit, dict]]:
+        out = []
+        for item in map(_dict, _records(gdelt_json(body).get("articles", []))):     # {} is its answer for "nothing"
+            seen = re.match(r"(\d{4})(\d\d)(\d\d)T", _str(item.get("seendate")))
+            out.append((RawHit(_str(item.get("url")), _plain(item.get("title")), publisher=_str(item.get("domain")),
+                               language=_GDELT_LANGUAGES.get(_str(item.get("language")), "")),
+                        {"seen_on": _date("-".join(seen.groups())) if seen else None}))
+        return out
+
+
+def gdelt_json(body: bytes) -> dict:
+    """GDELT answers in plain text, with status 200, when it refuses a query or is asked too often."""
+    if not body.lstrip().startswith((b"{", b"[")):
+        if b"limit requests" in body[:300]:
+            raise FetchError("RATE_LIMITED", "GDELT asks for fewer requests; try again later")
+        raise FetchError("API_ERROR", "GDELT refused the query")
+    return _json(body)
+
+
+class HackerNewsProvider(_ApiProvider):
+    """Discussions on Hacker News (Algolia index). The hit is the discussion, which is a lead and never evidence; the page
+    it is about is recorded as `links_to`."""
+    name, channel, hosts = "hackernews", "community", frozenset({"hn.algolia.com"})
+
+    def _url(self, words: list[str], rows: int) -> str:
+        return "https://hn.algolia.com/api/v1/search?" + urlencode({"query": " ".join(words), "tags": "story", "hitsPerPage": rows})
+
+    def _parse(self, body: bytes) -> list[tuple[RawHit, dict]]:
+        out = []
+        for item in map(_dict, _records(_json(body).get("hits"))):
+            number, link = _str(item.get("objectID")), _str(item.get("url"))
+            out.append((RawHit(f"https://news.ycombinator.com/item?id={number}" if number.isascii() and number.isdigit() else "",
+                               _plain(item.get("title")), publisher="Hacker News", authors=[a for a in [_str(item.get("author"))] if a],
+                               published=_date(_str(item.get("created_at"))[:10]), declared_type=SourceType.SOCIAL_COMMUNITY),
+                        {"links_to": "" if not link or url_problems(link) else link}))
+        return out
+
+
+class SearxngProvider(_ApiProvider):
+    """General web search through a SearXNG instance that the user runs or may use. There is no default address. The
+    instance must allow the JSON format (many public ones refuse it)."""
+    name, channel = "searxng", "web"
+
+    def __init__(self, client: Client, address: str) -> None:
+        self._base = searxng_address(address)
+        super().__init__(client)
+
+    def _url(self, words: list[str], rows: int) -> str:
+        return f"{self._base}/search?" + urlencode({"q": " ".join(words), "format": "json"})
+
+    def _parse(self, body: bytes) -> list[tuple[RawHit, dict]]:
+        data = _json(body)
+        rows = _records(data.get("results"))
+        silent = len(_list(data.get("unresponsive_engines")))
+        if silent and not rows:
+            raise FetchError("UNAVAILABLE", "no result, and at least one search engine did not answer the instance")
+        self.problem = f"{silent} search engine(s) did not answer the instance; there may be more results" if silent else ""
+        return [(RawHit(_str(x.get("url")), _plain(x.get("title")), snippet=_plain(x.get("content")),
+                        published=_date(_str(x.get("publishedDate"))[:10])), {}) for x in map(_dict, rows)]
+
+
+def searxng_address(address: str) -> str:
+    """The address without a slash at the end. ValueError when it is not a plain https address."""
+    try:
+        p = urlsplit(address.strip())
+        plain = p.scheme == "https" and p.hostname and p.port in (None, 443) and p.username is None and p.password is None
+    except (ValueError, AttributeError):
+        plain = False
+    if not plain or p.query or p.fragment:
+        raise ValueError("the SearXNG address must look like https://search.example.org")
+    return address.strip().rstrip("/")
+
+
+EXTRA_PROVIDERS = {"news": GdeltNewsProvider, "community": HackerNewsProvider}
 
 
 def default_providers(client: Client, languages: tuple[str, ...] = WIKI_LANGUAGES) -> list[_ApiProvider]:
