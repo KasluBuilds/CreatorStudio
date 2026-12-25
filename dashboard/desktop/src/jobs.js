@@ -14,7 +14,7 @@ const own = (table, key) => (typeof key === 'string' && Object.hasOwn(table, key
 
 const isObj = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
 const objects = (x) => (Array.isArray(x) ? x.filter(isObj) : []);
-const str = (v, max = 2000) => { const t = typeof v === 'string' ? v : (typeof v === 'number' ? String(v) : ''); return t.length > max ? `${t.slice(0, max - 1)}…` : t; };
+const str = (v, max = 2000) => { const t = typeof v === 'string' ? v : (Number.isFinite(v) ? String(v) : ''); return t.length > max ? `${t.slice(0, max - 1)}…` : t; };
 const texts = (x) => (Array.isArray(x) ? x.map((v) => str(v)).filter(Boolean) : []);
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
 
