@@ -6,6 +6,7 @@ import datetime as dt
 import importlib.util
 import json
 import re
+import unicodedata
 from collections import Counter
 from typing import Any, Callable, Mapping
 from urllib.parse import quote, urlencode
@@ -17,6 +18,7 @@ from .signals import BEFORE_DAYS, RECENT_DAYS, Point, Signal, change
 
 EDITIONS = ("en", "hr")
 NEWS_HOST, STORIES_HOST = "api.gdeltproject.org", "hn.algolia.com"
+_SAID = re.compile(r"\w+(?:[-'’.]\w+)*[+#]*")            # a word as `query_words` sees it, with the signs it drops: "C++" is not "c"
 
 
 def _own_client():
@@ -65,6 +67,8 @@ def _number(value: Any) -> int:
 
 def _day(value: Any) -> str:
     try:
+        if not isinstance(value, str):
+            raise TypeError
         return dt.date(int(value[:4]), int(value[4:6]), int(value[6:8])).isoformat()
     except (ValueError, TypeError):
         raise FetchError("BAD_RESPONSE", "a day in the answer is not a date") from None
@@ -102,6 +106,15 @@ def _article(body: bytes) -> str:
 
 
 # ------------------------------------------------------------------ signals
+def _all_words(text: str, shortest: int = 1) -> list[str]:
+    """The words to search. FetchError when one of `text` could not be sent: without it another subject would be counted."""
+    sent = [w for w in query_words(text) if len(w) >= shortest]
+    left_out = [w for w in dict.fromkeys(_SAID.findall(unicodedata.normalize("NFC", text).lower())) if w not in sent]
+    if left_out:
+        raise FetchError("WORDS_LEFT_OUT", f"this search cannot take {', '.join(left_out)}, and without that it would count another subject; give other words for it (--words)")
+    return sent
+
+
 def _signal(base: Signal, measure: Callable[[], tuple[str, list[Point], Any]], newest: dt.date) -> Signal:
     """`base` with its numbers, or with the reason why there are none. `measure` gives (subject, numbers, answer)."""
     try:
@@ -132,12 +145,11 @@ def _gdelt(client, words: str, today: dt.date) -> Signal:
     first = last - dt.timedelta(RECENT_DAYS + BEFORE_DAYS)
 
     def measure():
-        said = [w if w.isalnum() else f'"{w}"' for w in query_words(words) if len(w) > 2]        # it refuses shorter words
-        if not said:
-            raise FetchError("API_ERROR", "GDELT needs a word of at least three letters")
+        sent = _all_words(words, 3)                            # it refuses shorter words
+        said = [w if w.isalnum() else f'"{w}"' for w in sent]
         got = client.fetch(f"https://{NEWS_HOST}/api/v2/doc/doc?" + urlencode({"query": " ".join(said), "mode": "TimelineVolRaw", "format": "json", "startdatetime": f"{first:%Y%m%d}000000",
                                                                                "enddatetime": f"{last:%Y%m%d}235959"}), _news, accept="application/json")
-        return words, [p for p in got.value if str(first) <= p.day <= str(last)], got
+        return " ".join(sent), [p for p in got.value if str(first) <= p.day <= str(last)], got
     return _signal(Signal("news", words, "news articles on the web that contain all these words, out of all that GDELT watched that day; attention of editors, not of viewers",
                           "GDELT Project", "articles per day"), measure, last)
 
@@ -152,14 +164,18 @@ def _stories(client, words: str, today: dt.date) -> Signal:
         hits = _rows(d.get("hits"))
         if _number(d.get("nbHits")) > len(hits):
             raise FetchError("TOO_MANY", "more stories than one answer holds; the days cannot be counted")
-        count = Counter(dt.datetime.fromtimestamp(_number(x.get("created_at_i")), dt.timezone.utc).date() for x in hits)
+        times = [_number(x.get("created_at_i")) for x in hits]
+        if not all(start <= t < end for t in times):
+            raise FetchError("BAD_RESPONSE", "a story is not from the days that were asked for")
+        count = Counter(dt.datetime.fromtimestamp(t, dt.timezone.utc).date() for t in times)
         return [Point(str(d), count[d]) for d in (first + dt.timedelta(i) for i in range(RECENT_DAYS + BEFORE_DAYS))]
 
     def measure():
+        sent = " ".join(_all_words(words))
         got = client.fetch(f"https://{STORIES_HOST}/api/v1/search_by_date?" + urlencode({
-            "query": " ".join(query_words(words)), "tags": "story", "restrictSearchableAttributes": "title", "typoTolerance": "false", "hitsPerPage": 1000,
+            "query": sent, "tags": "story", "restrictSearchableAttributes": "title", "typoTolerance": "false", "hitsPerPage": 1000,
             "attributesToRetrieve": "created_at_i", "attributesToHighlight": "", "numericFilters": f"created_at_i>={start},created_at_i<{end}"}), parse, accept="application/json")
-        return words, got.value, got
+        return sent, got.value, got
     return _signal(Signal("hackernews", words, "stories posted on Hacker News with all these words in the title; one technical community", "Hacker News (Algolia index)", "stories per day"), measure, last)
 
 

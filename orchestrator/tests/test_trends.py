@@ -129,6 +129,19 @@ class ChangeTests(unittest.TestCase):
         points = [Point(p.day, p.count, 2000 if i < 7 else 1000) for i, p in enumerate(days(200, 100))]
         self.assertEqual(self.state(points), STEADY)
 
+    def test_a_day_without_watching_is_a_day_without_a_number(self):
+        """Review of pull request 302, B1: an outage was reported as -85.7 % and as +250 %."""
+        def out(gone, total=0, count=0):
+            return [Point(p.day, count, total) if i in gone else p for i, p in enumerate(days(100, 100, out_of=10000))]
+        for name, points in {"recent": out(range(1, 7)), "newest": out(range(6)), "before": out(range(15, 35)), "all": out(range(35)), "no totals": out(range(1, 7), None, 100)}.items():
+            with self.subTest(name):
+                got = change(points, NEWEST)
+                self.assertEqual((got["state"], got.get("change"), bool(got["reason"])), (TOO_LITTLE, None, True))
+        for total in (0, None):                                  # one such day does not turn shares into plain counts
+            points = [Point(p.day, p.count * 2, 20000) if i < 7 and p.out_of else p for i, p in enumerate(out([3], total, 100))]
+            got = change(points, NEWEST)
+            self.assertEqual((got["state"], got["change"], got["recent_total"]), (STEADY, 0.0, 1200))
+
 
 class LookTests(Case):
     def test_every_number_says_what_it_is(self):
@@ -164,6 +177,7 @@ class LookTests(Case):
         broken = {"network": OSError("x"), "none": Response(404), "html": ok(b"<html>"), "list": ok([]), "shape": ok({"items": [3], "timeline": [3], "hits": 3}),
                   "count": ok({"items": [{"timestamp": "2026122400", "views": -1}], "timeline": [{"data": [{"date": "20261224T0", "value": True}]}], "hits": [{"created_at_i": "x"}], "nbHits": 1}),
                   "day": ok({"items": [{"timestamp": "2026139900", "views": 1}], "timeline": [{"data": [{"date": None, "value": 1}]}], "hits": [], "nbHits": None}),
+                  "far": ok({"items": [{"timestamp": {}, "views": 1}], "timeline": [{"data": [{"date": {}, "value": 1}]}], "hits": [{"created_at_i": 10 ** 14}], "nbHits": 1}),
                   "twice": ok({"items": [{"timestamp": "2026122400", "views": 1}] * 2, "timeline": [{"data": [{"date": "20261224T0", "value": 1}] * 2}], "hits": [], "nbHits": 7})}
         for name, answer in broken.items():
             for key, source in (("per-article/en", "wikipedia-en"), ("gdeltproject", "news"), ("algolia", "hackernews")):
@@ -180,7 +194,22 @@ class LookTests(Case):
         got = self.look({"gdeltproject": [Response(429), news(40, 40)]})
         self.assertEqual(got["news"].state, STEADY)
         self.assertGreaterEqual(self.now[0], 5.0)
-        self.assertIn("three letters", self.look(words="AI")["news"].reason)
+
+    def test_what_is_named_is_what_was_searched(self):
+        """Review of pull request 302, B2: "AI video" was measured as "video"."""
+        got = self.look(topic="AI Video")
+        self.assertRegex(got["news"].reason, "WORDS_LEFT_OUT.* take ai, ")
+        self.assertEqual((got["news"].state, got["hackernews"].state, got["hackernews"].subject), (UNAVAILABLE, STEADY, "ai video"))
+        self.assertFalse(any("gdelt" in u for u, _ in self.fake.calls))
+        for words, left_out in (("how to grow mushrooms", "how, to"), ("C++ tutorial", r"c\+\+"), ("one two three four five six seven eight nine ten eleven twelve thirteen", "thirteen")):
+            got = self.look(words=words)
+            for source in ("news", "hackernews"):
+                self.assertEqual(got[source].state, UNAVAILABLE)
+                self.assertRegex(got[source].reason, f"take {left_out}, and")
+        self.assertFalse(any("gdelt" in u or "algolia" in u for u, _ in self.fake.calls))
+        got = self.look(words="Oyster-Mushroom, straw 2.50!")
+        self.assertEqual([got[x].subject for x in ("news", "hackernews")], ["oyster-mushroom straw 2.50"] * 2)
+        self.assertEqual([parse_qs(urlsplit(u).query)["query"] for u, _ in self.fake.calls if "gdelt" in u or "algolia" in u], [['"oyster-mushroom" straw "2.50"'], ["oyster-mushroom straw 2.50"]])
 
     def test_more_stories_than_an_answer_holds_are_not_counted(self):
         self.assertIn("TOO_MANY", self.look({"algolia": ok({"hits": [{"created_at_i": 1}], "nbHits": 5000})})["hackernews"].reason)
@@ -235,6 +264,12 @@ class BriefTests(Case):
         for part in ("rising", "+100%", "The creator decides", "Rule:", "oyster"):
             self.assertIn(part, text)
 
+    def test_a_change_without_a_direction_is_explained(self):
+        points = [Point(p.day, 900 if i == 20 else p.count) for i, p in enumerate(days(10, 10))]
+        s = Signal("news", "oyster", "c", "d", "u", **change(points, NEWEST))
+        reason = build_brief("oyster", [s], interests=["oyster"], today=TODAY)["suggestion"]["reasons"][-1]
+        self.assertRegex(reason, r"steady \(-\d+%\); a few unusual days")
+
     def test_no_interests_no_fit(self):
         for interests in ((), [" "], ""):
             s = self.brief(interests)["suggestion"]
@@ -274,6 +309,7 @@ class CliTests(Case):
     def test_exit_codes(self):
         self.assertEqual(self.run_cli("look", "x y", answers={"": OSError()})[0], 1)
         self.assertEqual(self.run_cli("top", answers={"": OSError()})[0], 1)
+        self.assertEqual(self.run_cli("look", "oyster mushroom", answers={"gdelt": ok({}), "": OSError()})[0], 1)        # it found nothing, the others failed
         self.assertEqual(self.run_cli("look", "x", "--article", "Bukovača")[0], 2)
 
 

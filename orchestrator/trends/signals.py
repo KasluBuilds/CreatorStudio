@@ -49,7 +49,10 @@ class Signal:
 
 def change(points: Sequence[Point], newest: dt.date) -> dict:
     """The fields of a Signal that follow from its numbers. The recent week ends on the newest day that has a number; when that
-    is more than five days before `newest`, the numbers are too old to speak of now."""
+    is more than five days before `newest`, the numbers are too old to speak of now. A day on which nothing was watched, or whose
+    total is missing while other days have one, is a day without a number: its count says nothing."""
+    whole = any(p.out_of is not None for p in points)
+    points = [p for p in points if p.out_of or not whole]
     if not points:
         return {"state": TOO_LITTLE, "reason": "no day has a number"}
     by_day = {dt.date.fromisoformat(p.day): p for p in points}
@@ -66,7 +69,6 @@ def change(points: Sequence[Point], newest: dt.date) -> dict:
     if len(recent) < MIN_RECENT_DAYS or len(before) < MIN_BEFORE_DAYS:
         return {**out, "state": TOO_LITTLE, "reason": f"numbers for only {len(recent)} of {RECENT_DAYS} and {len(before)} of {BEFORE_DAYS} days"}
     # With a total per day the share counts, else the count per day: then a day more or less of watching is no trend.
-    whole = all(p.out_of for p in (*recent, *before))
     size, size_before = (sum(p.out_of if whole else 1 for p in part) for part in (recent, before))
     expected = then * size / size_before                       # what the recent days would count if nothing had changed
     if now + then < MIN_TOTAL:

@@ -32,7 +32,7 @@ def build_brief(topic: str, signals: Sequence[Signal], *, interests: Sequence[st
     found = fit([topic, *(s.subject for s in signals if s.state != UNAVAILABLE)], interests)
     known = [s for s in signals if s.state in (RISING, STEADY, FALLING)]
     reasons = [f"shares the word(s) {', '.join(x['shared_words'])} with the interest \"{x['interest']}\"" for x in found]
-    reasons += [f"{s.source}: {_SAYS[s.state]}{_percent(s)}" for s in known] if found else []
+    reasons += [f"{s.source}: {_SAYS[s.state]}{_percent(s)}" + (f"; {s.reason}" if s.reason else "") for s in known] if found else []
     if not interests:
         text = "No interests were given, so nothing is said about whether the topic fits."
     elif not found:

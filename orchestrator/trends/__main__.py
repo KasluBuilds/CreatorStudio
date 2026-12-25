@@ -8,7 +8,6 @@ import sys
 from pathlib import Path
 
 from .brief import build_brief, fit, to_markdown
-from .signals import UNAVAILABLE
 from .sources import EDITIONS, FetchError, daily_top, look, open_client
 
 
@@ -35,9 +34,10 @@ def main(argv=None, transport=None) -> int:
             if not all("=" in x for x in args.article):
                 raise ValueError("--article is written EDITION=NAME, for example hr=Bukovača")
             data = build_brief(args.topic, look(args.topic, articles=dict(x.split("=", 1) for x in args.article), words=args.words, client=client), interests=args.interest)
-            text, good = to_markdown(data), any(s["state"] != UNAVAILABLE for s in data["measured"])
+            text, good = to_markdown(data), any(p["out_of"] != 0 for s in data["measured"] for p in s["series"])
         else:
-            data, good = daily_top(args.edition, client=client, limit=args.limit), True
+            data = daily_top(args.edition, client=client, limit=args.limit)
+            good = bool(data["articles"])
             for x in data["articles"]:
                 x["shares_words_with"] = [f["interest"] for f in fit([x["title"]], args.interest)]
             text = "\n".join([f"{data['counted']}, {data['day']}, counted by {data['counted_by']}", *(

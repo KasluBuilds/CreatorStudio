@@ -19,7 +19,7 @@ python -B -m trends look "<topic>" [--article hr=NAME] [--words "english words"]
 python -B -m trends top [--edition hr] [--interest I ...] [--limit N] [--cache-dir DIR] [--out new.json]
 ```
 
-Exit codes: 0 at least one signal has numbers (they may be too few), 1 none has, 2 bad input. `--out` never overwrites. `top` lists the most viewed
+Exit codes: 0 at least one signal has numbers (they may be too few, and a counted 0 is a number), 1 none has, 2 bad input. `--out` never overwrites. `top` lists the most viewed
 Wikipedia articles of the newest day, for finding topics; one day says nothing about a direction.
 
 | Signal | What is counted | Not to be read as |
@@ -36,6 +36,9 @@ Every signal carries what was counted, by whom, the unit, both periods, the day 
 - **Direction**: the last 7 days with numbers against the 28 before. Rising from +25 %, falling from -20 %, and the median day must have moved as far,
   so one unusual day is no trend. `too_little` when both periods together count fewer than 50, when more than 1 of the 7 or 4 of the 28 days have no number, when the newest number is over 5
   days old, or when chance alone could explain the difference. The thresholds are PROPOSED.
+- **News are compared as shares.** A day on which GDELT watched nothing, or gives no total while other days have one, is a day without a number, never a 0.
+- **Words**: news and Hacker News are asked for exactly the words named as the subject. When one cannot be sent (GDELT takes none under three letters, small
+  words like "how" and "the" are removed, "C++" would become "c", at most 12 words), the signal is `unavailable` and names it, because the rest would be another subject. Give other words with `--words`.
 - Signals are never added up into one score.
 - **The article is not guessed**: the name must be an article or lead to one. Otherwise the signal is `unavailable` and names what the search
   offers. For a topic in Croatian give the English name with `--article en=...` and `--words`.
