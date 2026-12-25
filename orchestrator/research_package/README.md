@@ -19,7 +19,7 @@ The same `build` command continues a run that stopped: the search, every opened 
 A page that failed, and `robots.txt`, are asked for again. Network rules and limits are those of `research_providers` (25 requests, 180 s) and
 `source_reading` (40 requests, 180 s, at most 12 sources).
 
-`choice.json` is `topic_radar.choice/1`: the topic, `angle`, `audience`, 1 to 12 `questions`, `chosen_by` (`human:<name>`, anything else is refused) and
+`choice.json` is `topic_radar.choice/1`: the topic, `angle`, `audience`, 1 to 12 `questions`, `chosen_by` (`human:<name>`; names of known programs are refused, but whether the person is real cannot be checked) and
 optionally `central_idea`. The program invents no question and no angle.
 
 ## What it makes
@@ -48,14 +48,18 @@ Every line has a type: **quotation** (words of a stored page, with address, date
 - **Differences** are all shown with both sides. Only a `close` one (half of the words shared) becomes a dispute in the outline and a direction for the story.
 - **Suggestions** come from a fixed list in Croatian and English. `check` refuses one with a number or a name that neither a quote nor the person's words contain.
 - **Risks** (health, food and foraging, chemicals, safety, law, money, private people) are found by lists of words. No hit is no clearance.
-  "Try the stated value yourself" is not suggested for a question or quote with such a word (health, food, chemicals, safety).
+  The program never suggests trying a quoted value: it cannot tell a harmless one from a dose, a poison or a pressure.
+- **Dates** carry their name: "changed" when a later change is stated, else "published". An encyclopaedia states the day an article was created; without a change it says "created".
+- **Authors** come from the page or the index. A name that only the properties of a PDF give is not taken over, but noted. `sources.txt` names no authors.
 - **Old**: last dated or changed more than five years ago, or 30 days for a topic in the news. The day to renew follows from the state of the topic. Both are rules, not measurements.
 
 ## What `check` finds
 
 `PAGE_CHANGED`, `QUOTE_NOT_FOUND`, `CLAIM_WITHOUT_SOURCE`, `SOURCE_NOT_READ`, `SOURCE_DIFFERS`, `CLAIM_NOT_QUOTED`, `CONFLICT_INCOMPLETE`, `SOURCE_UPGRADED`, `TYPE_MISSING`,
-`SUGGESTION_WITHOUT_BASIS`, `SUGGESTION_UNSUPPORTED`, `WRITES_DIALOGUE`, `PARAPHRASE_BY_NOBODY`, `PACKAGE_CHANGED`, `PACKAGE_DAMAGED`, `OUTLINE_UNREADABLE` and the errors of
-`outline`. No problem means "consistent with the stored pages", not "true". If a page, its checksum and the package are all changed to match, that is not noticed.
+`SUGGESTION_WITHOUT_BASIS`, `SUGGESTION_UNSUPPORTED`, `WRITES_DIALOGUE`, `PARAPHRASE_BY_NOBODY`, `PARAPHRASES_DAMAGED`,
+`CONFIDENCE_DIFFERS`, `FILES_UNREADABLE`, `PACKAGE_CHANGED`, `PACKAGE_DAMAGED`, `OUTLINE_UNREADABLE` and the errors of
+`outline`. No problem means "consistent with the stored pages", not "true". Titles, authors, dates and confidence are made again from the stored files and compared, so a
+package made by an earlier version of the rules can differ. If the stored files and the package are all changed to match, that is not noticed.
 
 ## Observed
 
@@ -69,6 +73,8 @@ the same stored search and pages (new pages were fetched when the order of sourc
 4. The last one: 51 quotes from 7 sources, no close dispute. Under substrates: soybean straw, banana leaves, agricultural waste, and one sentence about heat treatment that
    is no answer. **The fruiting temperature was not found**: the only temperature is that of compost during incubation, and the package now says that it is probably no
    answer. Four of the opened addresses failed (access refused, no answer in time, no text, not https) and are named.
+
+An independent review of these builds found a creation date shown as the date of publication and a wrong author from the properties of a PDF; both are fixed and tested offline.
 
 So a person still has to read, choose and often search again with other words. NOT TESTED: a topic made by a real `topic_radar`, Croatian sources live, a real
 production run with the settings.

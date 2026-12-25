@@ -43,6 +43,9 @@ def main(argv=None) -> int:
     except (OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
+    except (KeyError, TypeError, AttributeError) as exc:
+        print(f"error: a file has not the expected form ({type(exc).__name__}: {exc})", file=sys.stderr)
+        return 2
     for x in found:
         print(f"{x.code} {x.where}: {x.message}")
     print("consistent with the stored pages; whether it is true was not checked" if not found else f"{len(found)} problem(s)")

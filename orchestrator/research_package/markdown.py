@@ -16,8 +16,7 @@ def _basis(x: Mapping) -> str:
 def _claim(c: Mapping, s: Mapping) -> list[str]:
     who = ", ".join(s["authors"][:3]) or s["publisher"] or s["site"]
     out = [f"- **{c['id']}** \"{e(c['text'], 1200)}\" (QUOTATION)",
-           f"  - {e(s['title'])}; {e(who, 300)}; {s['kind']}; published {s['published'] or 'not stated'}" +
-           (f", changed {s['modified'][:10]}" if s["modified"] else "") + f"; read {s['retrieved_on']}; {md_code(c['url'])}",
+           f"  - {e(s['title'])}; {e(who, 300)}; {s['kind']}; {s['dated']}; read {s['retrieved_on']}; {md_code(c['url'])}",
            f"  - confidence {c['confidence']['level']}: {e(c['confidence']['reason'], 600)}"]
     return out + ([f"  - DIFFERS from {', '.join(c['differs_from'])}"] if c["differs_from"] else [])
 
@@ -47,14 +46,14 @@ def to_markdown(p: Mapping) -> str:
         out += [] if key else ["No source that was read has a matching sentence." if not mine else "No quote states what is asked."]
         rest = [c for c in mine if c not in key]
         out += ["", "Weaker matches, probably beside the question:", ""] if rest else []
-        out += [f"- {c['id']} \"{e(c['text'], 1200)}\" (QUOTATION; {e(sources[c['source']]['title'])}, {c['published'] or 'no date'}, {md_code(c['url'])})"
+        out += [f"- {c['id']} \"{e(c['text'], 1200)}\" (QUOTATION; {e(sources[c['source']]['title'])}, {c['dated']}, {md_code(c['url'])})"
                 for c in rest[:SHOWN]]
         out += ([f"- {len(rest) - SHOWN} more in research/report.md"] if len(rest) > SHOWN else []) + [""]
     if p["conflicts"]:
         out += ["## Where the sources differ", ""]
         for d in p["conflicts"]:
             out.append(f"- {e(d['text'], 500)} (ANALYSIS)")
-            out += [f"  - {x['claim']}, {e(sources[x['source']]['title'])}: \"{e(x['quote'], 1200)}\"" for x in d["sides"]]
+            out += [f"  - {x['claim']}, {e(sources[x['source']]['title'])}, {x['dated']}: \"{e(x['quote'], 1200)}\"" for x in d["sides"]]
         out.append("")
     for title, part in (("Not known", "unknowns"), ("Context", "context")):
         out += [f"## {title}", "", *(f"- {e(x['text'], 700)} (ANALYSIS)" for x in p[part]), ""]
@@ -78,7 +77,7 @@ def points_markdown(p: Mapping) -> str:
     for n, t in enumerate(p["talking_points"], 1):
         out += [f"## {n}. {e(t['question'], 400)}", "", *(f"- {e(x['text'], 600)}{_basis(x)}" for x in t["cover"])]
         out += [f"- Evidence {i} ({claims[i]['confidence']['level']}): \"{e(claims[i]['text'], 1200)}\" "
-                f"({e(sources[claims[i]['source']]['title'])}, {claims[i]['published'] or 'no date'})"
+                f"({e(sources[claims[i]['source']]['title'])}, {claims[i]['dated']})"
                 for i in t["evidence"]]
         out += [*(f"- Only you can add: {e(x, 400)}" for x in t["only_you"]), ""]
     return "\n".join(out)

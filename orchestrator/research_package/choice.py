@@ -15,6 +15,16 @@ MAX_QUESTIONS, MAX_TEXT = 12, 300
 _HR = re.compile(r"[čćžšđ]|\b(?:koji|koja|koje|kako|koliko|gdje|kada|zbog|mogu|treba|je li|da li)\b", re.I)
 
 
+# names of programs and companies; "human:Claude Dupont" stays a person
+_PROGRAM = re.compile(r"(?:\w*gpt|claude|codex|gemini|copilot|llama|mistral|grok|deepseek|qwen|"
+                      r"openai|anthropic|ai|llm|bot|robot|chatbot|assistant|agent|model|program|script|system|supervisor|worker|topic_\w+|research_\w+|production)(?:[\s._/-]*(?:v?\d[\w.]*|code|opus|sonnet|haiku|fable|pro|mini|ai|bot|assistant|agent|model))*", re.I)
+
+
+def is_person(by: Any) -> bool:
+    """"human:<name>" and not the name of a program. That the person is real cannot be checked."""
+    return isinstance(by, str) and bool(PERSON.fullmatch(by)) and not _PROGRAM.fullmatch(by.split(":", 1)[1].strip())
+
+
 class ChoiceError(ValueError):
     def __init__(self, code: str, message: str):
         self.code = code
@@ -33,7 +43,11 @@ def read_choice(choice: Any) -> dict:
     if not isinstance(choice, Mapping) or choice.get("schema") != SCHEMA:
         raise ChoiceError("CHOICE_INVALID", f"needs a JSON object with the schema {SCHEMA}")
     by = choice.get("chosen_by")
-    if not isinstance(by, str) or not PERSON.fullmatch(by):
+    try:
+        json.dumps(choice, ensure_ascii=False).encode("utf-8")
+    except (TypeError, ValueError, RecursionError) as exc:
+        raise ChoiceError("CHOICE_INVALID", f"it holds text or values that cannot be written as JSON in UTF-8 ({type(exc).__name__})") from exc
+    if not is_person(by):
         raise ChoiceError("CHOOSER_NOT_A_PERSON", "chosen_by must name a person, written human:<name>; a program does not choose what the creator talks about")
     topic = choice.get("topic")
     if not isinstance(topic, Mapping) or not isinstance(topic.get("title"), str) or not topic["title"].strip():
@@ -41,6 +55,7 @@ def read_choice(choice: Any) -> dict:
     for name in ("items", "words", "score_parts", "signals", "unknown"):
         if not isinstance(topic.get(name) or [], list):
             raise ChoiceError("CHOICE_INVALID", f"topic.{name} must be a list")
+    _form_of_topic(topic)
     questions = choice.get("questions")
     if not isinstance(questions, list) or not 1 <= len(questions) <= MAX_QUESTIONS:
         raise ChoiceError("NO_QUESTIONS", f"write 1 to {MAX_QUESTIONS} questions the video should answer; the program does not invent them")
@@ -62,6 +77,17 @@ def read_choice(choice: Any) -> dict:
             raise ChoiceError("CHOICE_INVALID", "the title of the topic cannot be used as the name of a topic")
     out["topic"] = {**topic, "title": title, "items": [x for x in topic.get("items") or [] if isinstance(x, Mapping)]}
     return out
+
+
+def _form_of_topic(topic: Mapping) -> None:
+    for name in ("id", "state", "state_reason", "category", "language", "first_published", "last_published"):
+        if not isinstance(topic.get(name), (str, type(None))):
+            raise ChoiceError("CHOICE_INVALID", f"topic.{name} must be text")
+    for name in ("items", "score_parts", "signals"):
+        if not all(isinstance(x, Mapping) for x in topic.get(name) or []):
+            raise ChoiceError("CHOICE_INVALID", f"topic.{name} must be a list of objects")
+    if not all(isinstance(p.get("evidence"), (list, type(None))) for p in topic.get("score_parts") or []):
+        raise ChoiceError("CHOICE_INVALID", "topic.score_parts[].evidence must be a list")
 
 
 def language_of(choice: Mapping) -> str:

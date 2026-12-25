@@ -4,24 +4,26 @@ from __future__ import annotations
 import datetime as dt
 import json
 import os
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 from urllib.parse import urlsplit
 
 from outline import check as check_outline
 from outline import to_markdown as outline_markdown
-from outline.model import PERSON
 from research.safety import sanitize_text
 from research_providers import Budget, InputRejected, build_packet
 from source_reading import Web, build_report, read_sources, save_report
 from source_reading import to_packet as reading_packet
 from source_reading.kinds import SOCIAL, source_kind
+from source_reading.reading import READ, SourceState, load_page
 from source_reading.statements import stems
 from source_reading.web import site
 
+from .assemble import mended
 from .assemble import package as assemble
 from .check import PAGES, check, fingerprint
-from .choice import MAX_TEXT, language_of, read_choice
+from .choice import MAX_TEXT, is_person, language_of, read_choice
 from .handover import outline_of, settings, source_list, talking_points
 from .markdown import points_markdown, to_markdown, visuals_markdown
 
@@ -68,23 +70,47 @@ def build(choice: Mapping, folder: str | os.PathLike, *, transport=None, web: We
     _write(folder / "choice.json", choice)
     work = folder / "research"
     found = _stored(work / "search.json")
-    if not found or found["report"]["status"] == "failed":
+    if found is not None:
+        _formed(found, work / "search.json", lambda d: all(isinstance(x["url"], str) for x in d["report"]["sources"])
+                and isinstance(d["report"]["status"], str))
+    if found is None or found["report"]["status"] == "failed":
         found = _search(choice, work, transport, budget, also, forms)
     _write(work / "search.json", found)
+    listed = {x["url"]: x for x in found["report"]["sources"]}
     reading = _stored(work / "reading.json")
+    if reading is not None:
+        _formed(reading, work / "reading.json", lambda d: isinstance(d["statements"], list) and all(isinstance(s["state"], str) for s in d["sources"]))
+        if any(load_page(folder / PAGES / Path(s["file"]).name) is None for s in reading["sources"] if s["state"] == READ):
+            reading = None                               # a page is damaged or gone: it is read again
     if reading is None:
         got = read_sources(_to_open(choice["topic"], found["report"], choice["questions"]), choice["questions"],
                            folder / PAGES, topic=choice["topic"]["title"], web=web, limit=limit, today=now.date())
-        reading = got.to_dict()
+        reading = mended(got.to_dict(), listed)
         packet = found["packet"]
         if got.statements:
+            got = replace(got, sources=tuple(SourceState(**{**s, "authors": tuple(s["authors"])}) for s in reading["sources"]))
             packet = reading_packet(got, audience=choice["audience"], language=language, today=now.date())
         if packet:                                       # none when neither the search nor the reading gave anything
             _write(work / "research_packet.json", packet)
         _write(work / "reading.json", reading)
-    report = build_report(reading, folder / PAGES, found=found["report"], today=now.date())
+    try:
+        reading = mended(reading, listed)
+        report = build_report(reading, folder / PAGES, found=found["report"], today=now.date())
+        p = assemble(choice, report, reading, language, now, listed)
+    except (KeyError, TypeError, AttributeError, IndexError) as exc:
+        raise PackageError("FILE_DAMAGED", f"{work / 'search.json'} or reading.json has not the expected form ({type(exc).__name__} {exc}); "
+                           "delete them and build again") from exc
     save_report(report, work)
-    return _finish(assemble(choice, report, reading, language, now, {x["url"]: x["title"] for x in found["report"]["sources"]}), reading, folder)
+    return _finish(p, reading, folder)
+
+
+def _formed(d: Any, path: Path, right) -> None:
+    try:
+        if right(d):
+            return
+    except (KeyError, TypeError, AttributeError):
+        pass
+    raise PackageError("FILE_DAMAGED", f"{path} has not the expected form; delete it and build again")
 
 
 def _search(choice: Mapping, work: Path, transport, budget: Budget, also: Sequence[str], forms: Sequence[str]) -> dict:
@@ -149,11 +175,14 @@ def _finish(p: dict, reading: Mapping, folder: Path) -> dict:
 def add_paraphrase(folder: str | os.PathLike, claim: str, text: str, by: str) -> dict:
     """A person's own wording of a quote, kept beside the package in paraphrases.json. The program writes none."""
     folder = Path(folder)
-    p = _stored(folder / "package.json") or {}
-    if claim not in {c["id"] for c in p.get("claims", ())}:
-        raise PackageError("CLAIM_UNKNOWN", f"{claim!r} is not a claim of a finished package in {folder}")
-    if not PERSON.fullmatch(by):
-        raise PackageError("PARAPHRASE_BY_NOBODY", "only a named person writes a paraphrase, written human:<name>")
+    p = _stored(folder / "package.json")
+    if p is None:
+        raise PackageError("NOT_FINISHED", f"{folder} holds no finished package that can be read")
+    _formed(p, folder / "package.json", lambda d: all(isinstance(c["id"], str) for c in d["claims"]))
+    if claim not in {c["id"] for c in p["claims"]}:
+        raise PackageError("CLAIM_UNKNOWN", f"{claim!r} is not a claim of the package in {folder}")
+    if not is_person(by):
+        raise PackageError("PARAPHRASE_BY_NOBODY", "only a named person writes a paraphrase, written human:<name>; not a program")
     text = sanitize_text(text, MAX_TEXT).strip()
     if not text:
         raise PackageError("TEXT_EMPTY", "a paraphrase needs text")

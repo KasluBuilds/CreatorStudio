@@ -79,7 +79,7 @@ topic_sources -> topic_radar -> choice (a person) -> research_package -> outline
 | Step | What it does | State |
 |---|---|---|
 | `topic_sources`, `topic_radar` | collect what is being published and searched for, and rank topics with reasons | being built separately; see their READMEs and `PROJECT_STATUS.json` |
-| choice | a named person picks one topic and writes the angle, the audience and the questions; a program is refused | the file is read by `research_package` (unit-tested) |
+| choice | a named person picks one topic and writes the angle, the audience and the questions. Names of known programs are refused; the name is a statement by whoever wrote the file | the file is read by `research_package` (unit-tested) |
 | `research_package` | searches, reads, joins exact quotes with typed analysis and suggestions, checks every quote against the stored page | implemented, unit-tested; live only as described in its README |
 | outline and talking points | what to cover, with which evidence, and what only the creator can add; never a line to speak | implemented, unit-tested |
 | `production` | takes `production_settings.json` as the project's `production.json`; it searches and reads again by itself | the settings load (unit-tested); a real run with them is NOT TESTED |

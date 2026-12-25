@@ -22,12 +22,12 @@ from outline import check as check_outline
 from production.config import ProductionConfig
 from research_package import ChoiceError, PackageError, add_paraphrase, build, check
 from research_package.__main__ import main
-from research_package.assemble import _fits, asked_amounts
+from research_package.assemble import PDF_PROPERTIES, _fits, asked_amounts, mended
 from research_package.build import _to_open
 from research_package.check import fingerprint
-from research_package.suggest import TEXT, unsupported
+from research_package.suggest import TEXT, risks, unsupported
 from research_providers import Response
-from source_reading import Answer, Web
+from source_reading import Answer, Web, extract
 
 NOW = dt.datetime(2026, 12, 25, 12, 0, tzinfo=dt.timezone.utc)
 SUBSTRATE, HEAT = "Which substrates are used?", "What temperature does fruiting need?"
@@ -244,13 +244,44 @@ class SourceTests(Case):
         p = self.make({A: page})
         self.assertLessEqual({"chemicals", "food"}, {x["rule"] for x in p["risks"]})
 
-    def test_nobody_is_told_to_try_a_dangerous_value(self):
-        p = self.make({A: html("Substrates that are used at home can be cleaned with 5 g of bleach.")})
-        self.assertTrue(p["claims"])
-        self.assertNotIn("test", {x["rule"] for x in p["directions"]})
-        p = self.make({A: html("Substrates that are used at home weigh 500 g in a small bag.")}, folder=self.dir.with_name("second"))
-        self.assertIn("test", {x["rule"] for x in p["directions"]})
+    def test_no_quoted_value_is_suggested_for_a_try_and_doses_are_risks(self):
+        for n, (text, kind) in enumerate((("Tea from the substrates that are used at home is made from 5 g of dried caps in 250 ml of water.", "food"),
+                                          ("Substrates that are used at home are soaked in 2% sodium hydroxide for 12 hours.", "chemicals"),
+                                          ("Substrates that are used at home are kept at 121 °C for 90 minutes.", "safety"),
+                                          ("Substrates are used up at a daily intake of 5 g.", "health"))):
+            with self.subTest(text=text):
+                p = self.make({A: html(text)}, folder=self.dir.with_name(f"n{n}"))
+                self.assertIn(text, [c["text"] for c in p["claims"]])
+                self.assertIn(kind, {x["rule"] for x in p["risks"]})
+                self.assertFalse([x for x in p["directions"] if x["rule"] not in ("conflict", "chapters", "open", "careful")])
+                self.assertNotRegex(json.dumps(p, ensure_ascii=False), "Try the|Isprobaj")
+        for text, kind in (("Dnevno se uzima 5 g suhe bukovače.", "health"), ("Čaj od 5 g gljiva.", "food"), ("Slama se namače u otopini lužine i natrijeva hidroksida.", "chemicals")):
+            self.assertIn(kind, {x["rule"] for x in risks([text], [], "", "hr")})
+        self.assertEqual({texts.keys() & {"test", "measure"} == set() for texts in TEXT.values()}, {True})
 
+    def test_the_day_an_article_was_created_does_not_look_like_its_date(self):
+        wiki = html("Oyster mushrooms grow on many substrates, and straw is widely used.", date="2005-07-08", title="Synthetic mushroom")
+        changed = wiki.replace(b"</head>", b"<meta property='article:modified_time' content='2026-12-18'></head>")
+        for page, dated, listed in ((changed, "changed 2026-12-18", "changed 2026-12-18, read 2026-12-25"), (wiki, "created 2005-07-08, last change not stated", "created 2005-07-08, last change not stated, read 2026-12-25")):
+            folder = self.dir.with_name(dated[:7])
+            p = self.make({W: page}, folder=folder)
+            self.assertEqual([c["dated"] for c in p["claims"]], [dated])
+            self.assertIn(listed, (folder / "sources.txt").read_text(encoding="utf-8"))
+            for name in ("package.md", "talking_points.md"):
+                md = (folder / name).read_text(encoding="utf-8")
+                self.assertIn(dated, md)
+                self.assertNotIn("published 2005", md)
+
+    def test_an_author_from_the_properties_of_a_file_is_not_taken_over(self):
+        self.assertIn(f'"{PDF_PROPERTIES}"', Path(extract.__globals__["__file__"]).read_text(encoding="utf-8"))
+        source = {"url": A, "authors": ["B. F. Rodrigues"], "came_from": {"authors": PDF_PROPERTIES}, "notes": []}
+        for listed, authors in (({A: {"authors": ["Alok Kumar Singh"]}}, ["Alok Kumar Singh"]), ({}, [])):
+            got = mended({"sources": [source]}, listed)
+            self.assertEqual(got["sources"][0]["authors"], authors)
+            self.assertIn("B. F. Rodrigues", got["sources"][0]["notes"][0])
+            self.assertEqual(mended(got, listed), got)
+        page = {**source, "came_from": {"authors": "meta author"}}
+        self.assertEqual(mended({"sources": [page]}, {})["sources"], [page])
 
     def test_a_question_for_a_temperature_needs_a_quote_that_states_one(self):
         vague = "Fruiting of these mushrooms depends on temperature and on light."
@@ -327,9 +358,20 @@ class CheckTests(Case):
             with self.subTest(text=text):
                 self.assertIn("SUGGESTION_UNSUPPORTED", self.changed(p, lambda x: x["directions"][0].update(text=text)))
         self.assertIn("SUGGESTION_WITHOUT_BASIS", self.changed(p, lambda x: x["directions"][0].update(based_on=[])))
-        self.assertEqual(unsupported("Try 15 to 20 on camera.", [WARM]), [])
+        self.assertEqual(unsupported("Cover 15 to 20 on camera.", [WARM]), [])
         for language, texts in TEXT.items():
             self.assertEqual({k: unsupported(t.replace("{q}", ""), []) for k, t in texts.items() if unsupported(t.replace("{q}", ""), [])}, {}, language)
+
+    def test_what_the_stored_files_give_is_compared(self):
+        p = self.make()
+        for part, change, code in (("sources", {"authors": ["Somebody Else"]}, "SOURCE_DIFFERS"), ("sources", {"title": "Another title"}, "SOURCE_DIFFERS"),
+                                   ("sources", {"modified": "2026-12-24"}, "SOURCE_DIFFERS"), ("claims", {"confidence": {"level": "high", "reason": "x"}}, "CONFIDENCE_DIFFERS")):
+            with self.subTest(change=change):
+                self.assertEqual(self.changed(p, lambda x: x[part][0].update(change)), {code})
+        (self.dir / "research" / "reading.json").write_text("[]", encoding="utf-8")
+        self.assertEqual(self.codes(p), {"FILES_UNREADABLE"})
+        (self.dir / "paraphrases.json").write_text("{}", encoding="utf-8")
+        self.assertIn("PARAPHRASES_DAMAGED", self.codes(p))
 
     def test_a_changed_outline_must_stay_an_outline(self):
         p = self.make()
@@ -351,7 +393,7 @@ class CheckTests(Case):
 
 class ChoiceAndRunTests(Case):
     def test_only_a_person_chooses(self):
-        for by in ("model:claude", "program:topic_radar", "human:", "Ana", None):
+        for by in ("model:claude", "program:topic_radar", "human:", "Ana", None, "human:claude", "human: GPT-5", "human:Claude Opus 5", "human:topic_radar"):
             with self.subTest(by=by), self.assertRaises(ChoiceError) as e:
                 self.make(chosen_by=by)
             self.assertEqual(e.exception.code, "CHOOSER_NOT_A_PERSON")
@@ -371,6 +413,40 @@ class ChoiceAndRunTests(Case):
         self.assertEqual(self.search.calls, [])
         self.assertNotIn(A, self.web._transport.calls)
         self.assertEqual(len(p["claims"]), 4)
+
+    def test_a_page_that_is_damaged_before_the_end_is_read_again(self):
+        p = self.make()
+        (self.dir / "package.json").unlink()
+        (self.dir / "research" / "pages" / p["sources"][0]["file"]).write_text("{", encoding="utf-8")
+        self.assertEqual(self.make()["claims"], p["claims"])
+        self.assertEqual(len([u for u in self.web._transport.calls if u in PAGES]), 1)
+
+    def test_files_of_the_wrong_form_are_named(self):
+        file = self.dir.with_name("choice.json")
+        out, err = io.StringIO(), io.StringIO()
+
+        def run(*args):
+            err.truncate(0)
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                self.assertEqual(main(list(args)), 2, args)
+            self.assertIn("error: ", err.getvalue())
+            self.assertNotIn("Traceback", err.getvalue())
+            return err.getvalue()
+        build_it = ("build", "--choice", str(file), "--out", str(self.dir))
+        for wrong in (5, [], choice(topic={"state": ["x"]}), choice(topic={"state": {}}), choice(topic={"score_parts": [{"name": "a", "evidence": 3}]}), choice(topic={"signals": [3]}),
+                      choice(topic={"title": "x \ud800 y"}), choice(angle="\ud800")):
+            file.write_text(json.dumps(wrong), encoding="utf-8")
+            self.assertRegex(run(*build_it), "CHOICE_INVALID")
+        self.make()
+        (self.dir / "package.json").unlink()
+        file.write_text(json.dumps(choice()), encoding="utf-8")
+        for name in ("reading.json", "search.json"):
+            for wrong in (5, "x", {}, [], {"report": 3}, {"sources": [], "statements": [{}]}):
+                (self.dir / "research" / name).write_text(json.dumps(wrong), encoding="utf-8")
+                self.assertIn("FILE_DAMAGED", run(*build_it))
+        for wrong in ("5", '{"claims": [3]}', '{"claims": {}}', "{"):
+            (self.dir / "package.json").write_text(wrong, encoding="utf-8")
+            run("paraphrase", str(self.dir), "--claim", "s-1", "--text", "Straw works", "--by", "human:Ana")
 
     def test_a_finished_or_foreign_folder_is_left_alone(self):
         self.make()

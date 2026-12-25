@@ -9,6 +9,7 @@ import datetime as dt
 import re
 from typing import Mapping, Sequence
 
+from research.safety import AUTHOR_MAX, sanitize_text
 from source_reading.kinds import ACADEMIC, COMMENTARY, PRIMARY, REFERENCE, SOCIAL, UNKNOWN
 from source_reading.statements import _meet, amounts, stems
 from source_reading.web import site
@@ -20,6 +21,7 @@ SCHEMA = "research_package.package/1"
 NOTE = ("Nobody has checked whether the quotes are true or answer the question; they were found by matching words. A suggestion is an idea, not a fact. "
         "Nothing here is a line to speak.")
 OLD_AFTER_YEARS = 5
+PDF_PROPERTIES = "properties of the PDF file"          # as source_reading.extract names them
 RENEW_AFTER_DAYS = {"breaking": 1, "temporary_spike": 3, "emerging": 7, "weak_signal": 14, "not_enough_history": 14, "established": 60, "evergreen": 180}
 KEY_PER_QUESTION = 4                     # as many as a section of the outline takes
 ASKED = {"temperature": r"temperat\w*|how (?:hot|warm|cold)|stupnj\w*",
@@ -33,7 +35,7 @@ def analysis(text: str, by: str = "program", **more) -> dict:
 
 
 def package(choice: Mapping, report: Mapping, reading: Mapping, language: str, now: dt.datetime, found: Mapping = {}) -> dict:
-    """`found`: address -> title in the index. `report`: source_reading.build_report. Only quotes that it found again on the stored pages come in."""
+    """`found`: address -> its entry in the search report. `report`: source_reading.build_report. Only quotes that it found again on the stored pages come in."""
     topic, questions, today = choice["topic"], choice["questions"], now.date()
     sources = [_source(s, i, found) for i, s in enumerate(report["sources"], 1)]
     claims, same = _claims(report, reading, sources)
@@ -61,13 +63,39 @@ def package(choice: Mapping, report: Mapping, reading: Mapping, language: str, n
         "risks": suggest.risks(questions, claims, choice["angle"], language), "freshness": _freshness(topic, sources, quoted, today)}
 
 
+def mended(reading: Mapping, found: Mapping) -> dict:
+    """The reading without authors that only the properties of a PDF name: that is often whoever saved the file. The index
+    is asked instead; when it names nobody, there is no author, and the name in the file stays as a note."""
+    sources = []
+    for s in reading["sources"]:
+        origin = dict(s.get("came_from") or {})
+        if origin.get("authors") == PDF_PROPERTIES and s["authors"]:
+            listed = [sanitize_text(a, AUTHOR_MAX) for a in found.get(s["url"], {}).get("authors") or () if isinstance(a, str)]
+            note = f"according to the file's properties the author is {', '.join(s['authors'])}; not taken over, because nothing else names this author"
+            same = {a.casefold() for a in listed} == {a.casefold() for a in s["authors"]}
+            origin.update(authors="the index that found it") if listed else origin.pop("authors")
+            s = {**s, "authors": listed, "came_from": origin, "notes": [*(s.get("notes") or ()), *([] if same else [note])]}
+        sources.append(s)
+    return {**reading, "sources": sources}
+
+
+def _date(kind: str, published: str | None, modified: str | None) -> str:
+    """The date with its name. What an encyclopaedia states as published is the day the article was created."""
+    if modified and modified[:10] > (published or ""):
+        return f"changed {modified[:10]}"
+    if not published:
+        return "no date"
+    return f"created {published}, last change not stated" if kind == REFERENCE else f"published {published}"
+
+
 def _source(s: Mapping, n: int, found: Mapping) -> dict:
-    title, listed = s["title"], found.get(s["url"]) or ""
+    title, listed = s["title"], str(found.get(s["url"], {}).get("title") or "")
     if stems(listed) and not stems(listed) & stems(title):          # some journals give every page the name of the journal
         title = listed
     return {"id": f"src{n}", "title": title, "url": s["final_url"], "site": site(s["final_url"]),
             "publisher": s.get("publisher") or "", "authors": list(s.get("authors") or ()),
-            "published": s["published"], "modified": s.get("modified"), "retrieved_on": s["retrieved_on"], "language": s.get("language") or "",
+            "published": s["published"], "modified": s.get("modified"),
+            "dated": _date(s.get("kind") or UNKNOWN, s["published"], s.get("modified")), "retrieved_on": s["retrieved_on"], "language": s.get("language") or "",
             "kind": s.get("kind") or UNKNOWN, "kind_reason": s.get("kind_reason") or "", "stated_by": dict(s.get("came_from") or {}),
             "notes": list(s.get("notes") or ()),
             "file": s["file"], "text_sha256": s["text_sha256"]}
@@ -88,11 +116,10 @@ def _claims(report: Mapping, reading: Mapping, sources: Sequence[Mapping]) -> tu
                 if f"q{n}" not in out[name]["questions"]:
                     out[name]["questions"].append(f"q{n}")
                 continue
-            out[x["id"]] = {"type": "quotation", "id": x["id"], "text": x["quote"], "questions": [f"q{n}"], "source": s["id"],
-                         "url": x["url"], "place": x["place"],
-                            "start": r["start"], "end": r["end"], "published": s["published"], 
-                         "retrieved_on": s["retrieved_on"], "kind": s["kind"],
-                            "language": s["language"], "careful": x["careful"], "cut": x["cut"], "differs_from": []}
+            out[name] = {"type": "quotation", "id": name, "text": x["quote"], "questions": [f"q{n}"], "source": s["id"], "url": x["url"],
+                         "place": x["place"], "start": r["start"], "end": r["end"], "published": s["published"], "dated": s["dated"],
+                         "retrieved_on": s["retrieved_on"], "kind": s["kind"], "language": s["language"], "careful": x["careful"],
+                         "cut": x["cut"], "differs_from": []}
     return list(out.values()), same
 
 
@@ -113,7 +140,7 @@ def _conflicts(report: Mapping, claims: Mapping[str, dict], same: Mapping[str, s
         out.append(analysis(f"The sources differ about: {d['what']}. " +
                             (d["note"] if close else "They share few words, so they probably speak of different things."), close=close,
                             claims=[a["id"], b["id"]],
-                            sides=[{"claim": c["id"], "quote": c["text"], "source": c["source"], "published": c["published"]} for c in (a, b)]))
+                            sides=[{"claim": c["id"], "quote": c["text"], "source": c["source"], "dated": c["dated"]} for c in (a, b)]))
     return sorted(out, key=lambda x: not x["close"])
 
 
@@ -169,7 +196,7 @@ def _confidence(c: Mapping, claims: Sequence[Mapping], copies: Sequence[set]) ->
     """low or medium. High needs a person, so the program never gives it. One site is one voice; the same words elsewhere are a copy."""
     here = site(c["url"])
     others = [o for o in claims if site(o["url"]) != here and {here, site(o["url"])} not in copies
-              and set(o["questions"]) & set(c["questions"])]
+              and set(o["key_for"]) & set(c["questions"])]
     meets = sorted({site(o["url"]) for o in others if _fits(c, o)})
     against = [text for bad, text in ((not c["key_for"], "a weaker match with the question"),
                                       (c["differs_from"], "another source differs"),
@@ -181,7 +208,7 @@ def _confidence(c: Mapping, claims: Sequence[Mapping], copies: Sequence[set]) ->
     elif others:
         voices = "one voice: other sites speak about the same question, but nothing shows that they say the same"
     else:
-        voices = "one voice: only this site was found for the question"
+        voices = "one voice: no other site has a key quote for the question"
     copied = ["the same words stand on another site, which counts as a copy and not as a second voice"] if any(here in g for g in copies) else []
     level = "medium" if not against and (meets or c["kind"] in (PRIMARY, ACADEMIC)) else "low"
     return {"level": level, "reason": "; ".join([*against, voices, *copied]) + "; no person has checked it"}
