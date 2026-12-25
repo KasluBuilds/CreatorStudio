@@ -79,6 +79,24 @@ class WebTests(Case):
                 self.code("URL_NOT_ALLOWED", check_url, bad)
         self.assertEqual(check_url("https://Example.org/a?b=1#part"), "https://Example.org/a?b=1")
 
+    def test_other_content_types_only_when_asked_for(self):
+        url, feed = "https://a.org/feed", Answer(200, {"content-type": "application/rss+xml"}, b"<rss/>")
+        self.code("TYPE_NOT_READABLE", web({url: feed}).page, url)
+        w = web({url: feed}, pdf=True)
+        self.assertEqual(w.page(url, types=("application/rss+xml",)).body, b"<rss/>")
+        self.assertEqual(w._transport.calls[-1][1]["Accept"], "application/rss+xml")
+        for kind in ("text/html", "application/pdf"):
+            self.code("TYPE_NOT_READABLE", web({url: Answer(200, {"content-type": kind}, b"x")}, pdf=True).page, url, types=("application/rss+xml",))
+
+    def test_the_pause_a_site_asks_for_is_told(self):
+        for headers, want in (({"retry-after": "7200"}, 7200.0), ({}, None)):
+            with self.assertRaises(ReadError) as cm:
+                web({"https://a.org/x": Answer(429, headers)}).page("https://a.org/x")
+            self.assertEqual((cm.exception.code, cm.exception.retry_after_s), ("RATE_LIMITED", want))
+        with self.assertRaises(ReadError) as cm:
+            web({"https://a.org/robots.txt": Answer(503, {"retry-after": "7200"})}).page("https://a.org/x")
+        self.assertEqual((cm.exception.code, cm.exception.retry_after_s, cm.exception.status), ("ROBOTS_UNREADABLE", 7200.0, 503))
+
     def test_a_name_that_leads_into_a_private_network_is_refused(self):
         def names(*found):
             return lambda host, port, **kw: [(0, 0, 0, "", (a, port)) for a in found]
