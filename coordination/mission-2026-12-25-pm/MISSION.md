@@ -7,7 +7,7 @@ Durable record. `PROJECT_STATUS.json` and `ACTIVE_TASKS.json` win where they dis
 First the Research Agent: dependable discovery of topics and trends, and research that a video can be built on. Then research to talking points, part 2 of
 T-PRD-004, the job dashboard (#306), hardening. Not in this mission: real footage, live Resolve, paid services, publishing, milestones to VERIFIED.
 
-## Start state (OBSERVED 14:55 to 15:30)
+## Start state (OBSERVED 14:55 to 15:02)
 
 - `main` at `a84f96e`, the same on GitHub. Open: #306 (changes requested, its check failed only because the branch was behind), #34 and #31 (of others).
 - 15 older worktrees hold uncommitted files. None is touched.
@@ -43,4 +43,4 @@ At most three builders at once, each in its own worktree and paths. A review by 
 
 ## Log
 
-- 15:30 Tasks registered. Main works on T-OPS-001 and T-PRD-004, three builders on the other tasks.
+- 15:02 Tasks registered. Main works on T-OPS-001 and T-PRD-004, three builders on the other tasks.
