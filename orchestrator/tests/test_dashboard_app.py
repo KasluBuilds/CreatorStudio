@@ -6,13 +6,17 @@ import json
 import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 from fractions import Fraction
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from creator_state import schema
+from creator_state.project import Project
 from governance import agents, status
+from jobs import build_snapshot, write_snapshot
 
 ROOT = Path(__file__).resolve().parents[2]
 APP = ROOT / "dashboard" / "desktop"
@@ -91,6 +95,46 @@ class DashboardAgreesWithGovernance(unittest.TestCase):
                 self.assertEqual(js["display"], "pending")
             elif g["status"] == "TRIGGERED":
                 self.assertEqual(js["display"], "ready")
+
+
+JOBS_SCRIPT = r"""
+const file = require('./src/orbit-file');
+process.stdout.write(JSON.stringify(require('./src/jobs').fromLoad(file.load(process.argv[1], file.JOBS_MAX_BYTES))));
+"""
+
+
+@unittest.skipUnless(NODE and APP.is_dir(), "Node.js is not installed")
+class ProductionsTabReadsTheJobsSnapshot(unittest.TestCase):
+    """The snapshot of orchestrator/jobs, made from real project records, through the app's own code."""
+
+    def test_every_status_and_field_arrives(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "studio"
+            waiting = Project.create(root / "Projects", "Waiting \u010d")
+            waiting.start_stage("ingest")
+            waiting.fail_stage("ingest", "needs input: SPEAKER_UNKNOWN: who speaks?. Next: do this")
+            damaged = Project.create(root / "Projects", "Damaged")
+            damaged.state_path.write_text("{", encoding="utf-8")
+            done = Project.create(root / "Projects", "Done")
+            for stage in schema.STAGE_IDS:
+                done.start_stage(stage)
+                (done.dir / "REPORT.md").write_text("x", encoding="utf-8")
+                done.complete_stage(stage, ["REPORT.md"], "")
+            Project.create(root / "Projects", "New")
+            snapshot = build_snapshot(root)
+            write_snapshot(Path(tmp) / "jobs.json", snapshot, root)
+            r = subprocess.run([NODE, "-e", JOBS_SCRIPT, str(Path(tmp) / "jobs.json")], cwd=str(APP), capture_output=True, text=True, encoding="utf-8", timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        view = json.loads(r.stdout)
+        self.assertEqual((view["state"], [j["status"] for j in view["jobs"]]), ("live", ["waiting", "damaged", "not_started", "completed"]))
+        first, _, _, last = view["jobs"]
+        self.assertEqual((first["title"], first["questions"][0]["title"], first["questions"][0]["next"]), ("Waiting \u010d", "SPEAKER_UNKNOWN at ingest", "do this"))
+        self.assertEqual(last["progress"]["text"], "11 of 11 stages")
+        self.assertEqual([o["ok"] for o in last["outputs"]], [True] * 11)
+        for ours, theirs in zip(snapshot["jobs"], view["jobs"]):
+            for name in ("stages", "history", "log", "warnings", "outputs"):
+                self.assertEqual(len(ours.get(name, [])), len(theirs[name]), name)
+            self.assertNotIn("unknown", [s["statusText"] for s in theirs["stages"]])
 
 
 if __name__ == "__main__":

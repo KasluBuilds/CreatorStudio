@@ -166,6 +166,18 @@ async function runSelftest({ app, win, controller, opts }) {
     await shot(`gate-${g.id}`);
   }
 
+  // Productions: without a file it says so; with --jobs=<file> every job in it is listed and opens
+  const jobs = opts.jobs();
+  await go('#/jobs');
+  ok('productions tab shows the state of its file', (await exec('document.querySelector("#jobs-state") && document.querySelector("#jobs-state").dataset.jobsState')) === jobs.state, jobs.state);
+  ok('productions tab lists every job of the file', (await exec('document.querySelectorAll("[data-job]").length')) === jobs.jobs.length, jobs.jobs.length);
+  await shot('jobs');
+  for (const j of jobs.jobs) {
+    await go(`#/jobs?job=${encodeURIComponent(j.slug)}`);
+    ok(`job ${j.slug} opens`, (await exec('document.querySelector("#job-title") && document.querySelector("#job-title").textContent')) === j.title);
+    await shot(`job-${j.slug.replace(/[^\w-]/g, '_')}`);
+  }
+
   // manual refresh (only meaningful with a network)
   if (!opts.offline) {
     await go('#/overview');
@@ -188,7 +200,8 @@ async function runSelftest({ app, win, controller, opts }) {
     if (opts.expectTheme) ok(`the saved appearance (${opts.expectTheme}) was restored at startup`, startPref === opts.expectTheme, startPref);
     ok('appearance switch has Light, Dark and System', JSON.stringify(await exec('[...document.querySelectorAll("#theme-switch button")].map(b => b.dataset.themeMode)')) === '["light","dark","system"]');
     const firstAgent = model.agents[0].id;
-    const views = [['overview', '#/overview'], ['roadmap', '#/roadmap'], [`agent-${firstAgent}`, `#/agent/${firstAgent}`], ['gate', `#/gate/${model.gates[0] ? model.gates[0].id : ''}`]];
+    const views = [['overview', '#/overview'], ['roadmap', '#/roadmap'], [`agent-${firstAgent}`, `#/agent/${firstAgent}`], ['gate', `#/gate/${model.gates[0] ? model.gates[0].id : ''}`],
+      ...(jobs.jobs.length ? [['jobs', '#/jobs'], ...jobs.jobs.map((j) => [`job-${j.slug.replace(/[^\w-]/g, '_')}`, `#/jobs?job=${encodeURIComponent(j.slug)}`])] : [])];
     for (const mode of ['dark', 'light', 'system']) {
       await go('#/overview');
       await exec(`document.querySelector('[data-theme-mode="${mode}"]').click()`);
