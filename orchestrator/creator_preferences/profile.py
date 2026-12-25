@@ -6,7 +6,7 @@ from dataclasses import asdict, dataclass
 from typing import Any, Iterator, Mapping, Sequence
 
 from .aspects import ASPECTS, Aspect
-from .learn import REVIEW_DAYS, Preference, fits, instructed, learned, told, turned_down, when
+from .learn import REVIEW_DAYS, Preference, instructed, learned, told, turned_down, when
 from .store import EVERYWHERE, PreferenceError, Store, alive
 
 
@@ -51,15 +51,26 @@ def says(a: Aspect, value: Any) -> str:
 
 
 def _conflict(a: Aspect, p: Preference, scope: str, entries: Sequence[Mapping]) -> Conflict | None:
-    if not p.against or p.state not in ("instructed", "mixed"):
+    kinds = {e["id"]: e["kind"] for e in entries}
+    words = [x for x in p.against if kinds[x] != "remark" and kinds[x] != "accepted"]
+    if not p.against or (p.state not in ("instructed", "mixed") and not (p.usable and words)):
         return None
     side = {"evidence": list(p.against), "last": _dates(p.against, entries)[1]}
     if p.state == "mixed":
         return Conflict(({"says": "one group of remarks", "evidence": list(p.because), "last": _dates(p.because, entries)[1]}, {"says": "the others", **side}),
                         f"The feedback on {a.key} disagrees. Does one of them hold in general (`always`), or does it depend on the project (`always --project`)?")
+    if p.state != "instructed":
+        return Conflict(({"says": f"the feedback now adds up to {says(a, p.value)}", "evidence": list(p.because), "last": _dates(p.because, entries)[1]},
+                         {"says": "an earlier confirmation of another value", **side, "evidence": words, "last": _dates(words, entries)[1]}),
+                        f"Another value of {a.key} was confirmed before. Does {says(a, p.value)} hold now (`confirm`), or not (`reject`)?")
     first = {"says": f"instruction: {says(a, p.value)}", "evidence": list(p.because), "last": _dates(p.because, entries)[1]}
     where = "in general" if scope == EVERYWHERE else f"for {scope}"
-    return Conflict((first, {"says": f"later remarks on {len(p.against)} project(s) that ask for something else", **side}),
+    remarks = len(p.against) - len(words)
+    other = " and ".join([f"{len(words)} statement(s) for another value"] * bool(words) + [f"later remarks on {remarks} project(s) that ask for something else"] * bool(remarks))
+    if words:
+        return Conflict((first, {"says": other, **side}), f"{a.key} = {says(a, p.value)} was said {where}, and something else was said or confirmed too. Which one holds? "
+                        "Whoever said the other one can say this one (`always`); or take one back (`withdraw`).")
+    return Conflict((first, {"says": other, **side}),
                     f"You said {a.key} = {says(a, p.value)} {where}, and later asked for something else. Does the instruction still hold? "
                     "Say it again, give a new one (`always`), or take it back (`withdraw`).")
 
@@ -89,17 +100,12 @@ def _rule(store: Store, aspect: str) -> tuple[Aspect, list[dict], Preference | N
     return ASPECTS[aspect], entries, p if p and p.usable else None
 
 
-def _behind(a: Aspect, entries: Sequence[Mapping], value: Any) -> list[str]:
-    """All feedback so far that speaks for this value, also what newer feedback of the same project has replaced: it must not bring the rule back."""
+def _so_far(a: Aspect, entries: Sequence[Mapping]) -> list[str]:
+    """All feedback on videos so far, and what was confirmed, whatever it says: "no" to a rule is no "yes" to its opposite,
+    so neither the feedback behind the rule nor what it replaced or outvoted may make a rule afterwards."""
     down = turned_down(a, entries)
-    out = []
-    for e in entries:
-        if e["id"] in down or e.get("aspect", a.key) != a.key:
-            continue
-        if e["kind"] == "remark" and fits(a, e, value) or e["kind"] == "confirm" and e["value"] == value or (
-                e["kind"] == "accepted" and a.key in e["used"] and fits(a, {**e, "used": e["used"][a.key]}, value)):
-            out.append(e["id"])
-    return out
+    return [e["id"] for e in entries if e["id"] not in down and (
+        e["kind"] in ("remark", "confirm") and e["aspect"] == a.key or e["kind"] == "accepted" and a.key in e["used"])]
 
 
 def confirm(store: Store, aspect: str, *, by: str, note: str = "") -> dict:
@@ -111,11 +117,11 @@ def confirm(store: Store, aspect: str, *, by: str, note: str = "") -> dict:
 
 
 def reject(store: Store, aspect: str, *, by: str, note: str = "") -> dict:
-    """The creator does not want a learned rule. The feedback behind it no longer counts towards a general rule; only new feedback can."""
+    """The creator does not want a learned rule. No feedback so far counts towards a general rule any more; only new feedback can."""
     a, entries, p = _rule(store, aspect)
     if p is None:
         raise PreferenceError(f"there is no learned rule for {aspect} to reject; an instruction is taken back with `withdraw`")
-    return store.add(kind="reject", aspect=a.key, value=p.value, project=EVERYWHERE, seen=_behind(a, entries, p.value), by=by, note=note)
+    return store.add(kind="reject", aspect=a.key, value=p.value, project=EVERYWHERE, seen=_so_far(a, entries), by=by, note=note)
 
 
 def limit(store: Store, aspect: str, project: str, *, by: str, note: str = "") -> dict:
@@ -125,8 +131,8 @@ def limit(store: Store, aspect: str, project: str, *, by: str, note: str = "") -
     if general is None and p is None:
         raise PreferenceError(f"no general preference for {aspect} is in use, so there is nothing to limit")
     value = general["value"] if general else p.value
-    seen = [e["id"] for e in entries if e["kind"] == "instruction" and e["aspect"] == a.key and e["project"] == EVERYWHERE] + _behind(a, entries, value)
-    return store.add(kind="limit", aspect=a.key, value=value, project=project, seen=list(dict.fromkeys(seen)), by=by, note=note)
+    seen = [e["id"] for e in entries if e["kind"] == "instruction" and e["aspect"] == a.key and e["project"] == EVERYWHERE] + _so_far(a, entries)
+    return store.add(kind="limit", aspect=a.key, value=value, project=project, seen=seen, by=by, note=note)
 
 
 # --------------------------------------------------------------------------------------------------- what happened, and why
@@ -142,11 +148,12 @@ def history(entries: Sequence[Mapping], aspect: str | None = None) -> list[dict]
         touched = [k for k in touched if aspect in (None, k)]
         if not touched or e["kind"] == "rejected":
             continue
-        now = when(e) or _now(None)
+        at = when(e)
+        now = at or _now(None)
         before, after = ({(i.aspect, i.scope, i.origin): (i.state, i.value) for i in profile(alive(entries[:m]), now=now, aspects=touched)} for m in (n, n + 1))
         for key in sorted(before.keys() | after.keys()):
             if before.get(key) != after.get(key):
-                out.append({"at": e.get("at"), "entry": e["id"], "by": e["by"], "did": e["kind"], "aspect": key[0], "scope": key[1], "origin": key[2],
+                out.append({"at": at.isoformat() if at else None, "entry": e["id"], "by": e["by"], "did": e["kind"], "aspect": key[0], "scope": key[1], "origin": key[2],
                             "before": before.get(key), "after": after.get(key)})
     return out
 

@@ -35,6 +35,16 @@ _PERSONAL = {
     "criminal record": r"osudivan|kaznjavan|criminal record|convicted"}
 
 
+# No person: placeholders of the help text, the mark of an erased person, names of models. Only when the whole name is made of such words: "Claude Monet" is a person.
+_NOBODY = re.compile(r"(?:name|ime|your|erased|user|human|person|model|ai|bot|assistant|agent|claude|anthropic|opus|sonnet|haiku|fable|code|codex|(?:chat)?gpt\w*|openai|"
+                     r"gemini|gemma|google|pro|flash|mini|turbo|llama|mistral|copilot|deepseek|qwen|grok)\d*|\d+o?")
+
+
+def nobody(by: str) -> bool:
+    name = by.removeprefix("human:").casefold()
+    return "<" in name or ">" in name or all(_NOBODY.fullmatch(w) for w in re.findall(r"[^\W_]+", name))
+
+
 def personal(text: str) -> str | None:
     """The kind of sensitive personal information the text seems to hold, or None when no listed word is in it."""
     plain = "".join(c for c in unicodedata.normalize("NFD", text.casefold().replace("\u0111", "d")) if not unicodedata.combining(c))
@@ -128,6 +138,8 @@ class Store:
 
     def add(self, **entry: Any) -> dict:
         e = _validated({**entry, "id": f"f-{uuid.uuid4().hex[:10]}", "at": self.clock().isoformat(timespec="seconds")})
+        if nobody(e["by"]):                                # only new entries, too
+            raise PreferenceError(f"{e['by']!r} is not the name of a person; if it is yours, write it in full")
         if what := personal(e.get("note", "")):            # only new notes: an old file stays readable
             raise PreferenceError(f"the note seems to say something personal ({what}), which does not belong here; write only what it says about the video")
         known = {x["id"]: x for x in self.entries()}             # also refuses to add to a damaged file

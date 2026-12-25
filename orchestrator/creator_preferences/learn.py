@@ -78,17 +78,28 @@ def instructed(a: Aspect, entries: Sequence[Mapping], scope: str) -> Preference 
     if e is None:
         return None
     where = "for every project" if scope == EVERYWHERE else "for this project"
-    against = tuple(v["id"] for v in _later_against(a, entries, e))
+    remarks, words = _later_against(a, entries, e), other_words(a, entries, scope, e["value"])
+    against = tuple(v["id"] for v in (*words, *remarks))
     sure = CEILING / (1 + len(against))
+    reasons = [f"later remarks on {len(remarks)} project(s)"] * bool(remarks) + [f"{len(words)} statement(s) that still stand"] * bool(words)
     return Preference(a.key, "instructed", e["value"], (e["id"],), against, f"{e['by']} said so {where}", round(sure, 2),
-                      f"said outright: {CEILING:g}" + (f", divided by {1 + len(against)} because later remarks on {len(against)} project(s) say otherwise" if against else ""))
+                      f"said outright: {CEILING:g}" + (f", divided by {1 + len(against)} because {' and '.join(reasons)} say otherwise" if against else ""))
+
+
+def other_words(a: Aspect, entries: Sequence[Mapping], scope: str, value: Any, kinds: Sequence[str] = ("instruction", "limit", "confirm")) -> list[Mapping]:
+    """The last word of each person on this scope where it is another value. Somebody else's newer word does not settle it; the person's own does."""
+    down = turned_down(a, entries) if scope == EVERYWHERE else ()
+    last = {e["by"].casefold(): e for e in entries if e["kind"] in kinds and e["aspect"] == a.key and e["project"] == scope and e["id"] not in down}
+    return [e for e in last.values() if e["value"] != value]
 
 
 def _later_against(a: Aspect, entries: Sequence[Mapping], e: Mapping) -> list[Mapping]:
-    """The newest remark of each project since the instruction, where it asks for something else. A project with its own instruction is left out."""
+    """The newest remark of each project since the instruction, where it asks for something else. A project with its own instruction is left out,
+    and so is what the creator set aside with a rejected or limited rule."""
+    down = turned_down(a, entries) if e["project"] == EVERYWHERE else ()
     n = next(i for i, x in enumerate(entries) if x["id"] == e["id"])
     own = {x["project"] for x in entries if x["kind"] in ("instruction", "limit") and x["aspect"] == a.key} if e["project"] == EVERYWHERE else set()
-    newest = {x["project"]: x for x in entries[n + 1:] if x["kind"] == "remark" and x["aspect"] == a.key
+    newest = {x["project"]: x for x in entries[n + 1:] if x["kind"] == "remark" and x["aspect"] == a.key and x["id"] not in down
               and (x["project"] not in own if e["project"] == EVERYWHERE else x["project"] == e["project"])}
     return [x for x in newest.values() if not fits(a, x, e["value"])]
 
@@ -105,8 +116,8 @@ def _age(dates: Sequence[datetime.datetime | None], now: datetime.datetime) -> t
 def learned(a: Aspect, entries: Sequence[Mapping], now: datetime.datetime) -> Preference | None:
     """What remarks on videos add up to for every project.
 
-    Confidence = agreement (share of the votes that fit) x projects (remarks that fit / ENOUGH, at most 1; 1 once the creator has confirmed the value)
-    x age (`_age` of the newest support), at most CEILING."""
+    Confidence = agreement (share of the votes that fit) x projects (remarks that fit / ENOUGH, at most 1; 1 when the creator has confirmed the value and
+    remarks from PROJECTS projects still fit it) x age (`_age` of the newest support), at most CEILING."""
     down = turned_down(a, entries)
     votes: dict[str, dict] = {}                            # one vote per project: its newest remark, else its newest acceptance
     for e in entries:
@@ -130,9 +141,11 @@ def learned(a: Aspect, entries: Sequence[Mapping], now: datetime.datetime) -> Pr
     good = [k for k, v in votes.items() if fits(a, v, value)]
     share = sum(weight[k] for k in good) / sum(weight.values())
     because, against = tuple(votes[k]["id"] for k in good), tuple(v["id"] for k, v in votes.items() if k not in good)
+    against += tuple(e["id"] for e in other_words(a, entries, EVERYWHERE, value, ("confirm",)))
     count = f"{len(good)} of {len(votes)} projects fit"
     support = [v for v in remarks if fits(a, v, value)]
-    yes_to_it = [e for e in entries if e["kind"] == "confirm" and e["aspect"] == a.key and e["value"] == value and e["id"] not in down]
+    # a confirmation agrees with a rule: without the remarks that make it one, it says nothing
+    yes_to_it = [e for e in entries if len(support) >= PROJECTS and e["kind"] == "confirm" and e["aspect"] == a.key and e["value"] == value and e["id"] not in down]
     age, days = _age([when(e) for e in (*(votes[k] for k in good), *yes_to_it)], now)
     many = 1.0 if yes_to_it else min(1.0, len(support) / ENOUGH)
     sure = (round(min(CEILING, share * many * age), 2),

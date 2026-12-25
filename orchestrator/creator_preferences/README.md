@@ -37,14 +37,18 @@ python -B -m creator_preferences --store FOLDER export profile.md               
 `profile(store.valid())` lists every preference, used or not: scope (`general` or the project), origin (`stated`, `learned`), state, value, confidence and how it was
 computed, ids of the feedback for and against, first and last date, conflict.
 
-- **Confidence** of a learned rule = agreement (share of the votes that fit) x projects (fitting remarks / 4, at most 1; 1 once confirmed) x age, at most 0.95.
+- **Confidence** of a learned rule = agreement (share of the votes that fit) x projects (fitting remarks / 4, at most 1; 1 when confirmed and at
+  least 3 projects still fit) x age, at most 0.95.
   Age is 1 for the first half of the 365 days since the newest support, falls evenly to 0.5 at the end, and stays there. Unknown dates count as 0.5.
-  An instruction has 0.95 and does not age; it is divided by 1 + the number of projects with a later remark that asks for something else.
+  An instruction has 0.95 and does not age; it is divided by 1 + the number of projects with a later remark that asks for something else and of people
+  whose last word (instruction or confirmation) is another value.
   It is a rule of thumb, not a probability, and does not change what is used.
-- **Conflict**: an instruction against later remarks that do not fit it, or remarks that disagree. Both sides and a question are shown; nothing is decided. The instruction holds until the creator answers.
+- **Conflict**: an instruction against later remarks that do not fit it, against another person's instruction or a confirmation of another value, a learned rule against an earlier confirmation of another
+  value, or remarks that disagree. Both sides and a question are shown; nothing is decided. The instruction holds until the creator answers.
 - **Review**: feedback that contradicts a rule does not make it younger; support and `confirm` do.
-- `confirm` agrees with a learned rule. `reject` sets aside all feedback so far that speaks for its value: only remarks from 3 projects made afterwards can bring it back.
-  `limit` makes what holds in general (stated or learned) an instruction for one project and ends it everywhere else. Each is one entry and can be taken back with `withdraw`.
+- `confirm` agrees with a learned rule. `reject` sets aside all remarks, acceptances and confirmations so far for that aspect, whatever they say, because no to a rule is not yes to its
+  opposite: only remarks from 3 projects made afterwards can form a general rule, this one or another. An instruction stays.
+  `limit` makes what holds in general (stated or learned) an instruction for one project and ends it everywhere else; it sets aside the same feedback and the general instructions. Each is one entry and can be taken back with `withdraw`.
 - `history` works out from the entries what changed when. That time alone made a rule due for review is not an entry and not listed.
 
 ## Data
@@ -54,6 +58,10 @@ One file, `feedback.jsonl`, only ever added to. Files from before the profile ar
 anywhere. A damaged line stops everything and is named. The Markdown profile holds names and notes: keep it as private as the store.
 
 A new note that seems to speak of health, religion, politics, sexuality, origin or a criminal record is refused. This is a **word list, not a safeguard to rely on**:
-it misses whatever is said in other words, and refuses harmless notes with a listed word ("the church scene is too long"). Notes in old files and project names are not checked.
+it misses whatever is said in other words, and refuses harmless notes with a listed word ("the church scene is too long"). Notes in old files are not checked.
+**Project names and the names of people are not checked at all.** The list does not suit them: Christian and Islam are names, and a project about a church or an illness has to
+be called something. They are stored as given, so keep personal information out of them.
+
+New feedback by a placeholder (`human:<name>`) or by the bare name of a model (`human:claude`) is refused; also a word list. A person whose name is on it writes the full name.
 
 Limits: 14 aspects; 3 projects, 75 %, 365 days and the confidence rule are PROPOSED values; no learning from views or watch time; one writer at a time.

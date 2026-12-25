@@ -170,6 +170,14 @@ class StoreTests(Base):
                 self.store.add(project="a", by=ANA, **bad)
         self.assertFalse(self.store.path.exists())
 
+    def test_a_placeholder_or_a_model_is_nobody(self):
+        good = dict(kind="instruction", project="*", aspect="music", value=False)
+        for name in ("<name>", "<Ana>", "NAME", "(erased)", "claude", "Claude Opus 5", "claude_code", "gpt-4o", "ChatGPT", "gemini-2.5-pro", "AI", "123", "--"):
+            with self.subTest(name), self.assertRaisesRegex(PreferenceError, "person"):
+                self.store.add(**good, by="human:" + name)
+        for name in ("Ana", "Claude Monet", "Aida", "\u0160ime Ime\u0107", "Prokop", "\u674e", "M. K."):
+            self.store.add(**good, by="human:" + name)
+
     def test_a_damaged_file_is_named_and_not_written_to(self):
         self.remark("a", "titles", "off", True)
         self.store.path.write_text(self.store.path.read_text(encoding="utf-8") + '{"kind": "rem', encoding="utf-8")
@@ -345,6 +353,58 @@ class ProfileTests(Base):
         with self.assertRaises(PreferenceError):
             reject(self.store, "music", by=ANA)
 
+    def test_no_to_a_rule_is_not_yes_to_its_opposite(self):
+        answers = {"reject": lambda aspect: reject(self.store, aspect, by=ANA), "limit": lambda aspect: limit(self.store, aspect, "a", by=ANA)}
+        cases = {"replaced switch": ("captions", False, [("abc", "on", False), ("abc", "off", True)]),
+                 "replaced number": ("pauses", 0.5, [("abc", "more", 0.5), ("abc", "less", 0.65)]),
+                 "outvoted": ("captions", False, [("defghiabc", "off", True), ("xyz", "on", False)])}
+        for answer, turn in answers.items():
+            for name, (aspect, value, said) in cases.items():
+                with self.subTest(answer=answer, case=name):
+                    self.store.erase(everything=True)
+                    for projects, says, used in said:
+                        self.learn(projects, aspect, says, used)
+                    self.assertEqual((self.now(aspect).state, self.now(aspect).value), ("learned", value))
+                    turn(aspect)
+                    self.assertIsNone(self.now(aspect, "b"))
+                    self.assertEqual(apply(preferences(self.store.valid(), "b", now=self.today), {"editor": {}})[0], {"editor": {}})
+                    self.learn("bc", aspect, *said[0][1:])
+                    self.assertEqual(self.now(aspect, "b").state, "too_little")     # only what is said from now on counts
+                    self.learn("d", aspect, *said[0][1:])
+                    self.assertEqual(self.now(aspect, "b").state, "learned")
+
+    def test_a_confirmation_needs_the_rule_it_agreed_with(self):
+        ids = self.learn()
+        confirm(self.store, "pauses", by=ANA)
+        self.assertEqual(self.now("pauses").confidence, 0.95)
+        for x in ids[1:]:
+            self.store.add(kind="withdraw", entry=x, by=ANA)
+        self.assertEqual((self.now("pauses").state, self.now("pauses").confidence), ("too_little", 0.25))
+
+    def test_what_somebody_else_said_stays_visible(self):
+        ana, bob = self.always("captions", True), self.always("captions", False, by="human:Bob")
+        item = self.items("captions")["general", "stated"]
+        self.assertEqual((item.value, item.evidence, item.against), (False, (bob,), (ana,)))
+        self.assertLess(item.confidence, 0.95)
+        self.assertIn(ana, explain(self.store.entries(), "captions", now=self.today))
+        self.assertIn("Which one holds?", item.conflict.question)
+        self.always("captions", False)                                  # Ana agrees now
+        self.assertEqual((self.items("captions")["general", "stated"].against, self.now("captions").confidence), ((), 0.95))
+        self.learn("abc", "titles", "off", True)
+        old = confirm(self.store, "titles", by=ANA)["id"]
+        self.learn("abc", "titles", "on", False)
+        rule = self.items("titles")["general", "learned"]
+        self.assertEqual((rule.value, rule.against, rule.conflict.sides[1]["evidence"]), (True, (old,), [old]))
+        confirm(self.store, "titles", by=ANA)
+        self.assertIsNone(self.items("titles")["general", "learned"].conflict)
+
+    def test_a_rejected_rule_does_not_speak_against_an_instruction(self):
+        self.always("captions", True)
+        self.learn("abc", "captions", "off", True)
+        self.assertEqual(len(self.now("captions").against), 3)
+        reject(self.store, "captions", by=ANA)
+        self.assertEqual((self.now("captions").against, self.now("captions").confidence), ((), 0.95))
+
     def test_an_old_confirmation_does_not_survive_the_rejection(self):
         self.learn()
         confirm(self.store, "pauses", by=ANA)
@@ -420,6 +480,10 @@ class ProfileTests(Base):
         self.store.path.write_text("".join(json.dumps(e) + "\n" for e in old), encoding="utf-8")
         self.assertEqual((self.now("pauses").state, self.now("pauses").value), ("learned", 0.35))
         self.assertEqual((self.items("pauses")["general", "learned"].first, len(history(self.store.entries()))), ("2025-12-30", 2))
+        for at in (20260101, ["x"], None):
+            old[3]["at"] = at
+            self.store.path.write_text("".join(json.dumps(e) + "\n" for e in old), encoding="utf-8")
+            self.assertIn("date unknown", explain(self.store.entries(), "pauses", now=self.today))
         for e in old:
             e.pop("at", None)
         self.store.path.write_text("".join(json.dumps(e) + "\n" for e in old), encoding="utf-8")
