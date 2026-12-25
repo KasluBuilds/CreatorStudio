@@ -120,7 +120,7 @@ def to_markdown(report: Mapping) -> str:
     """For a person. Text from outside is escaped, so a page cannot add headings or links."""
     def who(x):
         parts = [", ".join(x["authors"][:3]) + (" and others" if len(x["authors"]) > 3 else "") or "author not stated", x["publisher"] or "publisher not stated",
-                 f"published {x['published']}" if x["published"] else f"changed {x['modified']}" if x["modified"] else "date not stated", f"read {x['retrieved_on']}"]
+                 " and ".join([f"published {x['published']}"] * bool(x["published"]) + [f"changed {x['modified']}"] * bool(x["modified"])) or "date not stated", f"read {x['retrieved_on']}"]
         return "; ".join(e(p, 400) for p in parts)
     out = [f"# {e(report['topic']) or 'Research'}", "", f"> {report['note']}", ""]
     for q in report["questions"]:
