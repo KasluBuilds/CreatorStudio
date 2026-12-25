@@ -354,5 +354,6 @@
         h('p', null, 'Orbit is the name of the development supervisor and its observability view. This window is still the Creator Studio Dashboard: file names, release names and identifiers keep their existing names. Account usage is shown only when the snapshot labels it OBSERVED; otherwise it says unavailable and why.')));
   }
 
+  D.parts = { pill, card, empty, table, freshPill };          // shared with jobs-view.js
   D.views = { renderOrbit, renderOverview, renderProgress, renderAgent, renderRoadmap, renderGate, renderMarkdown, statePill, STATE_LABEL };
 })();
