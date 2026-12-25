@@ -23,7 +23,7 @@ Rules:
 
 - Nothing in a project is written, locked or refreshed. The one file written is `--out`, which may not lie in `Projects/` or `Incoming/`.
 - Progress counts finished stages. It says nothing about time.
-- A leftover run lock blocks the next run for 48 hours. The next steps then say to delete it.
+- A run lock that a crash left behind blocks nothing (`production/lock.py`): the job is interrupted, and the next step is to start the run again.
 - Folders outside the project are cut from every text. Quoted speech in logs, warnings and errors is replaced by `"(left out)"`; only a question keeps its own words.
 - Changed results are noticed by size. `python -m creator_state check <slug>` compares the content.
 - Files are read so that a running production is not disturbed (`files.py` says how and why).

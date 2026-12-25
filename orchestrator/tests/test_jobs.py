@@ -152,7 +152,7 @@ class StatusTests(Base):
         j = self.job(p)
         self.assertEqual((j["status"], j["stages"][1]["duration_s"], j["operation"]["what"]), ("interrupted", None, "recognise speech"))
         self.assertIn("gone", j["reason"])
-        self.assertEqual(j["next"], ["delete .production.lock in Projects/film", "python -B -m production run film"])
+        self.assertEqual(j["next"], ["python -B -m production run film"])
 
     def test_a_process_number_that_was_given_to_a_newer_program_does_not_count(self):
         p = self.project()
@@ -161,12 +161,36 @@ class StatusTests(Base):
         found = run_lock(lock, Reader())
         self.assertEqual((found["alive"], "newer program" in found["why"]), (False, True) if os.name == "nt" or Path("/proc/stat").exists() else (True, False))
 
-    def test_an_unreadable_lock_is_not_a_running_job(self):
+    def test_a_lock_that_names_nobody(self):
         p = self.project()
         lock = write(p.dir / ".production.lock", "")
         self.assertTrue(run_lock(lock, Reader())["alive"])           # just created, its content is on the way
         os.utime(lock, (time.time() - 60,) * 2)
+        self.assertIsNone(run_lock(lock, Reader()))                  # emptied by a run that ended properly
+        self.assertEqual(self.job(p)["status"], "not_started")
+        write(lock, "something else")
         self.assertFalse(run_lock(lock, Reader())["alive"])
+
+    def test_a_leftover_lock_changes_nothing_else(self):
+        p = self.project()
+        p.start_stage("ingest")
+        p.fail_stage("ingest", "BROKEN: it is")
+        without = self.job(p)
+        self.lock(p, dead_pid())
+        self.assertEqual(self.job(p), without)
+
+    def test_a_real_run_is_seen_and_not_disturbed(self):
+        from production import runner
+        p, seen = self.project(), []
+
+        def stage(ctx):
+            seen.append(self.job(p))
+            raise NeedsInput("NOT_INGESTED", "no footage", "do this")
+        with mock.patch.dict(runner.stages.HANDLERS, {"ingest": stage}):
+            runner.run(p)
+        self.assertEqual((seen[0]["status"], seen[0]["current_stage"]), ("running", "ingest"))
+        self.assertFalse((p.dir / ".production.lock").exists())
+        self.assertEqual(self.job(p)["status"], "waiting")
 
     def test_a_stage_started_by_hand_is_not_running(self):
         p = self.project()

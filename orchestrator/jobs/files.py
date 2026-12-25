@@ -99,8 +99,9 @@ def _process_start(pid: int) -> float | bool:
 
 
 def run_lock(path: Path, reader: Reader) -> dict | None:
-    """The lock a production run holds: {"alive": bool, "since": time, "why": text}, or None without a lock. The file alone proves
-    nothing: a crash leaves it behind, and its process number may meanwhile belong to another program."""
+    """Who the run lock names (production/lock.py): {"alive": bool, "since": time, "why": text}, or None without one. The file alone
+    proves nothing: a crash leaves it behind, and its process number may meanwhile belong to another program. The lock itself belongs
+    to the operating system and is not tried here, because trying it could turn away a run that is just starting."""
     try:
         made = os.stat(path).st_mtime
         text = reader.read(path).decode("ascii", "replace")
@@ -109,9 +110,11 @@ def run_lock(path: Path, reader: Reader) -> dict | None:
     except OSError as exc:
         return {"alive": False, "since": None, "why": f"the run lock cannot be read ({type(exc).__name__})"}
     since = datetime.fromtimestamp(made, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    if not text and time.time() - made >= 10:       # a run that ended properly empties the file before it removes it
+        return None
     number = text.partition("pid=")[2].split(" ")[0].strip()
     if not number.isdigit() or not 0 < int(number) < 2**32:
-        fresh = 0 <= time.time() - made < 10        # the file exists for a moment before its content does
+        fresh = not text                            # the file exists for a moment before its content does
         return {"alive": fresh, "since": since, "why": "" if fresh else "the run lock names no process"}
     start = _process_start(int(number))
     if start is False:

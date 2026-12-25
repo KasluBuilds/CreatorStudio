@@ -244,8 +244,6 @@ def _job(folder: Path, state: dict, reader: Reader, now: str, prices) -> dict:
     if status == "not_started":
         steps.append(f"python -B -m production start <folder> --project {slug}")
     elif status not in ("running", "completed"):
-        if left_lock:
-            steps.append(f"delete {RUN_LOCK} in Projects/{slug}")
         steps.append(_run(slug))
 
     ops = [{"stage": s, "what": say(op["description"]), "since": op["started_at"], "attempts": op.get("attempts", 1)}
@@ -253,8 +251,6 @@ def _job(folder: Path, state: dict, reader: Reader, now: str, prices) -> dict:
     events, cut = _events(folder, reader)
     outputs, more_outputs = _outputs(folder, state)
     warnings = [say(f"{f['code']}: {f['message']}") for f in critical]
-    if left_lock and status in ("completed", "waiting", "failed"):
-        warnings.append(say(f"a run lock was left behind: {lock['why']}"))
     warnings += [say(f"{e['id']} ({e['stage'] or 'project'}): {e['message']}") for e in open_errors if e["kind"] != "stage_failed"]
     from_log: dict[str, list] = {}
     for e in events:            # as in REPORT.md: only the newest attempt of each stage
