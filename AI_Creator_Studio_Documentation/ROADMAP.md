@@ -104,7 +104,7 @@ Implemented 2026-11-08 in `orchestrator/creator_dna/` (details: `CREATOR_DNA.md`
 
 Foundations: `orchestrator/research/` (M-RSR-01) and `orchestrator/assets/` (M-AST-01). Since 2026-12-24 live providers exist (`research_providers`, `asset_sources`); `production` uses them. `[~]` below means: implemented and tested on synthetic media, not on real footage. M-RSR-02 and M-AST-02 stay open.
 
-- [~] Implement Research Agent and source-quality rules. (Searches public sources, rates them by rule, opens them within limits and `robots.txt`, and takes exact quotes, `source_reading`. Shows where sources differ. News and optional general search, PDFs when `pypdf` is installed, a readable report. General search needs a service Lukas chooses; a quote counts as checked only when a named person checked it.)
+- [~] Implement Research Agent and source-quality rules. (Searches public sources, rates them by rule, opens them within limits and `robots.txt`, and takes exact quotes, `source_reading`. Shows where sources differ. News and optional general search, PDFs when `pymupdf` is installed, a readable report. General search needs a service Lukas chooses; a quote counts as checked only when a named person checked it.)
 - [~] Add topic/trend discovery and research briefs. (Topic search, and an outline of what a recording should cover, `outline`; `trends` measures interest from Wikipedia, news and Hacker News and invents no reason for a rise. The pipeline does not call `trends` yet.)
 - [~] Implement Asset Agent. (Own library, drawn cards and charts, Wikimedia Commons; no generated images.)
 - [~] Add rights/provenance manifest and automated rejection rules. (Outside files need a named person's attestation; no real file has been attested.)

@@ -52,6 +52,6 @@ what comes next.
 - 01:28 to 08:12 the account's usage limit stopped every session. Nothing was lost; all builders continued from their worktrees.
 - 08:12 Lukas set the new end to 13:00. Until 08:49 merged: #295, #296, #298. In review or being built: all other tasks.
 - 08:50 to 13:10 the usage limit again. After it only closing work: one more round of review per finished pull request, no new task.
-- 13:37 and later merged: #299, then #304, #301, #300, #297, #303, #302, #305, one after the other through the merge gate.
+- 13:37 to 14:12 merged one after the other through the merge gate: #299, #301, #297, #303, #300, #302, #305, #304. The full regression passed on a merge of the same branches; `main` at `3358d85` has exactly those files.
 - #306 stays open (a fix belongs in a package without an owner). Part 2 of T-PRD-004 is a checkpoint on `wip/t-prd-004-b`.
 - Final state, open work and next steps: `HANDOFF.md` in this folder.
