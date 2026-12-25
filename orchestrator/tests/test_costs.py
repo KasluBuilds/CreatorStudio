@@ -89,6 +89,12 @@ class LedgerTests(Base):
             self.add(**{FAKE_KEY: 1})
         self.assertNotIn(FAKE_KEY, str(c.exception))
 
+    def test_known_shapes_of_keys_without_a_digit_are_refused(self):
+        for key in ("hf" + "_" + "abCdEfGhIjKlMnOpQrStUv", "AK" + "IA" + "ABCDEFGHIJKLMNOP", "aB" * 20):
+            with self.assertRaises(CostError):
+                self.add(note=f"used {key} here")
+        self.assertFalse(self.ledger.path.exists())
+
     def test_ordinary_names_are_accepted(self):
         for model in ("claude-haiku-4-5-20251001", "anthropic.claude-sonnet-4-5-20250929-v1:0", "ggml-large-v3-turbo-q5_0"):
             self.add(model=model)
@@ -226,6 +232,13 @@ class RecorderTests(Base):
             self.assertEqual(self.ledger.read()[0][-1]["outcome"], outcome)
         self.assertNotIn(b"secret words", self.ledger.path.read_bytes())
 
+    def test_a_body_that_breaks_after_saying_ok_is_not_ok(self):
+        with self.assertRaises(ZeroDivisionError), Recorder(self.dir, "my-video").measure("research", kind="api_call") as m:
+            m.set(outcome="ok", input_tokens=7)
+            1 / 0
+        e = self.ledger.read()[0][0]
+        self.assertEqual((e["outcome"], e["input_tokens"]), ("failed", 7))
+
     def test_bad_reported_fields_do_not_lose_the_entry(self):
         said = []
         r = Recorder(self.dir, "my-video", warn=said.append)
@@ -313,6 +326,21 @@ class CliTests(Base):
         self.assertEqual(self.run_cli("check", self.dir)[0], 0)
         self.add(retry_of="c-nobody", attempt=2)
         self.assertEqual(self.run_cli("check", self.dir)[0], 1)
+
+    def test_a_call_imported_into_two_projects_is_one_call(self):
+        other = self.dir.parent / "second"
+        other.mkdir()
+        usage = {"input_tokens": 1000000, "output_tokens": 0, "server_tool_use": {"web_search_requests": 50}}
+        file = self.dir / "s.jsonl"
+        file.write_text(json.dumps({"type": "assistant", "timestamp": T, "message": {"id": "m1", "model": "fast", "stop_reason": "end_turn", "usage": usage}}), encoding="utf-8")
+        stage = {"id": f"stage:ingest:1:{T}", "time": T, "stage": "ingest", "kind": "local_compute", "duration_s": 1}
+        for d in (self.dir, other):
+            text = self.run_cli("import-claude", d, file, "--provider", "acme")[1]
+            self.assertIn("50 web search(es)", text)
+            Ledger(ledger_file(d)).add_new([{**stage, "job": d.name}])                 # two projects that started in the same second
+        s = json.loads(self.run_cli("show", self.dir, other, "--json")[1])
+        self.assertEqual((s["total"]["entries"], s["total"]["tokens"]["input_tokens"]["known"]), (3, 1000000))
+        self.assertIn("1 call(s) are in the ledgers of several projects", self.run_cli("check", self.dir, other)[1])
 
     def test_missing_ledger_and_folder(self):
         code, text = self.run_cli("show", self.dir)

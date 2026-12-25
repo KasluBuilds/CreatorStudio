@@ -27,7 +27,7 @@ cache_write_tokens, calls, attempt, retry_of, fallback_from, duration_s, charged
 - `null` means nobody reported it. It is counted as unknown, never as 0.
 - `input_tokens` are those billed at the full input price. If a provider counts cached tokens inside the input, subtract them first.
 - `charged` is only for an amount the provider itself reported as billed. Claude Code's own `total_cost_usd` is an estimate and is not imported.
-- Text is one short line. Anything shaped like a key or password is refused. Prompts cannot be recognised as such; do not put them in `note`.
+- Text is one short line. Known shapes of keys and passwords are refused; a key of an unknown shape is not recognised. Prompts, paths and addresses are not recognised either; do not put them in `note`.
 - A cut-off or damaged line is named by `show` and `check` and is not in the sums. The next entry starts on a line of its own.
 
 **Prices.** The code contains none. You write the file; the numbers here are **invented**:
@@ -48,4 +48,6 @@ cache_write_tokens, calls, attempt, retry_of, fallback_from, duration_s, charged
 Time is the time during which something ran: a call inside a stage or two calls at once count once. Therefore the times and local estimates of the groups can add up to more than the total.
 
 Limits: no prices per minute of audio, per image or per gigabyte (use `per_call` or `charged`); one local machine; a wrong entry can only be corrected by hand;
+Several projects shown together: a call that was imported into more than one counts once, for the project named first. A Claude message imported before it was finished keeps "output tokens not reported", also after a second import. Web searches of the provider are named at the import, not priced; all cache writes share one price.
+
 `import-stages` knows whole stages to the second, and a stage that waits for a person or a network also counts as machine time; with a subscription the estimate shows list prices, not what you pay.

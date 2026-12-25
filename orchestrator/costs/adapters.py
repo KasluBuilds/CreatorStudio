@@ -84,6 +84,7 @@ def claude_entries(source: str | os.PathLike | Iterable[Any], *, job: str, stage
     problems = [f"{bad} damaged line(s) were passed over"] if bad else []
     found: dict[str, dict] = {}
     nameless = untimed = 0
+    searches: dict[str, int] = {}
     for r in records:
         msg = r.get("message")
         if r.get("type") != "assistant" or not isinstance(msg, Mapping) or not isinstance(msg.get("usage"), Mapping) or msg.get("model") == "<synthetic>":
@@ -98,6 +99,10 @@ def claude_entries(source: str | os.PathLike | Iterable[Any], *, job: str, stage
         e = found.setdefault(msg["id"], {"id": f"claude:{msg['id']}", "time": when, "job": job, "stage": stage, "kind": "api_call", "provider": provider,
                                          "model": msg.get("model"), "done": False, **dict.fromkeys(_USAGE.values())})
         e["done"] = e["done"] or msg.get("stop_reason") is not None
+        tools = msg["usage"].get("server_tool_use")
+        n = tools.get("web_search_requests") if isinstance(tools, Mapping) else None
+        if isinstance(n, int) and n > 0:
+            searches[msg["id"]] = max(n, searches.get(msg["id"], 0))
         for theirs, ours in _USAGE.items():
             n = msg["usage"].get(theirs)
             if isinstance(n, int) and not isinstance(n, bool) and n >= 0:
@@ -107,4 +112,5 @@ def claude_entries(source: str | os.PathLike | Iterable[Any], *, job: str, stage
             e["output_tokens"] = None
     problems += [f"{nameless} message(s) without an id were passed over"] if nameless else []
     problems += [f"{untimed} line(s) without a time were passed over; give a time"] if untimed else []
+    problems += [f"{sum(searches.values())} web search(es) of the provider are not in the ledger; they may cost extra"] if searches else []
     return list(found.values()), problems

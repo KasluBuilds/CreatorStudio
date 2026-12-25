@@ -21,7 +21,10 @@ LARGEST = 10**12
 _TEXTS = {"id": 160, "job": 100, "stage": 60, "provider": 80, "model": 120, "retry_of": 160, "fallback_from": 200, "note": 200}
 FIELDS = ("id", "time", "job", "stage", "kind", "provider", "model", *TOKENS, "calls", "attempt", "retry_of", "fallback_from",
           "duration_s", "charged", "currency", "outcome", "note")
-_KEY_SHAPE = re.compile(r"(?=[A-Za-z_]*\d)(?=[\d_]*[A-Za-z])[A-Za-z0-9_]{32,}")      # one long run of letters and digits
+_KEY_SHAPE = re.compile(r"(?=[A-Za-z_]*\d)(?=[\d_]*[A-Za-z])[A-Za-z0-9_]{32,}"      # one long run of letters and digits
+                        r"|(?=[A-Za-z_]*[a-z])(?=[A-Za-z_]*[A-Z])[A-Za-z_]{32,}"                    # or of small and capital letters
+                        r"|(?<![A-Za-z0-9])(?:hf_|sk-|gsk_|xox[a-z]-|gh[a-z]_|github_pat_|glpat-|AIza|ya29\.)[A-Za-z0-9_-]{16,}"
+                        r"|(?<![A-Za-z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}")
 
 
 class CostError(ValueError):

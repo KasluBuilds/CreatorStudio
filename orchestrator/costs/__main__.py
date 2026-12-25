@@ -55,12 +55,20 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _read(projects: list[str]) -> tuple[list[dict], list[str]]:
-    entries, problems = [], []
+    entries, problems, seen, twice = [], [], set(), 0
     for folder in dict.fromkeys(map(_folder, projects)):
         file = ledger_file(folder)
         rows, bad = Ledger(file).read()
-        entries += rows
+        for e in rows:
+            # One call imported into two projects is one call. The id of a stage names no project, so those are never the same.
+            key = (e["id"], str(folder) if e["id"].startswith("stage:") else "")
+            twice += key in seen
+            if key not in seen:
+                seen.add(key)
+                entries.append(e)
         problems += [f"{folder.name}: {x}" for x in bad] + ([] if file.exists() else [f"{folder.name}: no ledger, so nothing is known about its costs"])
+    if twice:
+        problems.append(f"{twice} call(s) are in the ledgers of several projects; each is counted once, for the project named first")
     return entries, problems
 
 

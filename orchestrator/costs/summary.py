@@ -87,7 +87,7 @@ def summarize(entries: Iterable[Mapping[str, Any]], prices: PriceList | None = N
 
 
 def _money(sums: Mapping[str, float]) -> str:
-    return " + ".join(f"{v:.2f} {c}" if v >= 1 or v == 0 else f"{v:.6f} {c}" for c, v in sums.items())
+    return " + ".join(f"{v:.2f} {c}" if v >= 1 or v == 0 else (f"{v:.6f} {c}" if v >= 0.000001 else f"under 0.000001 {c}") for c, v in sums.items())
 
 
 def _time(s: float | None) -> str:

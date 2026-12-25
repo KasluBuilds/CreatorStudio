@@ -49,6 +49,8 @@ class Recorder:
             raise
         finally:
             base |= {"duration_s": round(time.perf_counter() - began, 3), "outcome": outcome}
+            if outcome != "ok":
+                m.extra.pop("outcome", None)        # the body said how it went before it broke
             try:
                 try:
                     entry = new_entry(**{**base, **m.extra})
