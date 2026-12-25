@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -73,6 +74,9 @@ class Hints(unittest.TestCase):
     def test_one_person_who_changes_place(self):
         got = self.rows(6, *[[face(0.2)]] * 12, *[[face(0.8)]] * 12)
         self.assertEqual([(r["start_s"], r["end_s"], r["x"], r["width"], r["estimated"]) for r in got], [(10, 13, 0.2, 0.24, True), (13, 16, 0.8, 0.24, True)])
+
+    def test_a_face_that_is_almost_out_of_the_picture_gives_no_row(self):
+        self.assertEqual(self.rows(2, *[[face(-0.03, w=0.02)]] * 8), [])
 
     def test_everybody_in_front_and_nobody_behind(self):
         both = self.rows(2, *[[face(0.2), face(0.8)]] * 8)
@@ -152,6 +156,15 @@ class Recordings(unittest.TestCase):
             look(self.clip, 0, 6, broken, width=640, height=360)
         self.clip.rename(self.clip.with_name("b.mp4"))                      # Windows refuses this while ffmpeg reads the file
         self.clip.with_name("b.mp4").rename(self.clip)
+
+    def test_a_reader_that_never_ends_is_stopped(self):
+        from subject_detection import look as _             # noqa: F401 - the package's function hides the module of the same name
+        module = sys.modules["subject_detection.look"]
+        real = subprocess.Popen
+        with unittest.mock.patch.object(module.subprocess, "Popen", lambda argv, **kw: real([sys.executable, "-c", "import time; time.sleep(60)"], **kw)):
+            got = look("x.mp4", 0, 0.1, white_box, width=320, height=180, timeout_s=0.5)
+        self.assertEqual((got.status, got.pictures), ("failed", 0))
+
 
 
 class Model(unittest.TestCase):

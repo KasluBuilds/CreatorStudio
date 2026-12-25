@@ -1,5 +1,6 @@
 """Faces of neighbouring pictures joined to tracks. A track is "person 1", "person 2" ... within one look at one recording; whoever leaves
-the picture and comes back later, or is seen again after a cut, gets a new number, because knowing better would mean recognising them."""
+the picture and comes back later gets a new number, and somebody else at the same place right after a cut keeps the old one: knowing better
+would mean recognising them."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field

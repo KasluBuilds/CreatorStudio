@@ -24,7 +24,8 @@ def _window(tracks: Sequence[Track], a: float, b: float) -> tuple[float, float] 
         return None
     largest = max(h for _, _, h in people)
     front = [(x, w) for x, w, h in people if h >= BACKGROUND * largest]
-    return max(0.0, min(x - BODY * w / 2 for x, w in front)), min(1.0, max(x + BODY * w / 2 for x, w in front))
+    lo, hi = max(0.0, min(x - BODY * w / 2 for x, w in front)), min(1.0, max(x + BODY * w / 2 for x, w in front))
+    return (lo, hi) if hi > lo else None        # a face that is almost out of the picture
 
 
 def hints_from(tracks: Sequence[Track], start_s: float, end_s: float) -> list[dict]:
