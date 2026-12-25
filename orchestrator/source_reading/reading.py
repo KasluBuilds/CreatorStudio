@@ -242,9 +242,10 @@ def _fetch(url: str, web: Web, today: dt.date) -> dict:
             if not _continues(got.final_url, page.final_url, number) or page.content_type == PDF:
                 raise ReadError("OTHER_PAGE", "the address leads to another page")
             more = extract(page)
-        except ReadError as exc:
-            notes.append(f"part {number} of the article could not be read ({exc}); there may be more")
-            complete = exc.code not in _TEMPORARY
+        except Exception as exc:  # noqa: BLE001 - whatever is wrong with a part, the parts before it are good
+            known = isinstance(exc, ReadError)
+            notes.append(f"part {number} of the article could not be read ({exc if known else type(exc).__name__}); there may be more")
+            complete = not (known and exc.code in _TEMPORARY)
             break
         new = [b for b in more.text.split("\n\n") if b not in blocks]         # what every part repeats is kept once
         if not new:
@@ -279,6 +280,8 @@ def _page(url: str, folder: Path, web: Web, today: dt.date) -> tuple[dict, str]:
         if stored is not None:                              # what was read before is better than nothing
             return stored, name
         raise
+    if stored is not None and not page["complete"] and len(page["text"]) < len(stored["text"]):
+        return stored, name
     folder.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=folder, suffix=".tmp")
     try:
