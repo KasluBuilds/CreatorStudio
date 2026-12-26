@@ -147,10 +147,11 @@ def _conflicts(report: Mapping, claims: Mapping[str, dict], same: Mapping[str, s
 def _choose_key(claims: list[dict], questions: Sequence[str], topic: str, sources: Mapping[str, Mapping]) -> None:
     """Sets `key_for`: the questions a quote is most likely to help with. Counting words, not understanding.
 
-    A question that asks for a temperature, a time, a share or a pH needs a quote that states one. Then words shared with the
+    A question that asks for a temperature, a time, a share or a pH needs a quote that states one; for "how large" or "how many" a
+    quote with a number goes first, but none is left out, because a number can be written in many ways. Then words shared with the
     question, then with the topic, a stated amount and the kind of source; a sentence that only cites another work, and a site
     that is already there, step back. Disputed quotes always stay."""
-    about = stems(topic)
+    about, order = stems(topic), {}
     for c in claims:
         c["key_for"], c["not_mentioned"] = [], []
     for i, q in enumerate(questions, 1):
@@ -165,22 +166,23 @@ def _choose_key(claims: list[dict], questions: Sequence[str], topic: str, source
             if wanted:                                   # a temperature, but of what?
                 rest = re.findall(r"[^\W\d_]{4,}", _ASKED.sub(" ", q))
                 c["not_mentioned"] = [w for w in rest if stems(w) and not stems(w) & (stems(c["text"]) | about)]
-            if not wanted or wanted & _stated(c, size):
+            if wanted <= {"number"} or wanted & _stated(c, size):
                 words, title = stems(c["text"]), stems(sources[c["source"]]["title"])
                 named = 2 * len(words & (stems(q) - about)) + min(1, len(words & about))
                 if "number" in wanted:                       # the size word is no subject; the size that was asked for goes before any other number
-                    named = len(words & stems(HOW_MUCH.sub(" ", q))) + (3 * bool(size[0].search(c["text"])) if size else 0)
+                    named = len(words & stems(HOW_MUCH.sub(" ", q))) + (3 * bool(size[0].search(c["text"])) if size else 0) + 4 * ("number" in _stated(c, size))
                 left.append((named + min(2, len(title & about)) + (c["kind"] in (PRIMARY, ACADEMIC))
                              + ("number" not in wanted and any(a.what != "year" for a in amounts(c["text"], c["language"]))) - 2 * bool(_CITES.search(c["text"])), c))
         while left and len(taken) < KEY_PER_QUESTION:
             best = max(left, key=lambda x: x[0] - 2 * sum(site(t["url"]) == site(x[1]["url"]) for t in taken))
             left.remove(best)
             taken.append(best[1])
+            order.setdefault(best[1]["id"], len(taken))
             best[1]["key_for"].append(f"q{i}")
-    claims.sort(key=lambda c: (not c["key_for"], c["questions"][0]))
+    claims.sort(key=lambda c: (not c["key_for"], c["questions"][0], order.get(c["id"], 0)))        # the best first
 
 
-_CITES = re.compile(r"\bet al\b|\([^()]*\b(?:19|20)\d\d[a-z]?\)")
+_CITES = re.compile(r"\bet al\b|\([^()]*\b(?:19|20)\d\d[a-z]?\)|^\W*citation:|\bretrieved \d")
 _ASKED = re.compile(rf"(?<!\w)(?:{'|'.join(ASKED.values())})(?!\w)", re.I)
 
 
@@ -189,9 +191,15 @@ def asked_amounts(question: str) -> set[str]:
     return found - {"number"} or found                   # "how long" asks for a time, not for any number
 
 
+_IN_WORDS = {False: re.compile(r"\b(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|(?:thir|four|fif|six|seven|eigh|nine)teen|(?:twen|thir|for|fif|six|seven|eigh|nine)ty|half|once|"
+                               r"(?:every|each|per|an?) (?:hour|day|week|month|year)|hourly|daily|weekly|monthly|yearly|annually)\b", re.I),
+             True: re.compile(r"\b(?:dva|dvije|tri|četiri|pet|šest|sedam|osam|devet|deset|(?:jeda|dva|tri|četr|pet|šes|sedam|osam|devet)naest|(?:dva|tri|četr|pe|šez|sedam|osam|deve)deset|sto|pola|jednom|"
+                              r"svak\w+ (?:sat|dan|tjedan|mjesec|godin)\w*|dnevno|tjedno|mjesečno|godišnje)\b", re.I)}
+
+
 def _stated(c: Mapping, size) -> set[str]:
     kinds = {a.what for a in amounts(c["text"], c["language"])}
-    return kinds | ({"number"} if states_a_number(c["text"]) or size and kinds & size[1] else set())
+    return kinds | ({"number"} if states_a_number(c["text"]) or _IN_WORDS[c["language"] == "hr"].search(c["text"]) or size and kinds & size[1] else set())
 
 
 def _fits(a: Mapping, b: Mapping) -> bool:
@@ -283,7 +291,10 @@ def _unknowns(topic: Mapping, report: Mapping, claims: Sequence[Mapping],
             out.append(analysis(f"Quotes touch it, but none states what is asked ({', '.join(sorted(asked_amounts(q)))}): {q}",
                                 code="NOT_STATED", question=f"q{i}"))
             continue
-        if all(c["not_mentioned"] for c in key):
+        if asked_amounts(q) == {"number"}:
+            if not any("number" in _stated(c, _asked_size(q)) for c in key):
+                out.append(analysis(f"No number was seen in the key quotes; read them, it can be written in another way: {q}", code="NUMBER_NOT_SEEN", question=f"q{i}"))
+        elif all(c["not_mentioned"] for c in key):
             out.append(analysis(f"A quote states a {' or '.join(sorted(asked_amounts(q)))}, but none mentions: "
                                 f"{', '.join(key[0]['not_mentioned'])}. It is probably no answer to: {q}",
                                 code="PERHAPS_NO_ANSWER", question=f"q{i}"))

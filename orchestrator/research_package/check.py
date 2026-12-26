@@ -19,6 +19,7 @@ from source_reading.statements import Statement, holds
 from .assemble import SCHEMA, mended
 from .assemble import package as assemble
 from .choice import is_person
+from .handover import outline_of, talking_points
 from .suggest import contents, unsupported
 
 TYPES = ("quotation", "paraphrase", "analysis", "suggestion")
@@ -125,6 +126,7 @@ def _again(p: Mapping, folder: Path, add) -> None:
     except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError) as exc:
         add("FILES_UNREADABLE", "research", f"choice, search or reading cannot be used for the comparison: {type(exc).__name__} {exc}")
         return
+    made["talking_points"] = talking_points(made, outline_of(made, reading))
     made = json.loads(json.dumps(made))
     of_source = ("title", "authors", "publisher", "published", "modified", "dated", "kind", "stated_by")
     for part, code, names in (("sources", "SOURCE_DIFFERS", of_source), ("claims", "CONFIDENCE_DIFFERS", ("confidence",))):
@@ -133,8 +135,10 @@ def _again(p: Mapping, folder: Path, add) -> None:
             wrong = [n for n in names if x["id"] in before and x[n] != before[x["id"]][n]]
             if wrong:
                 add(code, x["id"], f"not what the stored files give: {', '.join(wrong)}")
-    for part in made.keys() - {"schema", "made_at", "sources", "claims"}:
-        if made[part] != p.get(part):
+            elif part == "claims" and x["id"] in before and x != before[x["id"]]:
+                add("PART_DIFFERS", x["id"], "not what the stored files give")
+    for part in (made.keys() | p.keys()) - {"schema", "made_at", "sources", "claims", "sha256", "settings", "settings_notes"}:
+        if part not in made or made[part] != p.get(part):
             add("PART_DIFFERS", part, "not what the stored files give")
     if [x["id"] for x in made["claims"]] != [x["id"] for x in p["claims"]]:
         add("PART_DIFFERS", "claims", "the stored files give other claims, or another order")

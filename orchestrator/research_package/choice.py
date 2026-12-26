@@ -18,7 +18,8 @@ _HR = re.compile(r"[čćžšđ]|\b(?:koji|koja|koje|kako|koliko|gdje|kada|zbog|m
 # names of programs and companies; "human:Claude Dupont" stays a person
 _NAMES = (r"codex|gemini|copilot|llama|mistral|grok|deepseek|qwen|claude|opus|sonnet|haiku|fable|openai|anthropic|ai|llm|bot|robot|chatbot|assistant|agent|model|program|script|system|"
           r"supervisor|worker|production")
-_PROGRAM = re.compile(rf"(?:(?:topic|research)_\w+|(?:\w{{0,20}}gpt|(?:{_NAMES})+)(?:v?\d[\w.]*|code|pro|mini)*+(?:[\s._/-]+(?:v?\d[\w.]*|(?:{_NAMES}|gpt|code|pro|mini)+))*+)", re.I)
+_MORE = "code|pro|mini|max|flash|nano|lite|ultra|turbo|session"
+_PROGRAM = re.compile(rf"(?:(?:topic|research)_\w+|(?:\w{{0,20}}gpt|(?:{_NAMES})+)(?:v?\d[\w.]*|{_MORE})*+(?:[\s._/-]+(?:[a-z]?\d[\w.]*|(?:{_NAMES}|gpt|{_MORE})+))*+)", re.I)
 
 
 def is_person(by: Any) -> bool:

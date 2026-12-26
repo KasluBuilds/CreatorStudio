@@ -302,16 +302,28 @@ class SourceTests(Case):
         """Found with the first real topic: the size stood on three pages and no quote gave it, because "large" was looked for as a word."""
         ask, topic, size = "How large is the mushroom genome?", {"title": "Mushroom genome was read"}, "The oyster mushroom has a genome of 35 million letters, they wrote."
         p = self.make({A: html("By studying large genomes, scientists hope to learn how mushrooms grow and adapt.", size)}, questions=[ask], topic=topic)
-        self.assertEqual([c["text"] for c in p["claims"] if c["key_for"]], [size])
-        self.assertNotIn("NOT_STATED", {u.get("code") for u in p["unknowns"]})
+        self.assertEqual([c["text"] for c in p["claims"] if c["key_for"]][0], size)
+        self.assertNotIn("NUMBER_NOT_SEEN", {u.get("code") for u in p["unknowns"]})
         q = self.make({A: html("By studying large genomes, scientists hope to learn how the mushroom genome changed in 2024.")}, folder=self.dir.with_name("other"), questions=[ask], topic=topic)
-        self.assertIn("NOT_STATED", {u.get("code") for u in q["unknowns"]})             # a year is no size
+        self.assertIn("NUMBER_NOT_SEEN", {u.get("code") for u in q["unknowns"]})        # a year is no size
         self.assertEqual((asked_amounts("How long does it take?"), asked_amounts("Kolik je genom?")), ({"time"}, {"number"}))
 
+    def test_an_answer_in_words_stays_a_key_quote(self):
+        for n, (ask, title, answer, lang, seen) in enumerate((
+                ("How many flushes does a bag give?", "Mushroom growing", "A bag of straw usually gives three flushes before it is empty.", "en", True),
+                ("How often should the mushrooms be misted?", "Mushroom growing", "The mushrooms should be misted daily until they are ready for harvest.", "en", True),
+                ("Koliko često treba prskati bukovače?", "Uzgoj bukovača", "Bukovače treba prskati svaki dan čistom vodom dok ne narastu.", "hr", True),
+                ("How much light do oyster mushrooms need?", "Mushroom growing", "Oyster mushrooms need only weak indirect light, as in a normal room.", "en", False))):
+            with self.subTest(ask):
+                p = self.make({A: html(answer, lang=lang, title=title)}, folder=self.dir.with_name(f"w{n}"), questions=[ask], topic={"title": title})
+                self.assertEqual([c["text"] for c in p["claims"] if c["key_for"]], [answer])
+                codes = {u.get("code") for u in p["unknowns"]}
+                self.assertEqual(("NUMBER_NOT_SEEN" not in codes, "NOT_STATED" in codes), (seen, False))
+
     def test_names_of_programs_and_of_people(self):
-        for name in ("GPT 5.2 Codex", "Opus 5.6", "Sonnet", "claude-code", "Claude 3 Opus", "topic_radar", "ClaudeBot", "ChatGPT"):
+        for name in ("GPT 5.2 Codex", "Opus 5.6", "Sonnet", "claude-code", "Claude 3 Opus", "topic_radar", "ClaudeBot", "ChatGPT", "GPT-5.2-Codex-Max", "Gemini Flash", "DeepSeek R1", "Claude Code session"):
             self.assertFalse(is_person(f"human:{name}"), name)
-        for name in ("Ana", "Claude Dupont", "Ana 2", "Marko Agentić", "Aida"):
+        for name in ("Ana", "Claude Monet", "Ai Weiwei", "Claude Dupont", "Ana 2", "Marko Agentić", "Aida"):
             self.assertTrue(is_person(f"human:{name}"), name)
         start = time.monotonic()
         is_person("human:claude " + "1" * 200 + " x!")
@@ -325,6 +337,8 @@ class SourceTests(Case):
         self.assertEqual((_date("reference", "2005-07-08", "2005-07-08"), _date("unknown", "2005-07-08", "2005-07-08")), ("changed 2005-07-08", "published 2005-07-08"))
         for text, kind in (("Keep it at -196 °C.", "safety"), ("Add 200 ml of petrol.", "chemicals"), ("Ulij tekući dušik.", "chemicals")):
             self.assertIn(kind, {x["rule"] for x in risks([text], [], {"topic": {"title": ""}, "angle": "", "audience": ""}, "en")}, text)
+        for text in ("Čuvaj žive kulture u hladnjaku.", "Živa bića trebaju vodu.", "Arsenal je pobijedio.", "The nitrogen content is low.", "Mercury is the first planet."):
+            self.assertFalse(risks([text], [], {"topic": {"title": ""}, "angle": "", "audience": ""}, "en"), text)
 
     def test_sentences_about_other_things_are_no_dispute(self):
         p = self.make({A: html("The substrates are used in a bag with a diameter of 250 mm and a height of 850 mm."), B: html("The grains that are used for other substrates are packed in a small bag of 20 cm.")})
@@ -375,6 +389,8 @@ class CheckTests(Case):
         p = self.make()
         self.assertEqual({x.code for x in check({**p, "note": "all checked"}, self.dir)}, {"PACKAGE_CHANGED", "PART_DIFFERS"})
         for part, change in (("conflicts", lambda x: x["conflicts"].clear()), ("unknowns", lambda x: x["unknowns"].clear()), ("risks", lambda x: x["risks"].append({"type": "analysis", "by": "program", "text": "No risk."})),
+                             ("talking_points", lambda x: x["talking_points"][0]["cover"].append({"type": "analysis", "by": "program", "text": "Straw is proven best."})),
+                             ("claims", lambda x: x["claims"][0].update(key_for=[])), ("extra", lambda x: x.update(verdict="Straw is best.")),
                              ("questions", lambda x: x["questions"][0].update(text="Which straw is best?")),
                              ("context", lambda x: x["context"].append({"type": "analysis", "by": "program", "text": "Straw is proven best."}))):
             with self.subTest(part):

@@ -40,7 +40,7 @@ Every line has a type: **quotation** (words of a stored page, with address, date
 
 - **What is opened**: the topic's own addresses (at most six, originals before copies), then the best title of every index, then titles that share words with the
   topic and questions; a site that had its turn steps back. Discussions are not opened.
-- **Key quotes**: at most four per question, chosen by counting words; disputed quotes always stay, so there can be more. A question for a temperature, a time, a share or a pH needs a quote that states one, and "how large", "how old" or "how many" one with a number. A sentence
+- **Key quotes**: at most four per question, chosen by counting words; disputed quotes always stay, so there can be more. A question for a temperature, a time, a share or a pH needs a quote that states one, while for "how large", "how old" or "how many" the quotes with a number go first; if none was seen, the package says so (`NUMBER_NOT_SEEN`). A sentence
   that only cites another work steps back. The others are "weaker matches". If the key quote does not mention the rest of the question, `PERHAPS_NO_ANSWER` says so.
 - **Confidence** is `low` or `medium`, with the reason; `high` needs a person. One site is one voice, the same words elsewhere are a copy. `medium` needs an official or
   scholarly kind, or a second site with a fitting amount in a similar sentence, and nothing against it.
@@ -58,7 +58,7 @@ Every line has a type: **quotation** (words of a stored page, with address, date
 `PAGE_CHANGED`, `QUOTE_NOT_FOUND`, `CLAIM_WITHOUT_SOURCE`, `SOURCE_NOT_READ`, `SOURCE_DIFFERS`, `CLAIM_NOT_QUOTED`, `CONFLICT_INCOMPLETE`, `SOURCE_UPGRADED`, `TYPE_MISSING`,
 `SUGGESTION_WITHOUT_BASIS`, `SUGGESTION_UNSUPPORTED`, `WRITES_DIALOGUE`, `PARAPHRASE_BY_NOBODY`, `PARAPHRASES_DAMAGED`,
 `CONFIDENCE_DIFFERS`, `PART_DIFFERS`, `FILES_UNREADABLE`, `PACKAGE_CHANGED`, `PACKAGE_DAMAGED`, `OUTLINE_UNREADABLE` and the errors of
-`outline`. No problem means "consistent with the stored pages", not "true". The package is made again from the stored files and compared, so one
+`outline`. No problem means "consistent with the stored pages", not "true". The package is made again from the stored files and compared (not `settings`, which name the place of the folder), so one
 made by an earlier version of the rules differs, or is called damaged; build it again. If the stored files and the package are all changed to match, that is not noticed.
 
 ## Observed

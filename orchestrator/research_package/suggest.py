@@ -68,10 +68,10 @@ RISKS = {
             r"otrovn\w+|jestiv\w*|samonik\w+|branj\w+|brati|beru|sakuplja\w*|"
             r"jesti|jede\w*|piti|pije\w*|čaj\w*|sirov\w*",
     "chemicals": r"chemical\w*|pesticid\w*|fungicid\w*|bleach|peroxide|formal\w+|lime|chlorin\w*|acid|poison\w*|hydroxide\w*|lye|caustic\w*|"
-                 r"ammonia|ethanol|methanol|alcohol\w*|solvent\w*|nitrogen|petrol|gasoline|sul(?:ph|f)ur\w*|arsenic\w*|mercury|cyanide\w*|"
+                 r"ammonia|ethanol|methanol|alcohol\w*|solvent\w*|liquid nitrogen|petrol|gasoline|sul(?:ph|f)ur\w*|arsenic\w*|mercury (?:vapou?r|poison\w*|spill\w*)|cyanide\w*|"
                  r"kemikalij\w*|pesticid\w*|fungicid\w*|izbjeljiva\w+|peroksid\w*|vapn\w*|klor\w*|kiselin\w*|otrov\w*|"
                  r"hidroksid\w*|lužin\w*|kaustičn\w*|sod[aeu]|amonijak\w*|etanol\w*|metanol\w*|alkohol\w*|otapal\w*|"
-                 r"dušik\w*|benzin\w*|sumpor\w*|arsen\w*|živ[aeu]|cijanid\w*",
+                 r"tekuć\w* dušik\w*|benzin\w*|sumpor\w*|arsen(?:a|u|om|sk\w*)?|cijanid\w*",
     "safety": r"autoclav\w*|pressure|boil\w*|steam\w*|steril\w+|electric\w*|voltage|flam\w+|explos\w+|knife|saw|gas|burners?|"
               r"autoklav\w*|tlak\w*|kipu\w+|par[aeu]|struj\w+|napon\w*|zapaljiv\w*|eksploz\w+|nož\w*|pil[aeu]|plin\w*|plamen\w*",
     "law": r"law|laws|legal\w*|illegal\w*|permit\w*|licen[cs]e\w*|regulat\w+|banned|zakon\w*|dozvol\w+|propis\w*|zabran\w+|kazn\w+",
