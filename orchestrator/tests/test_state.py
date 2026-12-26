@@ -509,6 +509,33 @@ class TestAtomicityAndLocking(Base):
         self.assertEqual(f.read_text(), "two")
 
 
+class TestLockWhileItIsRemoved(unittest.TestCase):
+    """Windows answers PermissionError for a file that is being removed at this moment."""
+
+    def setUp(self):
+        self._dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self._dir.cleanup)
+        self.path = Path(self._dir.name) / "l.lock"
+
+    def test_a_short_denial_is_tried_again(self):
+        real, denied = os.open, [PermissionError(13, "Permission denied")] * 3
+        with mock.patch.object(util.os, "open", side_effect=lambda *a, **k: (_ for _ in ()).throw(denied.pop()) if denied else real(*a, **k)):
+            with util.FileLock(self.path):
+                self.assertTrue(self.path.exists())
+        self.assertEqual((denied, self.path.exists()), ([], False))
+
+    def test_a_folder_that_cannot_be_written_is_reported(self):
+        with mock.patch.object(util.os, "open", side_effect=PermissionError(13, "Permission denied")), mock.patch.object(util.FileLock, "DENIED_FOR", 0.05):
+            with self.assertRaises(PermissionError):
+                util.FileLock(self.path).__enter__()
+
+    def test_a_denied_look_at_a_held_lock_still_ends(self):
+        self.path.write_text("held", encoding="utf-8")
+        with mock.patch.object(util.Path, "stat", side_effect=PermissionError(13, "Permission denied")):
+            with self.assertRaises(util.LockTimeout):
+                util.FileLock(self.path, timeout=0.1).__enter__()
+
+
 class TestLogs(Base):
     def test_human_and_machine_logs(self):
         self.finish("ingest")
