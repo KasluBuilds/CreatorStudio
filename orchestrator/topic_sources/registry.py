@@ -31,7 +31,7 @@ def _check(r: object, where: str, own: bool) -> dict:
     missing = [k for k in _TEXT if not isinstance(r.get(k), str)]
     if missing:
         raise RegistryError(f"{name}: these fields are needed as text: {', '.join(missing)}")
-    for field, allowed in (("access", ACCESS), ("kind", KINDS), ("reliability", RELIABILITY), ("language", ("hr", "en", "")), ("region", ("HR", ""))):
+    for field, allowed in (("access", ACCESS), ("kind", KINDS), ("reliability", RELIABILITY), ("language", ("hr", "en", "")), ("region", ("HR", "BA", "RS", "GB", "US", ""))):
         if r[field] not in allowed:
             raise RegistryError(f"{name}: {field} is one of {', '.join(repr(x) for x in allowed)}")
     seconds = r["min_interval_s"]
