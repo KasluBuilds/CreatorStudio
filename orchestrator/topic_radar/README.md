@@ -44,11 +44,11 @@ Every topic of different reports lists the words it was joined by, for a person 
 | State | When |
 |---|---|
 | `emerging` | a daily count rises by the rule of `trends` (7 days against 28, with its check for chance), and none falls |
-| `temporary_spike` | five weeks of counts with a day of 3 times the median or more in the last 14 days, and the last three days back near the usual day (their median at most 1.5 times it, none twice). Three or more peaks of similar height with quiet days between them, like a weekly programme, are no spike. The weekly average may still say "rising"; the level is the usual one, so growth is 0.5 |
+| `temporary_spike` | five weeks of counts with a day of 3 times the median or more in the last 14 days, and the last three days back near the usual day (their median at most 1.5 times it, none twice). Three or more peaks of similar height with quiet days between them, like a weekly programme, are no spike unless the average of the last week rises. An earlier wave, also a higher one, changes nothing. The weekly average may still say "rising"; the level is the usual one, so growth is 0.5 |
 | `evergreen` | steady counts, without a fresh news event behind them |
 | `established` | steady counts with new reports; or falling after five full weeks; or reports on 4 or more days over 14 days by 2 publishers (then no direction is claimed) |
 | `breaking` | 3 independent publishers, all within 24 hours. The attention of editors, not of an audience |
-| `not_enough_history` | 2 publishers or some counts, but too few days; the missing number of days is said. Also a jump of the last days, or a peak that is still falling (every day since, or the median of the last three days below 80 % of the three before): no direction yet |
+| `not_enough_history` | 2 publishers or some counts, but too few days; the missing number of days is said. Also a jump of the last days, or a peak that is still falling (every day since, or the median of the last three days below 80 % of the three before): no direction yet. The same when nothing at all was counted in the last seven days |
 | `weak_signal` | one publisher and nothing counted, only old reports, or signals that contradict each other |
 
 One collection never gives growth. "At least 200 searches" is a level without a day and gives no direction. A missing publication date is unknown, a date in the future is not used (a date without a time counts as that whole day).

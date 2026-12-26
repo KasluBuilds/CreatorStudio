@@ -178,6 +178,7 @@ class SameStory(unittest.TestCase):
                 with self.subTest(a, summary=bool(sa)):
                     self.apart(item(a, summary=sa), item(b, "Portal B", summary=sb))
             self.together(item(a), item(a, "Portal B"))
+        self.together(item("US raises tariffs on steel imports from China after talks fail"), item("U.S. raises tariffs on steel imports from China after talks fail", "Portal B"))
         self.together(item("SABOR I VLADA DANAS O PRORAČUNU ZA IDUĆU GODINU"), item("Sabor i Vlada danas o proračunu za iduću godinu", "Portal B"))
         self.assertEqual([s.copy_of for s in stories([item("Sabor izglasao novi zakon o radu"), item("Sabor nije izglasao novi zakon o radu", "Portal B")])], [{}, {}])
         for a, b in (("Vlada će povećati porez na nekretnine iduće godine", "Vlada neće povećati porez na nekretnine iduće godine"),
@@ -277,6 +278,10 @@ class State(unittest.TestCase):
             with self.subTest(k):
                 self.assertEqual((t["state"], part(t, "growth")["value"]), ("temporary_spike", 0.5))
         self.assertEqual(self.state([100] * 24 + [5000, 6000, 5000, 4000, 3000, 2000, 1000, 500, 110, 100, 105])["state"], "temporary_spike", "eight high days, and over")
+        for earlier, now_ in (([100] * 13 + [5000] + [100] * 14, [2000, 1500, 1000, 800, 110, 100, 105]),                      # an earlier wave was higher
+                              ([100] * 5 + [4000] + [100] * 9 + [4000] + [100] * 12, [5000, 3500, 2000, 700, 110, 100, 105])):          # the third peak
+            t = self.state(earlier + now_)
+            self.assertEqual((t["state"], part(t, "growth")["value"], str(max(now_)) in t["state_reason"]), ("temporary_spike", 0.5, True), t["state_reason"])
 
     def test_shares_of_a_usual_day_of_nothing(self):
         def shares(counts):

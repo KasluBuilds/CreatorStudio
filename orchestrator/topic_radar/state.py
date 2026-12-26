@@ -81,21 +81,23 @@ def _course(s: Signal, today: dt.date) -> tuple[str, str]:
     piece = 1 / median(p.out_of for p in points) if whole else 1          # what a single article or view makes; nothing is a peak against zero
     level = max(usual, piece)
     limit = PEAK * level
-    top = max(range(len(rate)), key=lambda k: (rate[k], k))
+    high = [k for k, r in enumerate(rate) if r >= limit]
+    new = [k for k in high if (today - dt.date.fromisoformat(points[k].day)).days <= PEAK_DAYS]
+    top = max(new or range(len(rate)), key=lambda k: (rate[k], k))            # of the latest wave: an earlier and higher one is history
     last, before = rate[-3:], rate[-6:-3]
     where, said = f"{s.source} ({s.subject})", f"{points[top].count} on {points[top].day}"
     now = f"{', '.join(str(p.count) for p in points[-3:])} on the last three days" + ("" if whole else f", {usual:g} on a usual day")
     if not any(rate[-RECENT_DAYS:]):
-        return "fading", f"{where}: nothing was counted in the last {RECENT_DAYS} days; the highest day was {said}"
-    high = [k for k, r in enumerate(rate) if r >= limit]
+        most = max(points, key=lambda p: p.count / (p.out_of if whole else 1))
+        return "fading", f"{where}: nothing was counted in the last {RECENT_DAYS} days; the highest day was {most.count} on {most.day}"
     if high:
         since = rate[top:]
         falling = len(since) >= 4 and (median(last) < STILL_FALLING * median(before) or all(x > y for x, y in zip(since, since[1:])))
         tall = [k for k in high if rate[k] >= rate[top] / 2]
         again = sum(j - i > 3 for i, j in zip(tall, tall[1:])) >= AGAIN - 1  # it comes back, like a weekly programme
         if median(last) <= NEAR * level and max(last) < 2 * level:
-            old = (today - dt.date.fromisoformat(points[top].day)).days > PEAK_DAYS
-            return ("", "") if old or again else ("spike", f"{where}: {said}, and now back near the usual day ({now})")
+            habit = again and s.state != RISING                 # peaks that repeat are no spike, but back at the usual day nothing rises either
+            return ("", "") if not new or habit else ("spike", f"{where}: {said}, and now back near the usual day ({now})")
         if falling:
             return "fading", f"{where}: {said}, falling since, and not back at the usual day yet ({now}); how it settles is not known"
         if s.state == STEADY and max(last) >= limit and not again:

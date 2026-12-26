@@ -42,6 +42,7 @@ _MAGNITUDE = re.compile(r"(?<!\w)(?:magnitud\w*|jačin\w*|jakosti)\s+(?:of\s+|od
 _LETTER = re.compile(r"(?<!\w)(?<!\w['’])([^\W\d_]{2,})\s+([A-Z]|\d{1,2})(?!\w|['’]\w|[.,:]\d)")              # "hepatitis B", "Formula E", "Model 3"
 _SMALL = set("a i o u s k e sa za na po do od iz uz je se su ne li da ni te bi mi ti vi in at on of to by is as it an or be he we my no so up if".split())
 _NOT = re.compile(r"(?<!\w)(?:ne[ćc]\w{1,3}|protiv|against)(?!\w)", re.I)          # besides those of source_reading: "neće", "Court rules against Apple"
+_INITIALS = re.compile(r"(?<!\w)([A-Z])\.\s?([A-Z])\.")                       # "U.S."
 _AGE = re.compile(r"(?<![\w.,])(\d{1,3})(?:-year-old|[- ]godišnj\w*)", re.I)
 # Words of any news text. They never help to join two stories.
 _COMMON_TEXT = """objavio objavila objavljeno rekao rekla kaže kazao izjavio najavio nakon prije danas jučer sutra tijekom godine godina godinu dana dan
@@ -133,10 +134,11 @@ def without_publisher(title: str, publisher: str) -> str:
     return m[1] if m and publisher and (_fold(m[2]).lower() in _fold(publisher).lower() or _fold(publisher).lower() in _fold(m[2]).lower()) else title
 
 
-def short_words(text: str) -> set[str]:
-    """Words of one or two letters that name something. In capitals also "I" and "A", unless everything is in capitals."""
-    return {_fold(t).lower() for m in _TOKEN.finditer(text) if (t := m.group()).isalpha() and len(t) < 3
-            and (_fold(t).lower() not in _SMALL or t.isupper() and not text.isupper())}
+def short_words(text: str, only_capitals: bool = False) -> set[str]:
+    """Words of one or two letters that name something. In capitals also "I" and "A", unless everything is in capitals or it is the first word."""
+    text = _INITIALS.sub(r"\1\2", text).strip()
+    return {_fold(t).lower() for m in _TOKEN.finditer(text) if (t := m.group()).isalpha() and len(t) < 3 and (t.isupper() or not only_capitals)
+            and (_fold(t).lower() not in _SMALL or t.isupper() and not text.isupper() and m.start())}
 
 
 def read(item: Mapping) -> Doc:
@@ -192,7 +194,7 @@ def read(item: Mapping) -> Doc:
         letters[_stem(m[1]) or _fold(m[1]).lower()].add(m[2])
     lower = [_fold(m.group()).lower().replace(",", ".") for m in _TOKEN.finditer(title)]
     return Doc(item, clean_address(item.get("url") or ""), when(item.get("published")), found["title"], found["title"] | found["summary"], names,
-               numbers, next_to, in_title or places, dict(numbered), found["summary"], short_words(title) | short_words(summary), order,
+               numbers, next_to, in_title or places, dict(numbered), found["summary"], short_words(title) | short_words(summary, only_capitals=True), order,
                {t for t in lower if any(c.isdigit() for c in t)}, dict(letters), short_words(title), " ".join(lower))
 
 
