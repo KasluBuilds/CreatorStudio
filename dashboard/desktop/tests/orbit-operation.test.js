@@ -116,6 +116,13 @@ test('orbit operation: a registered-only worker is never active, and a blocked t
   assert.match(listed[0], /T-A \[BLOCKED, not running\]/);
   assert.match(listed[2], /T-C \[running\]/);
   assert.match(listed[3], /T-D \[no worker running\]/);
+  // Listed only because a worker is recorded for it: an assigned worker is no obstacle. A stale worker may still run.
+  r.operation.blocked = [{ id: 'blocked:T-A', kind: 'blocked', summary: 'a worker is already running for it' }];
+  assert.match(items(orbit.evaluate(r, sec(5)), 'tasks')[0], /T-A \[no worker running\]/);
+  r.operation.blocked[0].summary = 'waits for T-Z (ACTIVE); a worker is already running for it';
+  assert.match(items(orbit.evaluate(r, sec(5)), 'tasks')[0], /T-A \[BLOCKED, not running\]/);
+  r.workers[0].status = ev('STALE');
+  assert.doesNotMatch(items(orbit.evaluate(r, sec(5)), 'tasks')[0], /BLOCKED/);
   for (const s of ['ASSIGNED', 'STOPPED', 'FAILED']) assert.notEqual(orbit.activityOf({ label: 'OBSERVED', value: s }).kind, 'active');
 });
 

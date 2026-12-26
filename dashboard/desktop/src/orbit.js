@@ -262,13 +262,13 @@ function evaluate(raw, nowMs = Date.now()) {
   }),
   empty: raw.registry && raw.registry.present === false ? `No worker registry: ${text(raw.registry.reason)}` : 'No workers recorded.' });
   const workerById = new Map(arr(raw.workers).filter((w) => w && typeof w === 'object').map((w) => [w.worker_id, w]));
-  const blockedIds = new Set(arr(raw.operation && raw.operation.blocked).map((b) => b && b.id));
+  // Tasks the supervisor lists as `blocked:<task>`. "a worker is already running for it" alone is no obstacle: the row shows that worker.
+  const blockedIds = new Set(arr(raw.operation && raw.operation.blocked).filter((b) => b && b.summary !== 'a worker is already running for it').map((b) => b.id));
   add({ id: 'tasks', title: 'Tasks', items: arr(raw.tasks).map((t) => {
     const acts = arr(t.workers).map((id) => activityOf(fieldView((workerById.get(id) || {}).status, nowMs, thr)).kind);
     // One worker can run while another one of the same task stays recorded as blocked (it was replaced): then the row says both.
-    // The supervisor also lists a task as `blocked:<task>` because a worker already runs for it, so a running worker always counts.
     const running = acts.includes('active');
-    const blocked = !running && (blockedIds.has(`blocked:${t.task_id}`) || acts.includes('blocked'));
+    const blocked = !running && !acts.includes('stale') && (blockedIds.has(`blocked:${t.task_id}`) || acts.includes('blocked'));
     const state = blocked ? 'BLOCKED, not running' : (running ? (acts.includes('blocked') ? 'running, another worker is BLOCKED' : 'running') : (acts.length ? 'no worker running' : 'no worker'));
     return { text: `${text(t.task_id)} [${state}]: workers ${arr(t.workers).map(text).join(', ') || 'none'}; results ${arr(t.results).map((r) => `${text(r.outcome)} (${text(r.status)}${r.contradiction ? ', contradiction' : ''})`).join('; ') || 'none'}`,
       activity: blocked ? { kind: 'blocked', text: 'blocked, not running' } : undefined };
