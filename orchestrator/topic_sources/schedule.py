@@ -54,8 +54,9 @@ def read(run: Callable = _windows) -> dict | None:
         found = json.loads(r.stdout)
         if found is None:
             return None
-        action = ET.fromstring(re.sub(r"^\s*<\?xml.*?\?>", "", found["xml"])).find("t:Actions/t:Exec", _NS)
-        found.update({k: action.findtext(f"t:{tag}", "", _NS) for k, tag in (("program", "Command"), ("arguments", "Arguments"), ("folder", "WorkingDirectory"))})
+        task = ET.fromstring(re.sub(r"^\s*<\?xml.*?\?>", "", found["xml"]))
+        found.update({k: task.findtext(f"t:Actions/t:Exec/t:{tag}", "", _NS) for k, tag in (("program", "Command"), ("arguments", "Arguments"), ("folder", "WorkingDirectory"))})
+        found["since"] = min((x.text or "" for x in task.iterfind("t:Triggers/*/t:StartBoundary", _NS)), default="")[:10]
         m = re.search(r'--store (?:"([^"]+)"|(\S+))', found["arguments"])
         found["store"] = m and (m[1] or m[2])
         return found
@@ -128,9 +129,21 @@ def last_runs(store: Store) -> dict:
     done = [r for r in store.runs() if r["finished_at"]]
     good = [r for r in done if any(x["asked"] and x["items"] and x["state"] in WORKED for x in r["sources"].values())]
     since = moment(done[-1]["finished_at"]) - dt.timedelta(hours=OLD_AFTER_H) if done else None
-    newest = {i: x["state"] for r in done for i, x in r["sources"].items() if x["asked"] and moment(x["at"]) >= since}        # older: no longer asked
+    named = {i for r in done if moment(r["finished_at"]) >= since for i in r["sources"]}                # a source that was turned off is in no new run
+    newest = {i: answers[-1]["state"] for i in named if (answers := store.results(i))}
     failed = sorted(i for i, state in newest.items() if state not in WORKED)
     return {"last_finished": done[-1] if done else None, "last_success": good[-1]["finished_at"] if good else None, "failed": failed, "none_answered": bool(failed) and len(failed) == len(newest)}
+
+
+def _log_is_whole(store: Path, started: str) -> bool:
+    """Whether the log came to its end after this start. Exit code 1 alone does not tell a failed source from code that could not be loaded.
+    The end counts, not the beginning: Windows also moves its last start when it refuses a second one beside a running one."""
+    try:
+        text = (store / LOG).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    m = re.match(r"finished (\S+Z), exit code", text.rstrip().rpartition("\n")[2])
+    return bool(m) and moment(m[1]) >= moment(started)
 
 
 def status(run: Callable = _windows, now: dt.datetime | None = None) -> dict:
@@ -150,7 +163,7 @@ def status(run: Callable = _windows, now: dt.datetime | None = None) -> dict:
     store = Store(found["store"] or "")
     seen, busy = last_runs(store), found["state"] == "Running"
     done, good = seen["last_finished"], seen["last_success"]
-    if started and not busy and (found["result"] not in FINISHED or not done or moment(done["finished_at"]) < moment(started)):
+    if started and not busy and (found["result"] not in FINISHED or not done or moment(done["finished_at"]) < moment(started) or not _log_is_whole(Path(found["store"] or ""), started)):
         problems.append(f"the start of {started} did not finish its run (result {found['result']}); see {LOG} in the store")
     if seen["none_answered"]:
         problems.append("no source answered when it was last asked")
@@ -158,5 +171,7 @@ def status(run: Callable = _windows, now: dt.datetime | None = None) -> dict:
         problems.append(f"no source has delivered anything for more than {OLD_AFTER_H} hours")
     elif not good and started and not busy:
         problems.append("no source has delivered anything yet")
+    if not started and found["since"] and now.date() - dt.date.fromisoformat(found["since"]) > dt.timedelta(days=2):
+        problems.append(f"Windows has never started it, although it is set up since {found['since']}")
     return {"active": found["state"] != "Disabled", "next_start": found["next"], "last_start": started, "running": busy, "store": found["store"],
             "last_finished": done and done["finished_at"], "last_success": good, "failed_sources": seen["failed"], "unreadable_lines": store.broken_lines, "problems": problems, "checked_at": iso(now)}

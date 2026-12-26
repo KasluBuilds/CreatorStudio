@@ -28,7 +28,7 @@ From Python: `load_sources(own_feeds=None)`, `collect(Store(folder), sources)`, 
 - **One entry.** It always has the same name: turning it on again replaces it. An entry of another program with this name is neither replaced nor removed. A second run never starts beside one that still goes.
 - **Missed and failed runs.** When the computer was off, it starts as soon as it can; without a network it waits. The second time of the day makes good what failed at the first. The pauses of the sources hold here too.
   It runs only while you are logged in, needs no password and no administrator, and is stopped after 30 minutes.
-- **Status.** `schedule status` asks Windows and the store. It names a problem when the entry is missing or switched off, when its Python, folder or store is gone, when a start did not finish its run, when no source
+- **Status.** `schedule status` asks Windows and the store. It names a problem when the entry is missing or switched off, when its Python, folder or store is gone, when a start did not finish its run (told from the store, the result and the log), when Windows never started it for two days, when no source
   answered, or when nothing was delivered for 36 hours. Sources whose newest answer was a failure are listed, also when they were not due in the last run. `last_scheduled_run.txt` in the store holds what the last start printed; `health` also names the last run that brought something.
 - It can only be turned on from the main folder of the project, not from a worktree, because it runs the code of that folder: what is on its `main` is what runs.
 - Without Windows, start `collect` with cron; `schedule` then says that it cannot help.
@@ -95,7 +95,8 @@ A JSON file with a list of records that have the same fields as `sources.json`. 
   `provenance.address`. An address that is not public https becomes "".
 - **One thing, one item.** Two entries are the same when they share the address with its fragment, or the address without it and the
   title, or the guid and the title; also in another feed, and the first source that brought it keeps it. So a changed title keeps
-  the item, while stories that differ only in the fragment, or share one guid, stay apart.
+  the item, while stories that differ only in the fragment, or share one guid, stay apart. An address that is not kept counts only together with the title and within its source,
+  so there a changed title makes a new item.
   Seeing it again adds an observation. For Google Trends the searched words are the identity. The same story at another address
   is another item: finding copies is the work of `topic_radar`.
 
