@@ -184,6 +184,14 @@ class FeedTests(unittest.TestCase):
                 self.assertEqual(Store(folder).add(got.items, NOW), again)
             self.assertEqual(len({x["id"] for x in Store(folder).items()}), 4)
 
+    def test_an_address_that_is_not_kept_joins_no_other_story(self):
+        page = "http://radio.example.org/episodes"
+        got = parse(rss(entry("One", page, more="<guid>1</guid>"), entry("Two", page, more="<guid>2</guid>"), entry("Two", page))).items
+        self.assertEqual([(x["title"], x["url"]) for x in got], [("One", ""), ("Two", "")])
+        with tempfile.TemporaryDirectory() as folder:
+            store = Store(folder)
+            self.assertEqual((store.add(got, NOW), store.add(got, NOW), store.add(parse(rss(entry("Two", page)), source("b")).items, NOW)), (2, 0, 1))
+
     def test_an_older_encoding_is_read_when_it_is_named(self):
         body = rss(entry("Šumske gljive")).decode().replace("UTF-8", "windows-1250").encode("windows-1250")
         self.assertEqual(parse(body).items[0]["title"], "Šumske gljive")
@@ -460,7 +468,7 @@ class RegistryAndCliTests(Case):
         code, out, err = self.cli("collect", "--store", str(self.dir / "s"), "--feeds", self.own(), "--only", "mine", "--log", str(log),
                                   web=Web(FakeNet({}), sleep=lambda s: None, pdf=False))
         self.assertEqual((code, out, err), (3, "", ""))
-        self.assertRegex(log.read_text(encoding="utf-8"), r"^started 20[\s\S]*mine")
+        self.assertRegex(log.read_text(encoding="utf-8"), r"^started 20[\s\S]*mine[\s\S]*\nfinished 20\S+Z, exit code 3\n$")
         with mock.patch("topic_sources.__main__.collect", side_effect=RuntimeError("broken")):
             self.assertEqual(self.cli("collect", "--store", str(self.dir / "s"), "--log", str(log))[0], 2)
         self.assertIn("RuntimeError: broken", log.read_text(encoding="utf-8"))
@@ -538,6 +546,9 @@ class ScheduleTests(Case):
 
     def test_status_tells_what_really_happened(self):
         status = lambda w: schedule.status(w, self.now)
+
+        def log(text):
+            (self.store / schedule.LOG).write_text(text.replace("NOW", self.now.strftime("%Y-%m-%dT%H:%M:%SZ")), encoding="utf-8")
         w = FakeWindows()
         self.assertEqual(status(w)["active"], False)
         self.on(w)
@@ -548,6 +559,10 @@ class ScheduleTests(Case):
         self.assertEqual(status(w)["problems"], [])
         w.state, w.result, w.last = "Ready", 0, (self.now - dt.timedelta(seconds=30)).strftime("%Y-%m-%dT%H:%M:%SZ")
         self.run_with({"https://mine.example.org/feed": rss(entry())}, source("mine"), store=Store(self.store))
+        for text, whole in (("started 2026-12-24T11:00:00Z\nfinished 2026-12-24T11:01:00Z, exit code 0\n", False), ("started NOW\nmine operational\n", False),
+                            ("started NOW\nTraceback\n", False), ("started NOW\nmine operational\nfinished NOW, exit code 0\n", True)):
+            log(text)                                                       # code that could not be loaded leaves the log of the run before
+            self.assertEqual("did not finish its run" not in " ".join(status(w)["problems"]), whole, text)
         self.assertEqual((status(w)["problems"], status(w)["last_success"]), ([], status(w)["last_finished"]))
         w.result = 267014                                                  # stopped by Windows, and a run by hand finished later
         self.assertRegex(" ".join(status(w)["problems"]), "did not finish its run .result 267014")
@@ -563,8 +578,17 @@ class ScheduleTests(Case):
         s = status(w)
         self.assertEqual((s["failed_sources"], s["last_finished"] > w.last), (["mine"], True))
         self.assertRegex(" ".join(s["problems"]), "no source answered.*more than 36 hours")
+        self.later(48 * 3600)
+        store = Store(self.store)
+        for record in ("start", "end"):
+            store.log(record, "r-x", self.now)                             # its pause is long: later runs do not ask it
+        self.assertEqual(status(w)["failed_sources"], [])                   # and a source that no new run names is gone from the list
+        store.log("start", "r-y", self.now)
+        store.log("result", "r-y", self.now, source="mine", state="unavailable", reason="not due", items=0, new_items=0, asked=False)
+        store.log("end", "r-y", self.now)
+        self.assertEqual(status(w)["failed_sources"], ["mine"])
         w.last, w.result = None, schedule.NEVER_RUN                         # turned on again, with an old store
-        self.assertRegex(" ".join(status(w)["problems"]), "more than 36 hours")
+        self.assertRegex(" ".join(status(w)["problems"]), "more than 36 hours.*never started it")
         w.state = "Disabled"
         self.assertRegex(" ".join(status(w)["problems"]), "switched off")
         with (self.store / "runs.jsonl").open("a", encoding="utf-8") as fh:

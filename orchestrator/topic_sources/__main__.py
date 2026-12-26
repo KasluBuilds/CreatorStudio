@@ -46,7 +46,9 @@ def main(argv=None, **given) -> int:
             with open(args.log, "w", encoding="utf-8") as fh, contextlib.redirect_stdout(fh), contextlib.redirect_stderr(fh):
                 print(f"started {iso(utc_now())}", flush=True)
                 try:
-                    return _run(args, given)
+                    code = _run(args, given)
+                    print(f"finished {iso(utc_now())}, exit code {code}")
+                    return code
                 except Exception:  # noqa: BLE001 - without a window this file is the only place that can tell it
                     traceback.print_exc()
                     return 2

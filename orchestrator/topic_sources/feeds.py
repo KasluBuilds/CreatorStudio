@@ -153,14 +153,14 @@ def make_item(source: dict, *, title: str, now: dt.datetime, feed: str, url: str
 
 def keys(item: dict) -> list[str]:
     """Two entries are the same thing when one of these is equal: the address with its fragment; the address without it and the
-    title; the guid and the title. A guid that is an address counts in every source, another one only within its own. Address
+    title; the guid and the title. An address that is not kept (http only, or refused) counts only with the title and within its source. A guid that is an address counts in every source, another one only within its own. Address
     parts or guids alone do not decide: some feeds use one for many stories."""
     guid, address, title = item["provenance"]["guid"], item["provenance"]["address"], " ".join(item["title"].casefold().split())
     out = []
     if item["url"]:
         out += [f"u:{item['url']}#{address.partition('#')[2]}", f"t:{item['url']} {title}"]
     elif address:
-        out.append("u:" + address)
+        out.append(f"a:{item['source']}:{address} {title}")
     if guid:
         out.append("g:" + ("" if guid.startswith(("https://", "http://")) else item["source"] + ":") + f"{guid} {title}")
     return out or ["i:" + item["id"]]
