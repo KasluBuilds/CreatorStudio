@@ -188,19 +188,22 @@ class EndToEndTests(unittest.TestCase):
         # 2. two pictures with the words the edit looks for: the one nobody approved is not used
         need = next(n for n in json.loads((folder / "edit_plans/asset_needs.json").read_text(encoding="utf-8")) if n["kind"] == "b_roll")
         library = AssetLibrary(self.root / "library")
-        for name, colour in (("approved", "red"), ("waiting", "blue")):
+        for name, colour, tags in (("approved", "red", need["keywords"]), ("waiting", "blue", need["keywords"]), ("said", "green", ["rubovi klobuka"]), ("unsaid", "white", ["morski pas", "kanta"])):
             picture = self.root / f"{name}.png"
             subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"color={colour}:s=640x360", "-frames:v", "1", str(picture)], check=True, timeout=60)
-            library.add(AssetRecord(name, "A picture", Category.IMAGE, MediaType.IMAGE, tags=list(need["keywords"]), source="site", creator="Bo", rights_basis=RightsBasis.CREATIVE_COMMONS,
+            library.add(AssetRecord(name, "A picture", Category.IMAGE, MediaType.IMAGE, tags=list(tags), source="site", creator="Bo", rights_basis=RightsBasis.CREATIVE_COMMONS,
                                     license_name="CC-BY-4.0", watermark_status=Watermark.CLEAR, attribution_text=f"{name} by Bo, CC BY 4.0",
                                     evidence=[Evidence("license_page", "text", strength="document")]), picture)
-        library.attest("approved", "Ana Kovač", "human_review", "checked")
+        for name in ("approved", "said", "unsaid"):
+            library.attest(name, "Ana Kovač", "human_review", "checked")
         self.assertEqual(self.cli("set", "notes", f"asset_library={library.root}")[0], 0)
         code, text = self.cli("run", "notes")
         self.assertEqual(code, 0, text)
         plan = json.loads((folder / "edit_plans/plan-final.json").read_text(encoding="utf-8"))
         used = {Path(s["path"]).name for s in plan["sources"]}
-        self.assertTrue({"approved.png"} <= used and "waiting.png" not in used, used)
+        self.assertTrue({"approved.png", "said.png"} <= used, used)                     # "said": no need of the editor names it, but the talk does
+        self.assertFalse({"waiting.png", "unsaid.png"} & used, used)
+        self.assertIn("1 of 1 asset needs met; 1 more file(s) of the library offered", text)
         self.assertTrue([s for s in plan["segments"] if s["purpose"] == "b_roll"])
         self.assertIn("approved by Bo", json.loads((folder / "final_exports/delivery.json").read_text(encoding="utf-8"))["credits_for_the_description"])
         self.assertIn("reference_notes.md", (folder / "REPORT.md").read_text(encoding="utf-8"))

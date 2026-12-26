@@ -137,6 +137,27 @@ class Sources(unittest.TestCase):
         with self.assertRaises(src.SourceError):
             src.chart(FakeWeb({}), "https://example.org/")
 
+    def test_a_watched_video_gives_only_what_a_viewer_concluded(self):
+        said = {"title": "How avalanches work", "author_name": "Someone", "author_url": "https://www.youtube.com/@someone"}
+        web = FakeWeb({"https://www.youtube.com/oembed?format=json&url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3Dabcdefghijk": said})
+        for url in ("https://www.youtube.com/watch?v=abcdefghijk", "https://youtu.be/abcdefghijk?si=x", "https://www.youtube.com/watch?t=5&v=abcdefghijk&pp=1", "https://www.youtube.com/shorts/abcdefghijk"):
+            r = src.youtube_video(web, url)
+            self.assertEqual((r["url"], r["creator"], r["measured"], r["popularity"]), ("https://www.youtube.com/watch?v=abcdefghijk", "Someone", None, []))
+        for bad in ("https://www.youtube.com/@someone", "https://evil.example/watch?v=abcdefghijk", "https://www.youtube.com.evil.example/watch?v=abcdefghijk", "https://youtu.be/abc"):
+            with self.assertRaises(src.SourceError):
+                src.youtube_video(web, bad)
+        self.assertEqual(rec.principles_of(r), [])
+        rec.observe(r, section="creative", topic="hook", at_s=[2], text="Asks whether you would survive", by="Ana", principle="Open with a question the viewer can lose.")
+        with tempfile.TemporaryDirectory() as tmp:
+            store = rec.Store(Path(tmp))
+            store.save(r)
+            self.assertEqual(rec.guide(store.all()[0])["measured_ranges"], {})
+            store.save(reference())
+            g = rec.guide(store.all()[0], tags=["hook"])
+        mine = next(e for p in g["principles"] for e in p["examples"] if e["reference"] == r["id"])
+        self.assertEqual(mine["because"], "Seen by Ana at 2 s.")
+        self.assertIn("Open with a question the viewer can lose.", [e["text"] for p in g["principles"] for e in p["examples"]])
+
     def test_youtube_identity(self):
         web = FakeWeb({"https://www.youtube.com/oembed?format=json&url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3Dabcdefghijk": {"title": "T", "author_name": "C", "author_url": "https://www.youtube.com/@c"}})
         r = src.youtube_identity(web, src._base("https://www.youtube.com/watch?v=abcdefghijk", "YouTube"))
