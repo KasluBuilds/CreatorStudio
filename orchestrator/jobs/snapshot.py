@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 import time
 from collections import Counter
 from datetime import datetime, timezone
@@ -48,14 +49,17 @@ def build_snapshot(root: Path, reader: Reader | None = None, now: datetime | Non
 
 
 def _ours(file: Path) -> bool:
-    try:
-        with open(file, "rb") as fh:
-            head = fh.read(400)
-    except FileNotFoundError:
-        return True
-    except PermissionError:                     # the dashboard is reading it, or it is a folder: the write below decides
-        return not file.is_dir()
-    return PRODUCT.encode() in head
+    """Whether there is nothing to lose: no file, or a snapshot of this program. A file that cannot be read is not ours."""
+    for left in range(20, -1, -1):
+        try:
+            with open(file, "rb") as fh:
+                return re.match(rb'\s*\{[^{}\[\]]*"product"\s*:\s*"' + PRODUCT.encode() + b'"', fh.read(400)) is not None
+        except FileNotFoundError:
+            return True
+        except PermissionError:                 # a folder, or another program holds it for a moment
+            if not left or file.is_dir():
+                return False
+            time.sleep(0.05)
 
 
 def write_snapshot(file: Path, snapshot: dict, root: Path) -> None:

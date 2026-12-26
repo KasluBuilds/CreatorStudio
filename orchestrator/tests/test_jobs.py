@@ -281,7 +281,33 @@ class ContentTests(Base):
         self.assertNotIn("ana", clean("/home/ana/clip.mp4 is damaged", p))
         for text in ("cut „moje riječi“ here", "cut “my words” here", "cut «mes mots» here"):
             self.assertEqual(clean(text, p), 'cut "(left out)" here')
+        for text in ('Rekao je „moje riječi" jutros', 'Rekao je «moje riječi', 'Rekao je “moje riječi i još'):
+            self.assertNotIn("riječi", clean(text, p), text)
+        self.assertEqual(clean('a 5" screen', p), 'a 5" screen')
         self.assertIn("doesn't", clean("it doesn't fit, isn't it", p))
+
+    def test_only_a_snapshot_is_replaced(self):
+        out = self.root / "out.json"
+        for text in ("CreatorStudio jobs: my own notes", '{"notes": ["CreatorStudio jobs"]}', '{"title": "CreatorStudio jobs"}', ""):
+            write(out, text)
+            with self.subTest(text), self.assertRaises(ValueError):
+                write_snapshot(out, build_snapshot(self.root), self.root)
+            self.assertEqual(out.read_text(encoding="utf-8"), text)
+        out.unlink()
+        for _ in range(2):                      # new, then in place of an older one
+            write_snapshot(out, build_snapshot(self.root), self.root)
+        with mock.patch("jobs.snapshot.open", side_effect=PermissionError, create=True), mock.patch("jobs.snapshot.time.sleep"), self.assertRaises(ValueError):
+            write_snapshot(out, build_snapshot(self.root), self.root)          # nobody can say what is in it
+
+    def test_a_user_name_with_a_space(self):
+        p = Path("D:/made/Projects/x")
+        for start in ("C:\\Users\\", "C:\\\\Users\\\\", "C:/Users/", "/Users/", "/home/"):
+            sep = "\\" if "\\" in start else "/"
+            with self.subTest(start):
+                self.assertEqual(clean(f"missing: {start}Ana Horvat{sep}Videos{sep}Family{sep}clip.mp4", p), "missing: …/clip.mp4")
+                self.assertEqual(clean(f"no access to {start}Ana Horvat", p), "no access to …")
+                self.assertEqual(clean(f"no access to {start}ana again", p), "no access to … again")
+        self.assertEqual(clean("C:\\Users\\ana\\a.mp4 and D:\\Film Two\\b.mp4", p), "…/a.mp4 and …/b.mp4")
 
     def test_paths_in_text(self):
         project = Path("C:/studio/Projects/film") if os.name == "nt" else Path("/studio/Projects/film")
