@@ -58,6 +58,8 @@ English question finds nothing on a Croatian page.
   `research` decide; only where they know nothing do the index and the page's own words count, marked "not checked". It says nothing about quality.
 - **Statements** (`statements.py`): exact slices of the stored text with position and text hash; `holds()` checks them again. Rare
   words of a question weigh more, and a question that says more than the topic needs a sentence that shares some of that, so naming the subject is not an answer. Sentences that address software are left out and counted.
+- **Questions for a number** ("how large", "how old", "how many", "what is the size of", "koliko", "kolika je"): sentences that state a number go first, and among them those that state the size that was asked
+  for; the size word itself need not stand in them. A year alone is a number only for "how old" (rarely one before a noun is taken for a count: "2019 season"); "Figure 3" and "[12]" are none. Numbers written as words are mostly not seen ("ninety years old").
 - **Differences**: two sites, shared words, and amounts of the same kind that do not meet (converted units, 5 % slack), or one
   sentence denies. A hint: they may speak of different conditions. Sources that agree are not proof either.
 - **Stored pages** are used again, so a stopped run continues without new requests. A file changed afterwards is fetched again.

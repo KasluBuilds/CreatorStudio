@@ -60,7 +60,7 @@ u od do iz godine godina godini i ili nakon prije poslije tijekom krajem početk
 _MONTH = (r"(?-i:January|February|March|April|May|June|July|August|September|October|November|December)|"
           r"(?:siječnj|veljač|ožujk|travnj|svibnj|lipnj|srpnj|kolovoz|rujn|listopad|prosin)\w*|studen(?:i|og|oga|om|ome|omu)")
 _POINTER = re.compile(r"\b(?:fig(?:ure|s)?|table|section|chapter|version|slik\w|tablic\w|poglavlj\w|verzij\w)\b\.?\s*\d[\d.]*|\[\d+(?:\s?[,–-]\s?\d+)*\]|"      # "Figure 3", "[12]"
-                      rf"\b\d{{1,2}}\.?\s(?:{_MONTH})\b|\b(?<!\bin )(?<!\bu )(?:{_MONTH})\s\d{{1,2}}\b(?!\s?[%°])|\b\d{{1,2}}\.\s?\d{{1,2}}\.\s?(?:19|20)\d\d\b|"                # dates
+                      rf"\b\d{{1,2}}\.?\s(?:{_MONTH})(?:,?\s(?:19|20)\d\d)?\b|\b(?<!\bin )(?<!\bu )(?:{_MONTH})\s\d{{1,2}}\b(?!\s?[%°])|\b\d{{1,2}}\.\s?\d{{1,2}}\.\s?(?:19|20)\d\d\b|"                # dates
                       r"\b\d{1,2}:\d\d\b|\b(?:1[5-9]|20)\d\d\sgodin[eiu]\b", re.I)                                                            # "10:30", "1998 godine"
 # What a question for one kind of size asks: the words that name it in question and answer, and the kinds of amount that fit
 _SIZES = [(re.compile(rf"\b(?:{words})\b", re.I), set(kinds.split())) for words, kinds in (
@@ -233,7 +233,7 @@ def find_statements(url: str, text: str, questions: Sequence[str], *, topic: str
     A question's words weigh more the rarer they are on the page, so naming the subject of the page is not an answer, and a word
     the page never uses keeps its full weight. When a question says more than the topic, a sentence must share some of that.
     "How large is X" asks for a number: "large" need not stand in the answer, and sentences with a number go first,
-    before all those that name the size that was asked for or give it in a fitting unit."""
+    and among them those that name the size that was asked for or give it in a fitting unit."""
     digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
     asked = [stems(HOW_MUCH.sub(" ", q)) or stems(q) for q in questions] or [stems(topic)]
     how_much = [bool(HOW_MUCH.search(q)) for q in questions] or [False]
