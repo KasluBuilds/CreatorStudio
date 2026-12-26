@@ -136,13 +136,14 @@ def last_runs(store: Store) -> dict:
 
 
 def _log_is_whole(store: Path, started: str) -> bool:
-    """Whether the log is of this start and came to its end. Exit code 1 alone does not tell a failed source from code that could not be loaded."""
+    """Whether the log came to its end after this start. Exit code 1 alone does not tell a failed source from code that could not be loaded.
+    The end counts, not the beginning: Windows also moves its last start when it refuses a second one beside a running one."""
     try:
         text = (store / LOG).read_text(encoding="utf-8", errors="replace")
     except OSError:
         return False
-    m = re.match(r"started (\S+Z)\n", text)
-    return bool(m) and moment(m[1]) >= moment(started) and text.rstrip().rpartition("\n")[2].startswith("finished ")
+    m = re.match(r"finished (\S+Z), exit code", text.rstrip().rpartition("\n")[2])
+    return bool(m) and moment(m[1]) >= moment(started)
 
 
 def status(run: Callable = _windows, now: dt.datetime | None = None) -> dict:

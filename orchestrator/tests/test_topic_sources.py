@@ -560,7 +560,8 @@ class ScheduleTests(Case):
         w.state, w.result, w.last = "Ready", 0, (self.now - dt.timedelta(seconds=30)).strftime("%Y-%m-%dT%H:%M:%SZ")
         self.run_with({"https://mine.example.org/feed": rss(entry())}, source("mine"), store=Store(self.store))
         for text, whole in (("started 2026-12-24T11:00:00Z\nfinished 2026-12-24T11:01:00Z, exit code 0\n", False), ("started NOW\nmine operational\n", False),
-                            ("started NOW\nTraceback\n", False), ("started NOW\nmine operational\nfinished NOW, exit code 0\n", True)):
+                            ("started NOW\nTraceback\n", False), ("started NOW\nmine operational\nfinished NOW, exit code 0\n", True),
+                            ("started 2026-12-24T11:00:00Z\nmine operational\nfinished NOW, exit code 0\n", True)):      # a second start was refused meanwhile
             log(text)                                                       # code that could not be loaded leaves the log of the run before
             self.assertEqual("did not finish its run" not in " ".join(status(w)["problems"]), whole, text)
         self.assertEqual((status(w)["problems"], status(w)["last_success"]), ([], status(w)["last_finished"]))

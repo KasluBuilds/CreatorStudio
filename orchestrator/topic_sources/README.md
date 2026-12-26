@@ -95,7 +95,8 @@ A JSON file with a list of records that have the same fields as `sources.json`. 
   `provenance.address`. An address that is not public https becomes "".
 - **One thing, one item.** Two entries are the same when they share the address with its fragment, or the address without it and the
   title, or the guid and the title; also in another feed, and the first source that brought it keeps it. So a changed title keeps
-  the item, while stories that differ only in the fragment, or share one guid, stay apart. An address that is not kept counts only together with the title and within its source.
+  the item, while stories that differ only in the fragment, or share one guid, stay apart. An address that is not kept counts only together with the title and within its source,
+  so there a changed title makes a new item.
   Seeing it again adds an observation. For Google Trends the searched words are the identity. The same story at another address
   is another item: finding copies is the work of `topic_radar`.
 
