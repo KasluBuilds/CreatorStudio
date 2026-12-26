@@ -19,7 +19,8 @@ from source_reading.statements import Statement, holds
 from .assemble import SCHEMA, mended
 from .assemble import package as assemble
 from .choice import is_person
-from .suggest import unsupported
+from .handover import outline_of, talking_points
+from .suggest import contents, unsupported
 
 TYPES = ("quotation", "paraphrase", "analysis", "suggestion")
 PAGES = Path("research") / "pages"
@@ -81,8 +82,8 @@ def _check(p: Mapping, folder: Path, add) -> None:
             add("SOURCE_DIFFERS", where, "date or kind is not that of its source")
         if page is not None and not (c["text"] and holds(Statement(where, s["url"], c["text"], c["start"], c["end"], s["text_sha256"], ()), page["text"])):
             add("QUOTE_NOT_FOUND", where, "these words are not at this place of the stored page")
-    known = {*claims, *(q["id"] for q in p["questions"]), "angle"}
-    allowed = [c["text"] for c in claims.values()] + [q["text"] for q in p["questions"]] + [p["choice"][k] for k in ("angle", "audience", "central_idea")]
+    known = {*claims, *(q["id"] for q in p["questions"]), "topic", "angle", "audience"}
+    allowed = contents([c["text"] for c in claims.values()] + [q["text"] for q in p["questions"]] + [p["choice"][k] for k in ("angle", "audience", "central_idea")])
     for d in p["conflicts"]:
         if len(set(d["claims"])) != 2 or not set(d["claims"]) <= claims.keys() or [x["quote"] for x in d["sides"]] != [claims[i]["text"] for i in d["claims"]]:
             add("CONFLICT_INCOMPLETE", "conflicts", "a conflict shows both quotes as they are")
@@ -115,7 +116,7 @@ def _check(p: Mapping, folder: Path, add) -> None:
 
 
 def _again(p: Mapping, folder: Path, add) -> None:
-    """Makes sources and confidence again from the stored files and compares them."""
+    """Makes the package again from the stored files and compares it."""
     try:
         choice, found, reading = (json.loads((folder / name).read_text(encoding="utf-8"))
                                   for name in ("choice.json", "research/search.json", "research/reading.json"))
@@ -125,6 +126,7 @@ def _again(p: Mapping, folder: Path, add) -> None:
     except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError) as exc:
         add("FILES_UNREADABLE", "research", f"choice, search or reading cannot be used for the comparison: {type(exc).__name__} {exc}")
         return
+    made["talking_points"] = talking_points(made, outline_of(made, reading))
     made = json.loads(json.dumps(made))
     of_source = ("title", "authors", "publisher", "published", "modified", "dated", "kind", "stated_by")
     for part, code, names in (("sources", "SOURCE_DIFFERS", of_source), ("claims", "CONFIDENCE_DIFFERS", ("confidence",))):
@@ -133,6 +135,13 @@ def _again(p: Mapping, folder: Path, add) -> None:
             wrong = [n for n in names if x["id"] in before and x[n] != before[x["id"]][n]]
             if wrong:
                 add(code, x["id"], f"not what the stored files give: {', '.join(wrong)}")
+            elif part == "claims" and x["id"] in before and x != before[x["id"]]:
+                add("PART_DIFFERS", x["id"], "not what the stored files give")
+    for part in (made.keys() | p.keys()) - {"schema", "made_at", "sources", "claims", "sha256", "settings", "settings_notes"}:
+        if part not in made or made[part] != p.get(part):
+            add("PART_DIFFERS", part, "not what the stored files give")
+    if [x["id"] for x in made["claims"]] != [x["id"] for x in p["claims"]]:
+        add("PART_DIFFERS", "claims", "the stored files give other claims, or another order")
 
 
 def _files(folder: Path, claims: Mapping, add) -> None:

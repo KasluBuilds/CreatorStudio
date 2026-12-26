@@ -40,7 +40,7 @@ Every line has a type: **quotation** (words of a stored page, with address, date
 
 - **What is opened**: the topic's own addresses (at most six, originals before copies), then the best title of every index, then titles that share words with the
   topic and questions; a site that had its turn steps back. Discussions are not opened.
-- **Key quotes**: at most four per question, chosen by counting words. A question for a temperature, a time, a share or a pH needs a quote that states one. A sentence
+- **Key quotes**: at most four per question, chosen by counting words; disputed quotes always stay, so there can be more. A question for a temperature, a time, a share or a pH needs a quote that states one, while for "how large", "how old" or "how many" the quotes with a number go first; if none was seen, the package says so (`NUMBER_NOT_SEEN`). A sentence
   that only cites another work steps back. The others are "weaker matches". If the key quote does not mention the rest of the question, `PERHAPS_NO_ANSWER` says so.
 - **Confidence** is `low` or `medium`, with the reason; `high` needs a person. One site is one voice, the same words elsewhere are a copy. `medium` needs an official or
   scholarly kind, or a second site with a fitting amount in a similar sentence, and nothing against it.
@@ -49,7 +49,7 @@ Every line has a type: **quotation** (words of a stored page, with address, date
 - **Suggestions** come from a fixed list in Croatian and English. `check` refuses one with a number or a name that neither a quote nor the person's words contain.
 - **Risks** (health, food and foraging, chemicals, safety, law, money, private people) are found by lists of words. No hit is no clearance.
   The program never suggests trying a quoted value: it cannot tell a harmless one from a dose, a poison or a pressure.
-- **Dates** carry their name: "changed" when a later change is stated, else "published". An encyclopaedia states the day an article was created; without a change it says "created".
+- **Dates** carry their name: "published", and "changed" when a later change is stated. An encyclopaedia states the day an article was created: only its last change is given, or "created" when none is stated.
 - **Authors** come from the page or the index. A name that only the properties of a PDF give is not taken over, but noted. `sources.txt` names no authors.
 - **Old**: last dated or changed more than five years ago, or 30 days for a topic in the news. The day to renew follows from the state of the topic. Both are rules, not measurements.
 
@@ -57,9 +57,9 @@ Every line has a type: **quotation** (words of a stored page, with address, date
 
 `PAGE_CHANGED`, `QUOTE_NOT_FOUND`, `CLAIM_WITHOUT_SOURCE`, `SOURCE_NOT_READ`, `SOURCE_DIFFERS`, `CLAIM_NOT_QUOTED`, `CONFLICT_INCOMPLETE`, `SOURCE_UPGRADED`, `TYPE_MISSING`,
 `SUGGESTION_WITHOUT_BASIS`, `SUGGESTION_UNSUPPORTED`, `WRITES_DIALOGUE`, `PARAPHRASE_BY_NOBODY`, `PARAPHRASES_DAMAGED`,
-`CONFIDENCE_DIFFERS`, `FILES_UNREADABLE`, `PACKAGE_CHANGED`, `PACKAGE_DAMAGED`, `OUTLINE_UNREADABLE` and the errors of
-`outline`. No problem means "consistent with the stored pages", not "true". Titles, authors, dates and confidence are made again from the stored files and compared, so a
-package made by an earlier version of the rules can differ. If the stored files and the package are all changed to match, that is not noticed.
+`CONFIDENCE_DIFFERS`, `PART_DIFFERS`, `FILES_UNREADABLE`, `PACKAGE_CHANGED`, `PACKAGE_DAMAGED`, `OUTLINE_UNREADABLE` and the errors of
+`outline`. No problem means "consistent with the stored pages", not "true". The package is made again from the stored files and compared (not `settings`, which name the place of the folder), so one
+made by an earlier version of the rules differs, or is called damaged; build it again. If the stored files and the package are all changed to match, that is not noticed.
 
 ## Observed
 
@@ -82,7 +82,7 @@ production run with the settings.
 ## Limits
 
 - It understands nothing: quotes, key quotes, differences and risks are all word matches. Numbers written as words are not checked in suggestions.
-- `production` repeats the search and the reading with the topic and questions; it does not take over `research_packet.json`.
+- `production start --research FOLDER` takes the package over as it is; without `--research`, `production_settings.json` alone makes it search and read again.
 - `outline` in the settings is an absolute path: do not move the folder.
 - Directions and pictures are general ideas. The good ones come from the creator.
 - The outline repeats the title of the topic as it was chosen; a headline is not a checked fact.
