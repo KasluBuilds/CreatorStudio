@@ -77,6 +77,8 @@ def _story_lines(ctx: Context, state: dict) -> list[str]:
         return []
     ask = ctx.read_json("analysis/story_signals.json")["ask"]
     out = ["", "## Story", "", "- What word rules noticed in the transcript: `analysis/story_signals.md` (rules, not judgement)"]
+    if ctx.cfg.references and (ctx.dir / "analysis/reference_notes.md").exists():
+        out += ["- What measured reference videos suggest, and the pace of the draft beside them: `analysis/reference_notes.md` (not applied)"]
     out += [f"- [ ] {x}" for x in ask[:ASKED]]
     return out + ([f"- {len(ask) - ASKED} more question(s) are in that file"] if len(ask) > ASKED else [])
 

@@ -44,6 +44,7 @@ class ProductionConfig:
     research_search: str | None = None          # https address of your own SearXNG web search
     research_package: str | None = None         # folder of a finished research_package; its research is taken over, nothing is searched again
     outline: str | None = None                  # outline.json written before filming; compared with what was said
+    references: str | None = None               # folder of reference_analysis records; their principles are written beside the plan
     preferences: str | None = None              # creator_preferences store: settings learned from earlier feedback (read only)
     dna_store: str | None = None                # Creator DNA store directory (read only)
     asset_library: str | None = None            # folder with the creator's own reusable media
