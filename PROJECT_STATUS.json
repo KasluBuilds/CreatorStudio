@@ -832,7 +832,7 @@
       "weight_rationale": "External services and legal-risk handling; substantial and unavoidable before B-roll can be automated.",
       "implementation": {
         "state": "IN_PROGRESS",
-        "summary": "Acquisition step (T-AST-003), Wikimedia Commons search, locally drawn cards and charts, and a resolver from the editor's needs to a manifest (`asset_sources`, T-AST-005). Outside files stay quarantined until a named person attests them. `asset_hunt` searches Commons categories, the Internet Archive and Sepia Search for what a reference shows, and downloads pictures, video and audio into quarantine; the pipeline offers approved library files whose words are said. NOT done: attesting a real outside file (three wait for a person), generated images."
+        "summary": "Acquisition step (T-AST-003), Wikimedia Commons search, locally drawn cards and charts, and a resolver from the editor's needs to a manifest (`asset_sources`, T-AST-005). Outside files stay quarantined until a named person attests them. `asset_hunt` searches Commons categories and the Internet Archive for what a reference shows, and downloads pictures, video and audio into quarantine; the pipeline offers approved library files whose words are said. NOT done: attesting a real outside file (three wait for a person), generated images."
       },
       "verification": {
         "state": "IN_PROGRESS",

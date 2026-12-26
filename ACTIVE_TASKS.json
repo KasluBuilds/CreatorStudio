@@ -1457,6 +1457,19 @@
         "dashboard/desktop/src/orbit.js",
         "dashboard/desktop/tests/orbit-operation.test.js"
       ]
+    },
+    "AGR-AST-007-01": {
+      "description": "Owner agreement for T-AST-007: this task may edit only its owned paths.",
+      "task_ids": [
+        "T-AST-007"
+      ],
+      "paths": [
+        "orchestrator/asset_hunt/",
+        "orchestrator/asset_sources/graphics.py",
+        "orchestrator/asset_sources/README.md",
+        "orchestrator/tests/test_asset_hunt.py",
+        "orchestrator/tests/test_asset_sources.py"
+      ]
     }
   },
   "tasks": [
@@ -6409,6 +6422,41 @@
       "lease": {
         "acquired": "2026-12-26T20:04:36+00:00",
         "expires": "2026-12-27T20:04:36+00:00"
+      }
+    },
+    {
+      "id": "T-AST-007",
+      "title": "asset_hunt: an arrow is drawn here when no licensed one is found",
+      "description": "A reference uses an arrow and no arrow with clear rights was found; a repeated hunt with a title bar ended with an error.",
+      "owner": "claude:repository-coordinator",
+      "branch": "task/t-ast-007-drawn-arrow",
+      "worktree": "../CreatorStudio-worktrees/t-ast-007",
+      "status": "ACTIVE",
+      "depends_on": [],
+      "exclusive_resources": [],
+      "integration_agreements": [
+        "AGR-AST-007-01"
+      ],
+      "owned_paths": [
+        "orchestrator/asset_hunt/",
+        "orchestrator/asset_sources/graphics.py",
+        "orchestrator/asset_sources/README.md",
+        "orchestrator/tests/test_asset_hunt.py",
+        "orchestrator/tests/test_asset_sources.py"
+      ],
+      "acceptance_criteria": [
+        "The arrow is an original drawing with alpha that points in the asked direction",
+        "A repeated hunt keeps an identical drawing and never overwrites another file"
+      ],
+      "test_requirements": [
+        "cd orchestrator && python -B -I -m unittest discover -s tests -p test_asset_hunt.py",
+        "cd orchestrator && python -B -I -m unittest discover -s tests -p test_asset_sources.py",
+        "independent review of the exact diff"
+      ],
+      "integration_notes": "Claimed 2026-12-26 under Lukas's sprint of 2026-12-26 (coordination/mission-2026-12-25-pm/SPRINT-2026-12-26.md). Public sources, openly licensed files and generated media only; no real footage of the creator, no live Resolve, no paid service.",
+      "lease": {
+        "acquired": "2026-12-26T20:08:19+00:00",
+        "expires": "2026-12-27T20:08:19+00:00"
       }
     }
   ]

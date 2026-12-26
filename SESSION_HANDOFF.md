@@ -88,6 +88,7 @@ Status record dated **2026-12-26**. Baseline commit **`93a9a829e073`** on `main`
 |---|---|---|---|---|---|
 | T-OVN-002 Mission of 2026-12-25 afternoon: records, roadmap, status and handoff | claude:repository-coordinator | `task/t-ovn-002-records` | ACTIVE | 2026-12-27T12:56:57+00:00 | coordination/mission-2026-12-25-pm/, CHANGELOG.md, PROJECT_STATUS.json, ACTIVE_TASKS.json, SESSION_HANDOFF.md, AI_Creator_Studio_Documentation/ROADMAP.md, AI_Creator_Studio_Documentation/REAL_FOOTAGE_TEST.md |
 | T-ORB-003 Orbit reads the blocked list with the ids the supervisor writes | claude:repository-coordinator | `task/t-orb-003-blocked-list` | ACTIVE | 2026-12-27T20:04:36+00:00 | dashboard/desktop/src/orbit.js, dashboard/desktop/tests/orbit-operation.test.js |
+| T-AST-007 asset_hunt: an arrow is drawn here when no licensed one is found | claude:repository-coordinator | `task/t-ast-007-drawn-arrow` | ACTIVE | 2026-12-27T20:08:19+00:00 | orchestrator/asset_hunt/, orchestrator/asset_sources/graphics.py, orchestrator/asset_sources/README.md, orchestrator/tests/test_asset_hunt.py, orchestrator/tests/test_asset_sources.py |
 
 Leases are not judged here (this file never reads the clock): run `cd orchestrator && python -B -m governance leases` to list expired ones.
 
