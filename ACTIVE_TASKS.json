@@ -282,6 +282,22 @@
       ],
       "owner": "claude:repository-coordinator",
       "owner_status": "ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's mission of 2026-12-25 afternoon (coordination/mission-2026-12-25-pm/MISSION.md), which asks for this subsystem; Lukas may reassign it"
+    },
+    "reference_analysis": {
+      "paths": [
+        "orchestrator/reference_analysis/",
+        "orchestrator/tests/test_reference_analysis.py"
+      ],
+      "owner": "claude:repository-coordinator",
+      "owner_status": "ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's sprint of 2026-12-26 (coordination/mission-2026-12-25-pm/SPRINT-2026-12-26.md), which asks for this subsystem; Lukas may reassign it"
+    },
+    "asset_hunt": {
+      "paths": [
+        "orchestrator/asset_hunt/",
+        "orchestrator/tests/test_asset_hunt.py"
+      ],
+      "owner": "claude:repository-coordinator",
+      "owner_status": "ASSIGNED - registered by Main (claude:repository-coordinator) under Lukas's sprint of 2026-12-26 (coordination/mission-2026-12-25-pm/SPRINT-2026-12-26.md), which asks for this subsystem; Lukas may reassign it"
     }
   },
   "shared_files": {
@@ -1321,6 +1337,51 @@
         "orchestrator/costs/README.md",
         "orchestrator/story_signals/README.md",
         "orchestrator/subject_detection/README.md"
+      ]
+    },
+    "AGR-ORB-001-01": {
+      "description": "Owner agreement for T-ORB-001: this task may edit only its owned paths.",
+      "task_ids": [
+        "T-ORB-001"
+      ],
+      "paths": [
+        "dashboard/desktop/",
+        "orchestrator/dev_supervisor/snapshot.py",
+        "orchestrator/dev_supervisor/telemetry.py",
+        "orchestrator/tests/test_dev_snapshot.py",
+        "orchestrator/tests/test_dev_orbit_view.py",
+        "orchestrator/tests/test_dev_orbit_projects.py",
+        "orchestrator/tests/test_dashboard_app.py"
+      ]
+    },
+    "AGR-REF-001-01": {
+      "description": "Owner agreement for T-REF-001: this task may edit only its owned paths.",
+      "task_ids": [
+        "T-REF-001"
+      ],
+      "paths": [
+        "orchestrator/reference_analysis/",
+        "orchestrator/tests/test_reference_analysis.py"
+      ]
+    },
+    "AGR-AST-006-01": {
+      "description": "Owner agreement for T-AST-006: this task may edit only its owned paths.",
+      "task_ids": [
+        "T-AST-006"
+      ],
+      "paths": [
+        "orchestrator/asset_hunt/",
+        "orchestrator/tests/test_asset_hunt.py"
+      ]
+    },
+    "AGR-TSR-002-01": {
+      "description": "Owner agreement for T-TSR-002: this task may edit only its owned paths.",
+      "task_ids": [
+        "T-TSR-002"
+      ],
+      "paths": [
+        "orchestrator/topic_sources/",
+        "orchestrator/tests/test_topic_sources.py"
       ]
     }
   },
@@ -5910,6 +5971,145 @@
         "independent review of the exact diff"
       ],
       "integration_notes": "Registered 2026-12-26. Waits for Lukas: nothing in creator_state is merged without a named owner or an agreement. The change with tests is ready as the draft pull request #321."
+    },
+    {
+      "id": "T-ORB-001",
+      "title": "Orbit: complete snapshot, project registry and isolation, tested in the real window",
+      "description": "The Orbit view was never opened in a real window, the full snapshot command never reports account usage, a snapshot does not say which project it belongs to, and the app knows one project only.",
+      "owner": "claude:repository-coordinator",
+      "branch": "task/t-orb-001-orbit",
+      "worktree": "../CreatorStudio-worktrees/t-orb-001-orbit",
+      "status": "ACTIVE",
+      "depends_on": [],
+      "exclusive_resources": [],
+      "integration_agreements": [
+        "AGR-ORB-001-01"
+      ],
+      "owned_paths": [
+        "dashboard/desktop/",
+        "orchestrator/dev_supervisor/snapshot.py",
+        "orchestrator/dev_supervisor/telemetry.py",
+        "orchestrator/tests/test_dev_snapshot.py",
+        "orchestrator/tests/test_dev_orbit_view.py",
+        "orchestrator/tests/test_dev_orbit_projects.py",
+        "orchestrator/tests/test_dashboard_app.py"
+      ],
+      "acceptance_criteria": [
+        "The full snapshot command reports account usage, context window, branch and project when a source exists, and says why when none does",
+        "Projects can be registered; data of one project never appears under another",
+        "The self-test opens the Orbit tab in the real Electron window and compares it with the snapshot",
+        "Restart, damaged files, missing files and no network each end in a stated condition, not in a crash or an empty success"
+      ],
+      "test_requirements": [
+        "cd orchestrator && python -B -I -m unittest discover -s tests -p test_dev_snapshot.py",
+        "cd orchestrator && python -B -I -m unittest discover -s tests -p test_dev_orbit_view.py",
+        "cd orchestrator && python -B -I -m unittest discover -s tests -p test_dev_orbit_projects.py",
+        "cd orchestrator && python -B -I -m unittest discover -s tests -p test_dashboard_app.py",
+        "independent review of the exact diff"
+      ],
+      "integration_notes": "Claimed 2026-12-26 under Lukas's sprint of 2026-12-26 (coordination/mission-2026-12-25-pm/SPRINT-2026-12-26.md). Public sources, openly licensed files and generated media only; no real footage of the creator, no live Resolve, no paid service.",
+      "lease": {
+        "acquired": "2026-12-26T15:45:00+00:00",
+        "expires": "2026-12-27T15:45:00+00:00"
+      }
+    },
+    {
+      "id": "T-REF-001",
+      "title": "reference_analysis: find public reference videos and measure how they are edited",
+      "description": "Structured records of how a well-received public video is edited, measured from openly licensed files, that a later planning step can search.",
+      "owner": "claude:repository-coordinator",
+      "branch": "task/t-ref-001-reference-analysis",
+      "worktree": "../CreatorStudio-worktrees/t-ref-001-reference-analysis",
+      "status": "ACTIVE",
+      "depends_on": [],
+      "exclusive_resources": [],
+      "integration_agreements": [
+        "AGR-REF-001-01"
+      ],
+      "owned_paths": [
+        "orchestrator/reference_analysis/",
+        "orchestrator/tests/test_reference_analysis.py"
+      ],
+      "acceptance_criteria": [
+        "A reference carries its address, creator, dates and popularity only as stated by a named source",
+        "Only a file whose licence allows it is downloaded; otherwise the record says that the video was not measured",
+        "Measured values, interpretation and what cannot be known are kept apart",
+        "Principles can be searched by later steps and carry no copied expression"
+      ],
+      "test_requirements": [
+        "cd orchestrator && python -B -I -m unittest discover -s tests -p test_reference_analysis.py",
+        "independent review of the exact diff"
+      ],
+      "integration_notes": "Claimed 2026-12-26 under Lukas's sprint of 2026-12-26 (coordination/mission-2026-12-25-pm/SPRINT-2026-12-26.md). Public sources, openly licensed files and generated media only; no real footage of the creator, no live Resolve, no paid service.",
+      "lease": {
+        "acquired": "2026-12-26T15:45:00+00:00",
+        "expires": "2026-12-27T15:45:00+00:00"
+      }
+    },
+    {
+      "id": "T-AST-006",
+      "title": "asset_hunt: from an asset seen in a reference to a documented file in the library",
+      "description": "Connects reference records with the asset library: identified asset, search, licence check, acquisition, provenance and a search index.",
+      "owner": "claude:repository-coordinator",
+      "branch": "task/t-ast-006-asset-hunt",
+      "worktree": "../CreatorStudio-worktrees/t-ast-006-asset-hunt",
+      "status": "ACTIVE",
+      "depends_on": [],
+      "exclusive_resources": [],
+      "integration_agreements": [
+        "AGR-AST-006-01"
+      ],
+      "owned_paths": [
+        "orchestrator/asset_hunt/",
+        "orchestrator/tests/test_asset_hunt.py"
+      ],
+      "acceptance_criteria": [
+        "Unknown, contradictory or incompatible rights are never acquired",
+        "The reference video itself never becomes an asset",
+        "Every acquired file has address, licence, licence text, checksum and the reference it was looked for",
+        "No file is approved without a named person; the index shows the state of every file"
+      ],
+      "test_requirements": [
+        "cd orchestrator && python -B -I -m unittest discover -s tests -p test_asset_hunt.py",
+        "independent review of the exact diff"
+      ],
+      "integration_notes": "Claimed 2026-12-26 under Lukas's sprint of 2026-12-26 (coordination/mission-2026-12-25-pm/SPRINT-2026-12-26.md). Public sources, openly licensed files and generated media only; no real footage of the creator, no live Resolve, no paid service.",
+      "lease": {
+        "acquired": "2026-12-26T15:45:00+00:00",
+        "expires": "2026-12-27T15:45:00+00:00"
+      }
+    },
+    {
+      "id": "T-TSR-002",
+      "title": "topic_sources: Google Trends of more regions and videos of PeerTube",
+      "description": "More live trend evidence from permitted public sources.",
+      "owner": "claude:repository-coordinator",
+      "branch": "task/t-tsr-002-more-sources",
+      "worktree": "../CreatorStudio-worktrees/t-tsr-002-more-sources",
+      "status": "ACTIVE",
+      "depends_on": [],
+      "exclusive_resources": [],
+      "integration_agreements": [
+        "AGR-TSR-002-01"
+      ],
+      "owned_paths": [
+        "orchestrator/topic_sources/",
+        "orchestrator/tests/test_topic_sources.py"
+      ],
+      "acceptance_criteria": [
+        "Each new source is tried live once and its limits are written down",
+        "A number keeps the meaning its source gives it",
+        "Sources that refuse automated access are not asked"
+      ],
+      "test_requirements": [
+        "cd orchestrator && python -B -I -m unittest discover -s tests -p test_topic_sources.py",
+        "independent review of the exact diff"
+      ],
+      "integration_notes": "Claimed 2026-12-26 under Lukas's sprint of 2026-12-26 (coordination/mission-2026-12-25-pm/SPRINT-2026-12-26.md). Public sources, openly licensed files and generated media only; no real footage of the creator, no live Resolve, no paid service.",
+      "lease": {
+        "acquired": "2026-12-26T15:45:00+00:00",
+        "expires": "2026-12-27T15:45:00+00:00"
+      }
     }
   ]
 }

@@ -43,7 +43,7 @@ python -B -m production set real-test-1 'transcripts={\"<recording>.MOV\": \"C:/
 ```
 
 If the last command answers `STORY_NOT_PLANNABLE`, the message says how to mark the important moments; that is a normal question.
-If it answers `QC_FAIL`, there is no video yet; the reasons with their times are in `Projects/real-test-1/qc/review_qc.md`.
+If it answers `QC_FAIL`, there is no video yet; the reasons with their times are in `Projects/real-test-1/qc/review_qc.md` or, when the final video was refused, in `final_qc.md` beside it.
 Stop and report at any changed original or blocked stage. Do not work around it.
 
 A phone usually records with a changing frame rate (`VARIABLE_FRAME_RATE`). Then make a copy with a constant one, outside `Incoming/`, and start the
