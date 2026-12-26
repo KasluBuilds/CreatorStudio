@@ -23,7 +23,7 @@ from outline import check as check_outline
 from production.config import ProductionConfig
 from research_package import ChoiceError, PackageError, add_paraphrase, build, check
 from research_package.__main__ import main
-from research_package.assemble import _TIME, PDF_PROPERTIES, _date, _fits, asked_amounts, mended
+from research_package.assemble import _TIME, PDF_PROPERTIES, _date, _fits, _stated, asked_amounts, mended
 from research_package.build import _to_open
 from research_package.check import fingerprint
 from research_package.choice import is_person
@@ -335,9 +335,19 @@ class SourceTests(Case):
                 p = self.make({A: html(text)}, folder=self.dir.with_name(f"n{n}"), questions=["How long does incubation take?"])
                 self.assertEqual([c["key_for"] for c in p["claims"]], [[]] * len(p["claims"]))
                 self.assertIn("NOT_STATED", {u.get("code") for u in p["unknowns"]})
-        yes = ("ten days", "a couple of weeks", "two and a half weeks", "mjesec dana", "sat vremena", "desetak dana", "dva puna tjedna", "overnight", "nekoliko godina")
-        no = ("five years ago", "three weeks later", "a minute fraction", "a nice day out", "prije tri godine", "One day it rained.")
+        yes = ("ten days", "a couple of weeks", "two and a half weeks", "mjesec dana", "sat vremena", "desetak dana", "dva puna tjedna", "overnight", "nekoliko godina",
+               "takes one day in cold water", "rest for two days before they are opened")
+        no = ("five years ago", "three weeks later", "a minute fraction", "a nice day out", "a few years back", "One day it rained.")
         self.assertEqual(([x for x in yes if not _TIME.search(x)], [x for x in no if _TIME.search(x)]), ([], []))
+        for text in ("prije tri godine", "prije dva do tri tjedna", "prije oko tri godine"):
+            self.assertNotIn("time", _stated({"text": f"Gradili su ga {text}.", "language": "hr"}, None), text)
+        for n, (ask, title, answer) in enumerate((("Koliko je dug ciklus uzgoja?", "Uzgoj bukovača", "Ciklus uzgoja bukovača dug je 45 dana u toplom prostoru."),
+                                                  ("Koliko je dugo trajala inkubacija?", "Uzgoj bukovača", "Inkubacija je trajala dva tjedna u toplom prostoru."),
+                                                  ("Koliko je dug Pelješki most?", "Pelješki most", "Pelješki most dug je dva i pol kilometra i spaja obalu."))):
+            with self.subTest(ask):
+                p = self.make({A: html(answer, lang="hr", title=title)}, folder=self.dir.with_name(f"d{n}"), questions=[ask], topic={"title": title})
+                self.assertEqual([c["text"] for c in p["claims"] if c["key_for"]], [answer])
+                self.assertNotIn("NOT_STATED", {u.get("code") for u in p["unknowns"]})
         self.assertEqual((asked_amounts("How long is the bridge?"), asked_amounts("How long does it take?")), ({"length", "time"}, {"time"}))
 
     def test_names_of_programs_and_of_people(self):
