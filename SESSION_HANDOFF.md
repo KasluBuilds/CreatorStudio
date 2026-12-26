@@ -87,9 +87,9 @@ Status record dated **2026-12-26**. Baseline commit **`93a9a829e073`** on `main`
 | Task | Owner | Branch | Status | Lease expires | Owns |
 |---|---|---|---|---|---|
 | T-OVN-002 Mission of 2026-12-25 afternoon: records, roadmap, status and handoff | claude:repository-coordinator | `task/t-ovn-002-records` | ACTIVE | 2026-12-27T12:56:57+00:00 | coordination/mission-2026-12-25-pm/, CHANGELOG.md, PROJECT_STATUS.json, ACTIVE_TASKS.json, SESSION_HANDOFF.md, AI_Creator_Studio_Documentation/ROADMAP.md, AI_Creator_Studio_Documentation/REAL_FOOTAGE_TEST.md |
-| T-AST-006 asset_hunt: from an asset seen in a reference to a documented file in the library | claude:repository-coordinator | `task/t-ast-006-asset-hunt` | ACTIVE | 2026-12-27T15:45:00+00:00 | orchestrator/asset_hunt/, orchestrator/tests/test_asset_hunt.py |
-| T-TSR-002 topic_sources: Google Trends of more regions and videos of PeerTube | claude:repository-coordinator | `task/t-tsr-002-more-sources` | ACTIVE | 2026-12-27T15:45:00+00:00 | orchestrator/topic_sources/, orchestrator/tests/test_topic_sources.py |
-| T-PRD-005 Pipeline: principles of measured references beside the creative plan | claude:repository-coordinator | `task/t-prd-005-references` | ACTIVE | 2026-12-27T16:21:36+00:00 | orchestrator/production/, orchestrator/tests/test_production.py, orchestrator/tests/test_production_e2e.py, AI_Creator_Studio_Documentation/PRODUCTION_PIPELINE.md |
+| T-REF-002 reference_analysis: a record of another shape never stops a reader | claude:repository-coordinator | `task/t-ref-002-damaged-records` | ACTIVE | 2026-12-27T19:03:24+00:00 | orchestrator/reference_analysis/, orchestrator/tests/test_reference_analysis.py |
+| T-RDR-002 topic_radar: what people searched for is listed by itself and never cut off | claude:repository-coordinator | `task/t-rdr-002-audience-counts` | ACTIVE | 2026-12-27T19:03:24+00:00 | orchestrator/topic_radar/, orchestrator/tests/test_topic_radar.py |
+| T-PRD-006 Pipeline: approved library files whose words are said in the video are offered to the editor | claude:repository-coordinator | `task/t-prd-006-library-offers` | ACTIVE | 2026-12-27T19:09:28+00:00 | orchestrator/production/, orchestrator/tests/test_production.py, orchestrator/tests/test_production_e2e.py, AI_Creator_Studio_Documentation/PRODUCTION_PIPELINE.md |
 
 Leases are not judged here (this file never reads the clock): run `cd orchestrator && python -B -m governance leases` to list expired ones.
 
