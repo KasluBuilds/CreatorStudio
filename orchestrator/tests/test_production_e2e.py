@@ -109,6 +109,9 @@ class EndToEndTests(unittest.TestCase):
         project = Project(self.root / "Projects" / "demo")
         rows = json.loads((project.dir / "analysis/moments-to-mark.json").read_text(encoding="utf-8"))
         self.assertEqual([r["text"] for r in rows], [t for _, _, t in LINES])
+        self.assertEqual({r["annotator"].split(":")[0] for r in rows if r["kind"]}, {"model"})       # suggested, by nobody confirmed
+        for r in rows:
+            r["kind"] = None
         for n, kind in ((0, "central_statement"), (1, "question"), (2, "demonstration"), (5, "reveal")):
             rows[n].update(kind=kind, annotator="human:tester", rationale="marked for the test")
         marked = self.root / "moments.json"
@@ -120,6 +123,7 @@ class EndToEndTests(unittest.TestCase):
         self.check_state(project)
         self.check_long_form(project)
         self.check_shorts(project)
+        self.check_records(project)
         self.check_failed_quality_control(project)
         self.assertEqual(digest(self.video), self.before, "the original must never change")
         self.assertEqual(sorted(p.name for p in self.video.parent.iterdir()), [self.video.name])
@@ -147,6 +151,31 @@ class EndToEndTests(unittest.TestCase):
         for a, b, line in LINES:
             self.assertEqual(sum(lo <= a + 0.05 and hi >= b - 0.05 for lo, hi in kept), 1, (line, kept))
         self.assertLess(sum(hi - lo for lo, hi in kept), LENGTH - 2)
+
+    def test_suggestions_nobody_confirmed_never_drop_speech(self):
+        """The prepared file, used as it is: a program's suggestions may help to order the story, but not to leave words out."""
+        words = self.question_srt()
+        code, text = self.cli("start", str(self.video.parent), "--project", "trust", "--title", "Trust", "--no-run", "--set", "shorts=false",
+                              "transcripts=" + json.dumps({self.video.name: str(words)}))
+        self.assertEqual(code, 0, text)
+        self.assertEqual(self.cli("attribute", "trust", "--all", "--by", "human:tester")[0], 0)
+        project = Project(self.root / "Projects/trust")
+        self.assertEqual(self.cli("run", "trust", "--until", "creative_plan")[0], 0)
+        moments = project.dir / "analysis/moments-to-mark.json"
+        self.assertTrue(any(r["kind"] for r in json.loads(moments.read_text(encoding="utf-8"))))
+        self.assertEqual(self.cli("set", "trust", f"annotations={moments}")[0], 0)
+        code, text = self.cli("run", "trust", "--until", "plan_validation")
+        self.assertEqual(code, 0, text)
+        plan = json.loads((project.dir / "edit_plans/plan-v1.json").read_text(encoding="utf-8"))
+        kept = [(x["source_in"] / 25, x["source_out"] / 25) for x in plan["segments"] if x["purpose"] == "dialogue"]
+        for a, b, t in LINES:
+            self.assertEqual(sum(lo <= a + 0.05 and hi >= b - 0.05 for lo, hi in kept), 1, (t, kept))
+        # what a person writes into the file is never overwritten
+        rows = json.loads(moments.read_text(encoding="utf-8"))
+        rows[0].update(kind="central_statement", annotator="human:tester", rationale="mine")
+        moments.write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
+        self.assertEqual(self.cli("run", "trust", "--until", "creative_plan")[0], 0)
+        self.assertEqual(json.loads(moments.read_text(encoding="utf-8")), rows)
 
     def test_marks_that_mark_nothing_never_drop_speech(self):
         self.assertEqual(self.cli("start", str(self.video.parent), "--project", "marks", "--title", "Marks", "--set",
@@ -389,6 +418,18 @@ class EndToEndTests(unittest.TestCase):
         self.assertTrue(plan["captions"])
         for c in plan["captions"]:
             self.assertIn(c["text"], said)
+
+    def check_records(self, project):
+        report = (project.dir / "REPORT.md").read_text(encoding="utf-8")
+        for part in ("## Story", "## Cost", "no amount is known"):
+            self.assertIn(part, report)
+        costs = json.loads((project.dir / "costs/summary.json").read_text(encoding="utf-8"))
+        self.assertEqual((costs["total"]["estimated"], costs["total"]["charged"], costs["problems"]), ({}, {}, []))
+        self.assertIn("review_iteration", costs["by_stage"])
+        fits = json.loads((project.dir / "final_exports/platform_checks.json").read_text(encoding="utf-8"))
+        self.assertEqual([(x["platform"], x["fits"]) for x in fits], [("youtube", True)], fits)
+        for x in json.loads((project.dir / "short_form/platform_checks.json").read_text(encoding="utf-8")):
+            self.assertTrue(x["fits"], x)
 
     def check_failed_quality_control(self, project):
         """A defective render is refused with its reasons, nothing old stays in the delivery folders, and the next run recovers."""

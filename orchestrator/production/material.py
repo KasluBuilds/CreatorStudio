@@ -97,7 +97,8 @@ def dialogue_items(project: Project, cfg: ProductionConfig) -> tuple[list[dict],
     vfr = [label(i) for i in chosen if i["video"][0]["frame_rate"]["kind"] != "constant"]
     if vfr:
         raise NeedsInput("VARIABLE_FRAME_RATE", f"no exact constant frame rate: {', '.join(vfr)}; cuts would drift",
-                         "convert these files to a constant frame rate yourself and ingest the converted copies")
+                         "make copies with a constant frame rate: python -B -m upload_checks make-constant <file> --out <new folder>, then start a "
+                         "project with that folder. The originals stay as they are")
     return chosen, notes
 
 

@@ -31,6 +31,11 @@ RESERVE_BYTES = 1_000_000_000
 BYTES_PER_PIXEL_SECOND = 1.0  # about twice the largest rate seen (0.5 for a 1080p test recording)
 NAMED = 40                    # unused lines named one by one in the report
 READING, COVERAGE = "research/reading.json", "analysis/outline_coverage.json"
+MOMENTS_WRITTEN = "analysis/moments-written.json"      # the checksum of the file as the pipeline wrote it
+SIGNALS, SIGNALS_TEXT = "analysis/story_signals.json", "analysis/story_signals.md"
+PLATFORM_CHECKS = "platform_checks.json"
+FRAMING = "analysis/framing.json"
+COSTS, COSTS_TEXT = "costs/summary.json", "costs/summary.txt"
 
 
 # ------------------------------------------------------------------------------------------------------------ helpers
@@ -60,8 +65,9 @@ def _material(ctx: Context):
             if strange:
                 raise NeedsInput("ANNOTATIONS_INVALID", f"marks for unknown recordings: {', '.join(sorted(map(str, strange)))}",
                                  "use the source_id values of " + MOMENTS)
-            kw["annotations"] = [I.Annotation(**{k: v for k, v in r.items() if k != "text"} |
-                                              {"source_id": names[r["source_id"]]})
+            kw["annotations"] = [I.Annotation(**{k: v for k, v in r.items() if k not in ("text", "rule_confidence")} |
+                                              {"source_id": names[r["source_id"]]} |
+                                              ({"confidence": r["rule_confidence"]} if "rule_confidence" in r and str(r["annotator"]).startswith("model:") else {}))
                                  for r in rows if r["kind"]]
         except (OSError, ValueError, TypeError, KeyError) as exc:
             raise NeedsInput("ANNOTATIONS_INVALID", f"{type(exc).__name__}: {exc}", "correct the annotations file") from exc
@@ -78,6 +84,7 @@ def _preferred(ctx: Context, settings: dict) -> dict:
     if not ctx.cfg.preferences:
         return settings
     from creator_preferences import PreferenceError, Store, apply, preferences
+    from creator_preferences.learn import ASPECTS
     if not Path(ctx.cfg.preferences).is_dir():
         raise NeedsInput("PREFERENCES_MISSING", "preferences is not a folder", "correct preferences in production.json, or set it to null")
     try:
@@ -85,6 +92,7 @@ def _preferred(ctx: Context, settings: dict) -> dict:
     except PreferenceError as exc:
         raise NeedsInput("PREFERENCES_DAMAGED", str(exc), "correct the file named above, or set preferences=null") from exc
     fixed = ["editor.captions"] if ctx.cfg.captions is not None else []
+    found = [p for p in found if p.aspect not in ASPECTS or ASPECTS[p.aspect].target in settings]      # the others belong to another stage
     out, changes, left = apply(found, settings, fixed)
     for target in settings:
         ctx.write_json(f"edit_plans/preferences-{target}.json", {
@@ -95,9 +103,10 @@ def _preferred(ctx: Context, settings: dict) -> dict:
 def _build_edit(ctx: Context, assets, plan_id: str):
     from editor import EditorConfig, build_edit
     inv = M.inventory(ctx.project, ctx.cfg)
-    # Word heuristics alone may not decide what the creator said is worth keeping: without marked moments everything stays.
+    # Neither word rules nor a program's suggestions may decide what the creator said is worth keeping: without a mark that a
+    # person has made or confirmed, everything stays.
     brief = _brief(ctx)
-    marked = any(m.detected_by.startswith("annotation:") for m in brief.moments)
+    marked = any(m.detected_by.startswith("annotation:human:") for m in brief.moments)
     config = EditorConfig(coverage="brief" if marked else "full", **_preferred(ctx, {"editor": {"captions": bool(ctx.cfg.captions)}})["editor"])
     res = build_edit(brief, inv, M.frame_transcript(ctx.project, ctx.cfg, inv), audio=M.quiet_gaps(ctx.project, ctx.cfg),
                      assets=assets, config=config, backend=ctx.cfg.backend, plan_id=plan_id, project_slug=ctx.dir.name)
@@ -235,10 +244,14 @@ def understand(ctx: Context) -> StageResult:
 def research(ctx: Context) -> StageResult:
     if not ctx.cfg.research_topic:
         return StageResult(summary="no research topic was set for this project", skipped=True)
-    from research_providers import build_packet
-    packet, report = ctx.op("research", "search public sources", lambda: build_packet(
-        ctx.cfg.research_topic, questions=ctx.cfg.research_questions, transport=ctx.services.research_transport,
-        audience=ctx.cfg.audience or "", cache_dir=ctx.path("research/cache/x").parent))
+    from research_providers import InputRejected, build_packet
+    try:
+        packet, report = ctx.op("research", "search public sources", lambda: build_packet(
+            ctx.cfg.research_topic, questions=ctx.cfg.research_questions, transport=ctx.services.research_transport,
+            audience=ctx.cfg.audience or "", cache_dir=ctx.path("research/cache/x").parent, forms=ctx.cfg.research_forms,
+            also=ctx.cfg.research_also, searxng=ctx.cfg.research_search))
+    except InputRejected as exc:
+        raise NeedsInput("RESEARCH_SETTINGS", str(exc), "correct the research settings in production.json") from exc
     ctx.write_json(RESEARCH, packet)
     ctx.write_json("research/research_report.json", report.to_dict())
     if report.status == "failed":
@@ -246,13 +259,14 @@ def research(ctx: Context) -> StageResult:
                          "run again when the network works, or continue without research: set research_topic=null")
     if report.status != "ok":
         ctx.warn(f"research is {report.status}: {len(report.failures)} search(es) failed")
-    from source_reading import Web, read_sources, to_packet
+    from source_reading import Web, build_report, read_sources, save_report, to_packet
     from source_reading.reading import READ
     web = ctx.services.source_web() if ctx.services.source_web else Web()
     reading = ctx.op("read-sources", "open the sources that were found", lambda: read_sources(
         report.to_dict()["sources"], ctx.cfg.research_questions, ctx.path("research/pages/x").parent, topic=ctx.cfg.research_topic, web=web),
         lambda r: f"{len(r.statements)} quote(s)")
     ctx.write_json(READING, reading.to_dict())
+    save_report(build_report(reading, ctx.dir / "research/pages", found=report.to_dict()), ctx.dir / "research")
     if reading.statements:                       # otherwise the packet of what was found stays: titles, no facts
         ctx.write_json(RESEARCH, to_packet(reading, audience=ctx.cfg.audience or "", language=ctx.cfg.language or "hr"))
     if reading.differences:
@@ -260,7 +274,7 @@ def research(ctx: Context) -> StageResult:
     for q in reading.unanswered:
         ctx.warn(f"no source that was read answers: {q}")
     read = sum(s.state == READ for s in reading.sources)
-    return StageResult((RESEARCH, "research/research_report.json", READING),
+    return StageResult((RESEARCH, "research/research_report.json", READING, "research/report.json", "research/report.md"),
                        f"{len(report.sources)} source(s) found, {read} read, {len(reading.statements)} quote(s) taken; nobody has checked them")
 
 
@@ -278,6 +292,38 @@ def _compare_outline(ctx: Context) -> None:
     for r in rows:
         if r["state"] == "missing":
             ctx.warn(f"planned but not found in the recording: {r['question']}")
+
+
+def _signals(ctx: Context) -> list[dict]:
+    """What word rules notice in the transcript, and the file in which a person says which moments matter: the likely ones are filled in."""
+    from story_signals import analyse, suggest_marks, to_markdown
+    s = analyse(M.segments(ctx.project, ctx.cfg), gaps=M.quiet_gaps(ctx.project, ctx.cfg))
+    ctx.write_json(SIGNALS, s.to_dict())
+    ctx.path(SIGNALS_TEXT).write_text(to_markdown(s), encoding="utf-8")
+    # A person who confirms a suggestion only changes the annotator; the mark must then weigh as much as one made by hand.
+    rows = [r | {"confidence": 0.9, "rule_confidence": r["confidence"]} if r["kind"] else r for r in suggest_marks(s, all_lines=True)]
+    if _by_a_person(ctx):
+        ctx.warn(f"{MOMENTS} was changed by a person and is left as it is")
+    else:
+        ctx.write_json(MOMENTS, rows)
+        ctx.write_json(MOMENTS_WRITTEN, {"sha256": hashlib.sha256((ctx.dir / MOMENTS).read_bytes()).hexdigest()})
+    return rows
+
+
+def _by_a_person(ctx: Context) -> bool:
+    """Whether the file of moments is anything else than what the pipeline last wrote. When that is not known, any mark in it counts."""
+    try:
+        there = (ctx.dir / MOMENTS).read_bytes()
+    except FileNotFoundError:
+        return False
+    try:
+        return ctx.read_json(MOMENTS_WRITTEN)["sha256"] != hashlib.sha256(there).hexdigest()
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    try:
+        return any(r["kind"] for r in json.loads(there.decode("utf-8-sig")))
+    except (ValueError, KeyError, TypeError):
+        return True
 
 
 def creative_plan(ctx: Context) -> StageResult:
@@ -302,6 +348,7 @@ def creative_plan(ctx: Context) -> StageResult:
         brief = CreativeDirector(DirectorConfig(cold_open_min_position=2.0)).plan(_material(ctx), **kw)
     ctx.write_json(BRIEF, brief.to_dict())
     _compare_outline(ctx)
+    suggested = sum(r["kind"] is not None for r in _signals(ctx))
     refused = [i.text for i in brief.issues if i.kind == "input_rejected"]
     if refused:
         raise NeedsInput("MARKS_REFUSED", "; ".join(refused),
@@ -309,16 +356,16 @@ def creative_plan(ctx: Context) -> StageResult:
     blocking = [i.text for i in brief.issues if i.severity == "blocking"]
     if brief.status != "ok" or blocking:
         kinds = ", ".join(k.value for k in MomentKind)
-        ctx.write_json(MOMENTS, [{"source_id": x["source_id"], "start_s": x["start_s"], "end_s": x["end_s"], "text": x["text"],
-                                  "kind": None, "annotator": "human:<name>", "confidence": 0.9, "rationale": ""}
-                                 for x in M.segments(ctx.project, ctx.cfg) if x["speaker"] == "creator"])
         raise NeedsInput("STORY_NOT_PLANNABLE", "; ".join(blocking) or f"brief status {brief.status}",
-                         f"say which moments matter: copy {MOMENTS}, give the important rows a kind ({kinds}) and a rationale, "
-                         "and set annotations=<that file>")
+                         f"say which moments matter: copy {MOMENTS} ({suggested} rows hold a suggestion of word rules; delete the kind where it is wrong), "
+                         f"give the important rows a kind ({kinds}), a rationale and your name as annotator (human:<name>), and set annotations=<that file>")
+    if not any(m.detected_by.startswith("annotation:human:") for m in brief.moments):
+        ctx.warn(f"no person has marked which moments matter, so everything the creator said stays in the video. To let the edit choose: copy {MOMENTS}, "
+                 "correct it, put human:<name> where you agree, and set annotations=<that file>")
     res = _build_edit(ctx, (), "draft")
     ctx.write_json(DRAFT, res.plan.to_dict())
     ctx.write_json(NEEDS, [n.to_dict() for n in res.asset_needs])
-    return StageResult((BRIEF, DRAFT, NEEDS), f"story arc {brief.recommended_arc_id}, {len(res.plan.segments)} segments in the "
+    return StageResult((BRIEF, DRAFT, NEEDS, SIGNALS, SIGNALS_TEXT), f"story arc {brief.recommended_arc_id}, {len(res.plan.segments)} segments in the "
                                              f"draft, {len(brief.short_concepts)} short ideas, {len(res.asset_needs)} asset needs")
 
 
@@ -519,6 +566,21 @@ def review_iteration(ctx: Context) -> StageResult:
                        f"review copy passed after {len(loop.rounds)} round(s): {loop.stopped_because}")
 
 
+def _fits(ctx: Context, rel: str, places) -> list[dict]:
+    """The finished file against what each platform accepts. A misfit is for a person to weigh, not a failed video."""
+    from upload_checks import check_delivery
+    from upload_checks.incoming import play
+    played, out = play(ctx.dir / rel), []
+    for key in places:
+        r = check_delivery(ctx.dir / rel, key, played=played)
+        problems = [p for p in r.problems if p.code != "TEXTS_NOT_CHECKED"]         # title and description do not exist yet
+        out.append({"file": rel, "platform": key, "fits": not any(p.level in ("refused", "unknown") for p in problems),
+                    "facts": r.facts, "problems": [dict(vars(p)) for p in problems]})
+        for p in problems:
+            ctx.warn(f"{rel} for {key}, {p.level}: {p.message}")
+    return out
+
+
 def long_form_delivery(ctx: Context) -> StageResult:
     from edit_plan import plan_hash
     plan = _plan_from(ctx, FINAL_PLAN)
@@ -538,12 +600,24 @@ def long_form_delivery(ctx: Context) -> StageResult:
     ctx.write_json("final_exports/delivery.json", {
         "file": LONG_FORM, "plan_hash": plan_hash(plan), "backend": ctx.cfg.backend,
         "resolve_timeline": ctx.cfg.backend == "resolve", "credits_for_the_description": credits})
-    return StageResult((LONG_FORM, "final_exports/delivery.json", *outputs), "long-form video rendered and checked")
+    checks = ctx.write_json(f"final_exports/{PLATFORM_CHECKS}", _fits(ctx, LONG_FORM, ("youtube",)))
+    return StageResult((LONG_FORM, "final_exports/delivery.json", checks, *outputs), "long-form video rendered and checked")
 
 
 def _subject_hints(ctx: Context, brief, inv: dict) -> dict:
-    """Where the subject seems to be in the ranges of the short ideas, estimated from movement (`short_form/motion.py`)."""
+    """Where the subject seems to be in the ranges of the short ideas: from visible faces when a model file is set, otherwise, and where no
+    face is found, estimated from movement (`short_form/motion.py`). Neither may stop the shorts: without an answer the framing is the usual one."""
     from short_form.motion import subject_hints
+    faces = _face_hints(ctx)
+    used = {"faces": 0, "movement": 0, "none": 0}
+
+    def hints(s: dict, a: float, b: float) -> list[dict]:
+        rows, how = faces(s, a, b), "faces"
+        if not rows:
+            rows, how = subject_hints(s["path"], a, b, width=s["width"], height=s["height"]), "movement"
+        used[how if rows else "none"] += 1
+        return rows
+
     out: dict[str, list[dict]] = {}
     for s in inv["sources"]:
         ranges = sorted((r.start_s, r.end_s) for c in brief.short_concepts for r in c.ranges if r.source_id == s["source_id"])
@@ -554,10 +628,37 @@ def _subject_hints(ctx: Context, brief, inv: dict) -> dict:
             else:
                 joined.append([a, b])
         if s["has_video"] and s["width"] and s["width"] > s["height"]:
-            rows = [h for a, b in joined for h in subject_hints(s["path"], a, b, width=s["width"], height=s["height"])]
+            rows = [h for a, b in joined for h in hints(s, a, b)]
             if rows:
                 out[s["source_id"]] = rows
+    ctx.write_json(FRAMING, {"model": bool(ctx.cfg.people_model), "ranges_answered_by": used, "hints": out})
     return out
+
+
+def _face_hints(ctx: Context):
+    """(source, from, to) -> rows, from the optional face model. Whatever goes wrong with it is said once and the answer is then empty."""
+    if not ctx.cfg.people_model:
+        return lambda s, a, b: []
+    from subject_detection import FaceDetector, Unavailable, subject_hints
+    make = ctx.services.face_detector or FaceDetector
+    try:
+        detector = make(ctx.cfg.people_model)
+    except Exception as exc:  # noqa: BLE001 - Unavailable, or the runtime fails while it loads the model
+        why = str(exc) if isinstance(exc, Unavailable) else f"{type(exc).__name__}: {exc}"
+        ctx.warn(f"people detection is not available, the shorts are framed from movement: {why}")
+        return lambda s, a, b: []
+    broken = []
+
+    def ask(s: dict, a: float, b: float) -> list[dict]:
+        if broken:
+            return []
+        try:
+            return subject_hints(s["path"], a, b, width=s["width"], height=s["height"], detector=detector)
+        except Exception as exc:  # noqa: BLE001 - a program from outside; the shorts do not depend on it
+            broken.append(exc)
+            ctx.warn(f"people detection stopped ({type(exc).__name__}: {exc}); from here on the shorts are framed from movement")
+            return []
+    return ask
 
 
 def short_form(ctx: Context) -> StageResult:
@@ -570,7 +671,7 @@ def short_form(ctx: Context) -> StageResult:
     brief = _brief(ctx)
     res = derive_shorts(brief, inv, _transcript(ctx), backend="local", project_slug=ctx.dir.name, quiet=quiet,
                         material=_material(ctx), subject_hints=_subject_hints(ctx, brief, inv), config=ShortsConfig(**_preferred(ctx, {"shorts": {}})["shorts"]))
-    made, failed = [], []
+    made, failed, fits = [], [], []
     for s in res.shorts:
         rel = f"short_form/{s.concept_id}"
         ctx.write_json(f"{rel}/plan.json", s.plan.to_dict())
@@ -586,11 +687,29 @@ def short_form(ctx: Context) -> StageResult:
             ctx.warn(f"short {s.concept_id} was not delivered: {exc}")
             continue
         made.append({"concept_id": s.concept_id, "file": f"{rel}/{s.concept_id}.mp4"})
+        fits += _fits(ctx, made[-1]["file"], [p.key for p in res.profiles])
     ctx.write_json(SHORTS_INDEX, {"delivered": made, "failed": failed, "derivation": res.to_dict()})
     if failed and not made:
         raise StageFailed("NO_SHORT_PASSED", "no short passed quality control", [f["reason"] for f in failed])
-    return StageResult((SHORTS_INDEX, *[m["file"] for m in made]),
+    checks = ctx.write_json(f"short_form/{PLATFORM_CHECKS}", fits)
+    return StageResult((SHORTS_INDEX, checks, *[m["file"] for m in made]),
                        f"{len(made)} short(s) delivered, {len(failed)} failed checks, {len(res.rejected)} ideas rejected")
+
+
+def _costs(ctx: Context) -> None:
+    """The work of this project in its cost ledger, and what it adds up to. Without a price list there is no estimate."""
+    from costs import CostError, Ledger, PriceList, ledger_file, load_prices, render, stage_entries, summarize
+    try:
+        prices = load_prices(ctx.cfg.prices) if ctx.cfg.prices else PriceList()
+    except (OSError, CostError) as exc:
+        raise NeedsInput("PRICES_INVALID", str(exc), "correct the price list, or set prices=null") from exc
+    ledger = Ledger(ledger_file(ctx.dir))
+    entries, problems = stage_entries(ctx.dir)
+    ledger.add_new(entries)
+    known, damaged = ledger.read()
+    total = summarize(known, prices, [*problems, *damaged])
+    ctx.write_json(COSTS, total)
+    ctx.path(COSTS_TEXT).write_text(render(total) + "\n", encoding="utf-8")
 
 
 def completion(ctx: Context) -> StageResult:
@@ -600,9 +719,10 @@ def completion(ctx: Context) -> StageResult:
     if report["problems"]:
         raise StageFailed("ORIGINALS_CHANGED", "an original is missing or changed",
                           [f"{r['name']}: {r['status']} {r['detail']}" for r in report["rows"] if r["status"] != "ok"])
+    _costs(ctx)
     from .report import render_report
     ctx.path("REPORT.md").write_text(render_report(ctx), encoding="utf-8")
-    return StageResult(("REPORT.md",), f"{report['checked']} original(s) unchanged; report written")
+    return StageResult(("REPORT.md", COSTS, COSTS_TEXT), f"{report['checked']} original(s) unchanged; report written")
 
 
 HANDLERS = {"ingest": ingest_stage, "understand": understand, "research": research, "creative_plan": creative_plan,
