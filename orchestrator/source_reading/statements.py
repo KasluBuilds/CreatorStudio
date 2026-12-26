@@ -52,7 +52,7 @@ HOW_MUCH = re.compile(r"\bhow\s+(?:large|big|small|much|many|tall|high|deep|wide
 _NUMBER = re.compile(r"(?<![\w.,/])(?<!\w[-–])(?!(?:1[5-9]|20)\d\d(?![\d.,]\d|\d))\d[\d.,]*|"          # digits, but not a year
                      r"\b(?:dozen|hundred|thousand|million|billion|trillion)s?\b|\b(?:twice|dvaput|(?:dvje|tri|četiri|pet|šest|sedam|osam|devet)sto)\b|\b(?:stotin|tisuć|milijun|milijard|bilijun)\w*", re.I)
 # "1800 plants": a number that could be a year counts when a thing stands after it and nothing before it speaks of a time or names a work
-_COUNTED = re.compile(r"(?:^\W*|(?<![^\W\d_])(?P<before>[^\W\d_]+)\s+)(?:1[5-9]|20)\d\d\s+(?!(?:the|a|an|and|or|but|when|while|to|in|by|on|at|for|with|as|was|were|is|"
+_COUNTED = re.compile(r"(?:^\W*|(?<![^\W\d_])(?P<before>[^\W\d_]+)\s+)(?:1[5-9]|20)\d\d\s+(?!(?:the|a|an|and|or|but|when|while|to|in|by|on|at|for|from|with|as|was|were|is|"
                       r"are|has|had|it|they|he|she|we|i|je|su|do|u|na|s|za|kad\w*|godin\w*)\b)[^\W\d_]", re.I)
 _MORE_THAN = re.compile(r"\b(?:više|manje)\s+od$", re.I)
 _OF_A_YEAR = set("""in since from until till by during before after to and or year years spring summer autumn fall winter early late mid the a an this that these our their its his her

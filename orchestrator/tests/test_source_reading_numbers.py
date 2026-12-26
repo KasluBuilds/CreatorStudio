@@ -98,6 +98,9 @@ class NumberTests(unittest.TestCase):
                                           ("between 2010 and 3 million people", "en", "count", 3e6)):
             self.assertEqual([(a.what, a.low) for a in amounts(text, language) if a.what != "year"], [(what, low)], text)
 
+    def test_the_day_a_page_was_read_is_no_count(self):
+        self.assertFalse(states_a_number("Citation: Mistletoe genome claims a record (2026, December 23) retrieved 25 December 2026 from a journal"))
+
     def test_a_comparison_is_no_second_size(self):
         def read(site, sentence):
             return find_statements(f"https://{site}.example.org", sentence, ["How large is the genome of mistletoe?"], language="en")[0]
@@ -112,7 +115,7 @@ class NumberTests(unittest.TestCase):
         def shown(kind):
             quote = {"quote": "It is old.", "title": "Oak", "kind": kind, "authors": [], "publisher": "", "published": "2005-07-08", "modified": "2026-12-18", "retrieved_on": "2026-12-25",
                      "id": "s-1", "place": "", "url": "https://a.example.org", "careful": False, "cut": False, "differs_from": []}
-            return to_markdown({"topic": "Oak", "note": "", "searches": None, "questions": [{"question": "How old is it?", "quotes": [quote]}], "conflicts": [], "not_read": [], "to_check": []})
+            return to_markdown({"topic": "Oak", "note": "", "searches": None, "questions": [{"question": "How old is it?", "quotes": [quote]}], "conflicts": [], "unanswered": [], "to_check": [], "sources": [], "not_read": [], "quotes_left_out": []})
         self.assertIn("created 2005-07-08 and changed 2026-12-18", shown("reference"))
         self.assertIn("published 2005-07-08 and changed 2026-12-18", shown("journalism"))
 
