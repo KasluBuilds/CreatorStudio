@@ -1,6 +1,6 @@
 # Handoff: research mission of 2026-12-25 and recovery mission of 2026-12-26
 
-**Canonical handoff.** Updated 2026-12-26, 04:22 (Europe/Zagreb). GitHub, `PROJECT_STATUS.json` and `ACTIVE_TASKS.json` win where they disagree with this file.
+**Canonical handoff.** Updated 2026-12-26, 04:18 (Europe/Zagreb). GitHub, `PROJECT_STATUS.json` and `ACTIVE_TASKS.json` win where they disagree with this file.
 The log of the running mission, with one entry for every review cycle, is `LOG-2026-12-26.md` in this folder.
 
 ## The mission (REPORTED: from the text Lukas gave the session on 2026-12-26)
@@ -8,7 +8,7 @@ The log of the running mission, with one entry for every review cycle, is `LOG-2
 - Until 2026-12-27, 09:30 (Europe/Zagreb): recover the work that was cut off, finish the open pull requests, take over the WIP branches, make the Research Agent reliable with a daily collection, connect it to production, work off known defects, test the final state, and end with a report.
 - Limits: everything through task branches, CI and an independent review; no push to `main`, no force-push; no second Main or Supervisor; nothing deleted that is not committed; `Research/topics/store` and `Projects/` are user data and stay on this computer; no real footage and no change in Resolve; what needs a decision of Lukas waits for Lukas.
 
-## State (OBSERVED 2026-12-26, 04:20)
+## State (OBSERVED 2026-12-26, 04:17)
 
 - The Development Supervisor has been stopped since 2026-11-22: no authoritative Main, no lock. One interactive session acts as Main. The Supervisor was not started, because it would create a second Main.
 - `main` is `3a948c2`; the main folder is on the same commit.
