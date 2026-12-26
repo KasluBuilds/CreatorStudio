@@ -560,11 +560,24 @@ class FromSourcesToTheProject(unittest.TestCase):
             # a package that cannot be used is refused before anything is created
             for bad, code in ((root / "nothing", "RESEARCH_PACKAGE_MISSING"), (film, "RESEARCH_PACKAGE_MISSING")):
                 self.assertEqual((call(*start, "--research", str(bad))[0], (root / "Projects").exists()), (2, False), code)
-            points = (folder / "talking_points.md").read_bytes()
-            (folder / "talking_points.md").unlink()
+            empty = root / "empty"                                      # the search found a page, and it could not be read
+            self.assertEqual(build(R.choice(), empty, transport=R.Search(), web=R.web({}), now=R.NOW)["claims"], [])
+            for more in (("--research", str(empty)), (f"research_package={empty.as_posix()}", "judged_by=human:tester")):
+                code, text = call(*start, *more)
+                self.assertEqual((code, "RESEARCH_PACKAGE_EMPTY" in text, (root / "Projects").exists()), (2, True, False), text)
+            reading = (folder / "research/reading.json").read_bytes()
+            (folder / "research/reading.json").write_bytes(reading[:200])
             code, text = call(*start, "--research", str(folder))
-            self.assertEqual((code, "talking_points.md" in text, (root / "Projects").exists()), (2, True, False), text)
-            (folder / "talking_points.md").write_bytes(points)
+            self.assertEqual((code, "RESEARCH_PACKAGE_DAMAGED" in text, (root / "Projects").exists()), (2, True, False), text)
+            (folder / "research/reading.json").write_bytes(reading)
+            # files that nothing checks are not taken: they are made again from the pages
+            original = json.loads((folder / "research/research_packet.json").read_text(encoding="utf-8"))
+            packet = (folder / "research/research_packet.json").read_text(encoding="utf-8")
+            self.assertIn("straw and sawdust", packet)
+            (folder / "research/research_packet.json").write_text(packet.replace("straw and sawdust", "gold and silver"), encoding="utf-8")
+            (folder / "research/report.json").write_text("{", encoding="utf-8")
+            (folder / "production_settings.json").write_text('{"research_topic": "gold"}', encoding="utf-8")
+            (folder / "talking_points.md").unlink()
             self.assertEqual(call(*start, "--research", str(folder))[0], 0)
             base = root / "Projects/p"
             settings = json.loads((base / "production.json").read_text(encoding="utf-8"))
@@ -579,16 +592,23 @@ class FromSourcesToTheProject(unittest.TestCase):
                 return json.loads((base / "research/package.json").read_text(encoding="utf-8"))["choice"]["angle"]
             self.assertEqual(call("attribute", "p", "--all", "--by", "human:tester")[0], 0)
             self.assertEqual(research(), "at home")
+            self.assertEqual(json.loads((base / "research/research_packet.json").read_text(encoding="utf-8")), original)
+            self.assertIn("straw and sawdust", (base / "research/report.md").read_text(encoding="utf-8"))
+            self.assertTrue((base / "research/talking_points.md").stat().st_size)
             log = lambda: "\n".join(Project(base).log.tail(200))
             taken = log().count("taken over")
             # an outline the creator edits is no other research; another package is
             outline = folder / "outline.json"
             outline.write_text(outline.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+            self.assertEqual(call("set", "p", "audience=friends")[0], 0)
             research()
             self.assertEqual(log().count("taken over"), taken)
             self.assertEqual(call("set", "p", f"research_package={other.as_posix()}", 'research_questions=["Something else?"]')[0], 0)
             self.assertEqual(research(), "in a cellar")
             self.assertIn("research_questions differ", log())
+            self.assertEqual(call("set", "p", "research_topic=gold")[0], 0)
+            research()
+            self.assertIn("research_topic differs", log())
 
 
 if __name__ == "__main__":

@@ -41,6 +41,8 @@ def _print_of(cfg: ProductionConfig, stage: str) -> dict:
     data = cfg.to_dict()
     out = {}
     for name in READS[stage]:
+        if name == "audience" and stage == "research" and cfg.research_package:
+            continue                            # a finished package was written for the audience it names
         value = data[name]
         if name in FILES and value:
             paths = value.values() if isinstance(value, dict) else value if isinstance(value, list) else [value]

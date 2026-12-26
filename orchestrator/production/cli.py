@@ -47,6 +47,8 @@ def _settings(pairs: list[str], base: ProductionConfig) -> ProductionConfig:
         if not eq:
             raise ConfigError(f"{p!r} is not key=value")
         data[key] = _value(text)
+        if key == "research_package" and isinstance(data[key], str):
+            data[key] = str(Path(data[key]).resolve())          # the next command may run in another folder
     return ProductionConfig.from_dict(data)
 
 
@@ -54,12 +56,8 @@ def _from_package(folder: str) -> ProductionConfig:
     """The settings a research package hands over: topic, questions, audience, outline and the package itself. The package is checked first."""
     from .stages import research_package
     f = Path(folder).resolve()
-    research_package(f)
-    try:
-        data = json.loads((f / "production_settings.json").read_text(encoding="utf-8"))
-        return ProductionConfig.from_dict(data | {"research_package": str(f), "outline": str(f / "outline.json")})
-    except (OSError, ValueError, TypeError) as exc:
-        raise ConfigError(f"--research: the settings of the research package in {f.name} cannot be used ({type(exc).__name__}: {exc})") from exc
+    package, _ = research_package(f)
+    return ProductionConfig.from_dict(package["settings"] | {"research_package": str(f), "outline": str(f / "outline.json")})
 
 
 def attribute(project: Project, by: str, *, names=None, start_s=None, end_s=None, identity: str = "creator") -> tuple[list[str], list[str]]:
@@ -185,6 +183,8 @@ def main(argv=None, out=None, services=None) -> int:
     try:
         if a.cmd == "start":
             cfg = _settings(a.set, _from_package(a.research) if a.research else ProductionConfig())      # refuse a bad setting before anything is created
+            if cfg.research_package and not a.research:
+                _from_package(cfg.research_package)
             checked, usable = check_footage(ingest.resolve_source(root, a.folder), a.quick, cfg, out)
             if not usable and not a.anyway:
                 print("needs input [FOOTAGE_REFUSED]\n  nothing was catalogued\n  next: correct the files named above, or add --anyway to go on with them", file=out)

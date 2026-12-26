@@ -42,7 +42,7 @@ Then it catalogues the footage in place. Originals are only read, and their cont
 | `SPEAKER_UNKNOWN` | Who speaks? Only a person may say so, and nothing counts as the creator's words before that. |
 | `STORY_NOT_PLANNABLE` | The planner found no moment to build on. Correct a copy of `analysis/moments-to-mark.json` and set `annotations=<file>`. Word rules (`story_signals`) have filled in the likely rows as suggestions (`model:` as annotator); a row counts as yours only with your name in `human:<name>`. Once you have changed the file it is never written over. The pipeline itself calls no language model. |
 | `RESEARCH_SETTINGS` | A research setting cannot be used: the topic, the language, a service name or the search address. |
-| `RESEARCH_PACKAGE_MISSING`, `_DAMAGED`, `_EMPTY` | The folder in `research_package` holds no finished package, the package no longer agrees with its stored pages or lacks a file, or its search found nothing. `start --research` checks this before anything is created. |
+| `RESEARCH_PACKAGE_MISSING`, `_DAMAGED`, `_EMPTY` | The folder in `research_package` holds no finished package, the package no longer agrees with its stored pages, or it has no quote because nothing was found or no page could be read. `start --research` checks this before anything is created. |
 | `PRICES_INVALID` | The price list cannot be read. |
 | `RESOLVE_UNCERTAIN` | A Resolve step may or may not have happened. Look, record the answer, then continue. It is never repeated blindly. |
 | `OUTPUT_CHANGED` and other audit codes | A finished result was changed or removed afterwards. |
@@ -53,7 +53,7 @@ Then it catalogues the footage in place. Originals are only read, and their cont
 |---|---|---|
 | ingest | `creator_state` | inventory with hashes |
 | understand | `media_analysis`, `transcription_engines`, `speaker_attribution` | transcript, quiet gaps, shot boundaries, who speaks |
-| research | `research_providers`, `source_reading` | sources for `research_topic` (also in the wordings of `research_forms`, and from `research_also` and `research_search`), opened within limits and `robots.txt`; quotes that match `research_questions`, differences between sources, unanswered questions; readable in `research/report.md`. Every fact stays `unverified`. Skipped without a topic |
+| research | `research_providers`, `source_reading` | sources for `research_topic` (also in the wordings of `research_forms`, and from `research_also` and `research_search`), opened within limits and `robots.txt`; quotes that match `research_questions`, differences between sources, unanswered questions; readable in `research/report.md`. Every fact stays `unverified`. With `research_package` the finished package is taken over instead and nothing is searched. Skipped without a topic and a package |
 | creative_plan | `story_signals`, `creative_director`, `editor` | what word rules notice in the transcript (`analysis/story_signals.md`), story brief, draft edit plan, list of asset needs |
 | asset_acquisition | `asset_sources` | manifest of usable assets. Files from outside need a named person's attestation; unmet needs are reported, not faked |
 | plan_validation | `editor`, `edit_plan` | the validated edit plan and the reason for every edit decision |
@@ -87,7 +87,7 @@ python -B -m production start "<footage>" --research <package>              # th
 ```
 
 You choose the topic, the angle and the questions; no program does. `--research` sets the topic, questions, audience and outline of the package and takes its research over after checking it against its stored
-pages; nothing is searched a second time. `--set` still wins. Read the package before filming: nobody has checked its quotes. `REPORT.md` names the files to read and the
+pages; report, facts and texts are made again from what was checked, so changes by hand in those files do not come in. Nothing is searched a second time. `--set` still wins. Read the package before filming: nobody has checked its quotes. `REPORT.md` names the files to read and the
 sensitive points; a package whose day to renew has passed, and questions that were changed after it was built, are warnings. Outline and package are read where they are: do not move the folder.
 
 ## Before and after the video
