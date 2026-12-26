@@ -1,44 +1,53 @@
 # Handoff: research mission of 2026-12-25 and recovery mission of 2026-12-26
 
-**Canonical handoff.** Updated 2026-12-26, 02:05 (Europe/Zagreb). GitHub, `PROJECT_STATUS.json` and `ACTIVE_TASKS.json` win where they disagree with this file.
-The log of the running mission, with one entry for every 90 minutes, is `LOG-2026-12-26.md` in this folder.
+**Canonical handoff.** Updated 2026-12-26, 04:15 (Europe/Zagreb). GitHub, `PROJECT_STATUS.json` and `ACTIVE_TASKS.json` win where they disagree with this file.
+The log of the running mission, with one entry for every review cycle, is `LOG-2026-12-26.md` in this folder.
 
-## State (OBSERVED 2026-12-26, 02:00)
+## The mission (REPORTED: from the text Lukas gave the session on 2026-12-26)
+
+- Until 2026-12-27, 09:30 (Europe/Zagreb): recover the work that was cut off, finish the open pull requests, take over the WIP branches, make the Research Agent reliable with a daily collection, connect it to production, work off known defects, test the final state, and end with a report.
+- Limits: everything through task branches, CI and an independent review; no push to `main`, no force-push; no second Main or Supervisor; nothing deleted that is not committed; `Research/topics/store` and `Projects/` are user data and stay on this computer; no real footage and no change in Resolve; what needs a decision of Lukas waits for Lukas.
+
+## State (OBSERVED 2026-12-26, 04:12)
 
 - The Development Supervisor has been stopped since 2026-11-22: no authoritative Main, no lock. One interactive session acts as Main. The Supervisor was not started, because it would create a second Main.
-- `main` is `e91986f`.
+- `main` is `7b8aa43`.
 
 | PR | What | State |
 |---|---|---|
 | #311 T-PRD-004 part 2 | the pipeline calls story signals, platform checks, costs, subject detection, the research report | MERGED `14138ef` |
 | #315 | task T-RSR-005 | MERGED `aaba5ec` |
-| #313 T-RPK-001 | `research_package` | MERGED `e91986f` after a second review |
-| #312 T-RDR-001 | `topic_radar` | third review asked for |
-| #314 T-OPS-001 | dashboard, smaller findings | third review asked for |
-| #317 T-RSR-005 | questions for a size need a quote with a number | second review asked for |
-| #316 T-OVN-002 | these records | - |
+| #313 T-RPK-001 | `research_package` | MERGED `e91986f` |
+| #314 T-OPS-001 | dashboard, smaller findings | MERGED `ec9d55a` |
+| #312 T-RDR-001 | `topic_radar` | MERGED `c5cbdf2` |
+| #317 T-RSR-005 | questions for a size need a quote with a number | MERGED `7b8aa43` |
+| #318 T-TSR-001 | daily collection started by Windows | CI passed; second review running |
+| #319 T-PRD-004 part 3 | `production start --research FOLDER` | CI passed; first review running; behind `main` |
+| #320 T-RPK-001 part 2 | number rule for key quotes, check of every part | CI passed; review running; goes in after #319 |
+| #316 T-OVN-002 | these records | first review asked for changes; they are in this version |
+| #321 T-STA-001 | `FileLock` of `creator_state` | draft, a proposal; only Lukas decides |
 | #34, #31 | Creator DNA core (conflicts with `main`), 10 lines of rules for ChatGPT | not of this mission; Lukas decides |
 
 ## Next, in this order
 
-1. Merge #312, #314 and #317 when they are approved. After each merge the next branch takes over `main`, `dev_supervisor.testreq run --task <id>` runs again, and the check must pass.
-2. T-PRD-004 part 3 (`production start --research <package>`), commit `991c05d` on `task/t-prd-004-integration`, tests pass; it needs #312 first. Its change of `RESEARCH.md` belongs to T-RPK-001.
-3. T-RPK-001 part 2: the number rule for key quotes (`b3f9b01` on `wip/pm-integration`) and the smaller findings of the review of #313.
-4. T-TSR-001 part 2: a daily collection started by Windows. Until it runs there is no history and no trend.
-5. T-STA-001 is only registered: `creator_state` has no owner.
+1. Merge #318, #319 and #320 when they are approved. After each merge the next branch takes over `main`, `dev_supervisor.testreq run --task <id>` runs again, and the check must pass.
+2. After #318: update the main folder to `origin/main`, then there `cd orchestrator; python -B -m topic_sources schedule on --store <main folder>/Research/topics/store`, start it once, and read `schedule status`. The daily collection is NOT active before that.
+3. Small follow-ups: `source_reading/README.md` and the creation date in `source_reading/report.py` (T-RSR-005); see "Known smaller defects".
+4. The whole orchestrator test suite on the final `main`.
 
-`wip/t-rsr-005-numbers` and `wip/pm-integration` are taken over by the branches above except for what points 2 and 3 name. `wip/t-prd-004-b` is superseded by #311. None is deleted.
+`wip/t-rsr-005-numbers` and `wip/pm-integration` are taken over by #317, #319 and #320. `wip/t-prd-004-b` is superseded by #311. None is deleted.
 
 ## Data that exists only on this computer
 
 - `Research/topics/store/` and `Projects/` in the main folder are ignored by Git. A copy of 2026-12-26 01:33, compared by hash, is in `../CreatorStudio-worktrees/_backup-local-data-2026-12-26-0133`.
-- `../CreatorStudio-worktrees/_preserved-2026-12-26/` holds the uncommitted work of older worktrees; see below.
+- `../CreatorStudio-worktrees/_preserved-2026-12-26/` holds the uncommitted work of older worktrees; see below. Its folder `live-run-2026-12-25` holds the live run: the finished project with its state,
+  `REPORT.md` and `long_form.mp4`, and the research packages (233 files, compared with the originals, which lay in a temporary folder).
 
 # Older parts that still hold (2026-12-25)
 
 ### WIP branches
 
-- On GitHub: `wip/t-rsr-005-numbers`, `wip/pm-integration` (see "Next" above), `wip/t-prd-004-b` (the earlier part 2; #311 is the reviewed version, so do not merge the wip branch over it).
+- On GitHub: `wip/t-rsr-005-numbers`, `wip/pm-integration` (both taken over), `wip/t-prd-004-b` (the earlier part 2; #311 is the reviewed version, so do not merge the wip branch over it).
 - Only on this computer: `wip/t-dna-002-impl` (2 commits), `backup/t-ast-001-pre-rebase` (2), `backup/t042-full` (1), `backup/regression-2026-12-25` (6 merge commits of the detached `regression-2026-12-25` worktree; the branch was created at the close of that session).
 
 ### Uncommitted and local-only work
@@ -56,11 +65,10 @@ Left where it was. No worktree or branch was deleted or changed. A copy is in `.
 ### Not preserved
 
 - The partial work of the cut-off reviewers.
-- The research packages and generated project of the live run: not found under `Research/`. Only the results written below remain.
 
 ## Evidence
 
-- TESTED offline: every package by its own tests; the whole chain in `test_production_e2e.FromSourcesToTheProject` (on `wip/pm-integration`; the version on `task/t-prd-004-integration` needs #312).
+- TESTED offline: every package by its own tests; the whole chain in `test_production_e2e.FromSourcesToTheProject` (14 tests, on #319 with #312 merged in).
 - OBSERVED live once: 13 of 14 sources gave 505 items; the radar made 487 topics and put a story of three publishers first for matching interests; a package on it was built (invented chooser) and taken over
   into a project with generated footage, which ended with a checked video in 45 s.
 - A review compared all 55 quotes of two live packages with their stored pages: word for word right.
@@ -69,14 +77,15 @@ Left where it was. No worktree or branch was deleted or changed. A copy is in `.
 
 ## Decisions for Lukas
 
-1. (Settled on 2026-12-26: Lukas asked for the daily collection; see point 4 above.)
+1. (Settled: the text of the mission asks for the daily collection; #318.)
 2. People detection: install `onnxruntime`, `numpy` and the YuNet model file (230 KB, MIT)? Without them the framing follows movement.
 3. YouTube Data API or Reddit API: both need a key or login. Their feeds are forbidden by robots.txt and are not read.
-4. `FileLock` in `creator_state` does not catch a rare PermissionError on Windows (once in 10118 tries). The package has no owner, so it was not changed (T-STA-001 is registered).
+4. `FileLock` in `creator_state` does not catch a rare PermissionError on Windows (23 in 12376 tries of three processes at once; none in 16958 with the change). The package has no owner. The change with tests is ready as draft #321 (T-STA-001): merge it or name an owner?
 5. #34 and #31: finish or close. The gate `G-FIRST-REAL-VIDEO` is `PENDING`.
 
 ## Known smaller defects
 
 - #311: in projects finished before it, `set prices=` does not open `completion` again; the wording "at least less than 0.01".
 - `source_reading` can still print a creation date as "published" in `research/report.md`.
-- NASA's feed was refused in the live run; whether the later fix helps is not known.
+- `source_reading`: "about ninety years old" loses to sentences with a digit; a year at the start of a sentence counts as a number.
+- `jobs`: file names behind a folder called Home or Users can be hidden in an error text.

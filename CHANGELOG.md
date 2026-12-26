@@ -9,8 +9,9 @@ before `51fcd85`, so nothing earlier is listed here and nothing is reconstructed
 
 - `topic_sources` (#309): public lists and feeds, health per source, a store that only grows. `research_package` (#313): from a topic a person chose to quotes, sources, outline and talking points, never a line to speak.
 - `production` (#311, `T-PRD-004` part 2): calls story signals, platform checks, costs, subject detection and the research report. All optional.
-- `jobs` and Orbit (#306): a dashboard of productions from the recorded state; it reads under the project's own lock, so it cannot disturb a save.
-- No milestone changed its state. Tests use generated media and made-up pages, plus one live collection of public sources. Nothing is VERIFIED.
+- `jobs` and Orbit (#306): a dashboard of productions from the recorded state; it reads under the project's own lock; very rarely that can make a save fail once (T-STA-001). Paths in error texts are shortened (#314).
+- `topic_radar` (#312): the same story once, explained trend states and scores. `source_reading` (#317): a question for a size, an age or a count needs a quote with a number.
+- No milestone changed its state. Tests use generated media and made-up pages, plus one live run on 2026-12-25: a collection of public sources and research packages built from public pages. Nothing is VERIFIED.
 
 ## 2026-12-25 — overnight mission: checks, research, preferences, key moments, people, costs (`T-OVN-001` and tasks)
 
