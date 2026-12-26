@@ -247,6 +247,101 @@ class HardeningTests(RunnerCase):
         self.assertEqual([report._took(x) for x in (None, 12.2, 150.0)], ["", ", 12 s", ", 2 min"])
 
 
+class PeopleTests(RunnerCase):
+    """Framing of the shorts from faces: optional, and never a reason to stop."""
+    INV = {"sources": [{"source_id": "s1", "path": "a.mp4", "has_video": True, "width": 1920, "height": 1080}]}
+    ROW = {"start_s": 1.0, "end_s": 3.0, "x": 0.8, "width": 0.2, "estimated": True}
+
+    def ask(self, *, model="model.onnx", detector=None, faces=None):
+        r = lambda a, b: mock.Mock(source_id="s1", start_s=a, end_s=b)
+        brief = mock.Mock(short_concepts=[mock.Mock(ranges=[r(1.0, 3.0)]), mock.Mock(ranges=[r(5.0, 6.0)])])
+        ctx = Context(self.project, ProductionConfig(people_model=model), Services(face_detector=detector), "short_form")
+        moved = {"start_s": 0.0, "end_s": 1.0, "x": 0.3, "width": 0.1, "estimated": True}
+        with mock.patch("subject_detection.subject_hints", side_effect=faces) as seen, mock.patch("short_form.motion.subject_hints", return_value=[moved]) as motion:
+            hints = stages._subject_hints(ctx, brief, self.INV)
+        self.assertTrue(all(x["x"] in (0.8, 0.3) for x in hints["s1"]))
+        return [x["x"] for x in hints["s1"]], seen.call_count, motion.call_count, ctx.notes, ctx.read_json(stages.FRAMING)["ranges_answered_by"]
+
+    def test_faces_first_and_movement_where_there_is_none(self):
+        got = self.ask(detector=lambda f: "d", faces=lambda path, a, b, **kw: [self.ROW] if a == 1.0 else [])
+        self.assertEqual(got, ([0.8, 0.3], 2, 1, [], {"faces": 1, "movement": 1, "none": 0}))
+
+    def test_no_model_set_means_movement_and_no_remark(self):
+        self.assertEqual(self.ask(model=None), ([0.3, 0.3], 0, 2, [], {"faces": 0, "movement": 2, "none": 0}))
+
+    def test_a_missing_model_file_is_said_and_does_not_stop(self):
+        xs, seen, _, notes, _ = self.ask(model=str(self.root / "nowhere.onnx"))
+        self.assertEqual((xs, seen, len(notes)), ([0.3, 0.3], 0, 1))
+        self.assertIn("nowhere.onnx cannot be read", notes[0])
+
+    def test_a_detector_that_cannot_be_made_does_not_stop(self):
+        def broken(f):
+            raise RuntimeError("the session failed")
+        xs, seen, _, notes, _ = self.ask(detector=broken)
+        self.assertEqual((xs, seen, len(notes)), ([0.3, 0.3], 0, 1))
+        self.assertIn("RuntimeError: the session failed", notes[0])
+
+    def test_a_detector_that_breaks_is_said_once_and_not_asked_again(self):
+        xs, seen, _, notes, _ = self.ask(detector=lambda f: "d", faces=RuntimeError("bad model"))
+        self.assertEqual((xs, seen, len(notes)), ([0.3, 0.3], 1, 1))
+        self.assertIn("bad model", notes[0])
+
+
+class RecordTests(RunnerCase):
+    """What the pipeline writes down about costs, feedback and the file of moments."""
+
+    def ctx(self, **kw):
+        return Context(self.project, ProductionConfig(**kw), Services(), "creative_plan")
+
+    def test_the_cost_line_never_hides_what_is_unknown(self):
+        ctx = self.ctx()
+        total = {"estimated": {"EUR": 0.004}, "charged": {}, "unknown": [{"what": "openai m", "why": "no price", "entries": 1}], "charge_not_reported": 1}
+        ctx.write_json("costs/summary.json", {"total": total})
+        text = "\n".join(report._cost_lines(ctx))
+        self.assertIn("estimated at least less than 0.01 EUR", text)
+        self.assertIn("Not in the estimate: openai m", text)
+        ctx.write_json("costs/summary.json", {"total": total | {"estimated": {"EUR": 12.5}, "unknown": []}})
+        self.assertIn("- estimated 12.50 EUR (", "\n".join(report._cost_lines(ctx)))
+
+    def test_feedback_for_the_shorts_is_not_called_unused_by_the_long_video(self):
+        from creator_preferences.learn import ASPECTS, Preference
+        value = lambda key, v: mock.Mock(spec=Preference, aspect=key, value=v, usable=True, why="said so", because=("f1",))
+        found = [value("captions", True), value("short_captions", False)]
+        self.assertEqual({ASPECTS[p.aspect].target for p in found}, {"editor", "shorts"})
+        ctx = self.ctx(preferences=str(self.root))
+        with mock.patch("creator_preferences.preferences", return_value=found), mock.patch("creator_preferences.Store"):
+            for target in ("editor", "shorts"):
+                stages._preferred(ctx, {target: {}})
+                self.assertEqual(ctx.read_json(f"edit_plans/preferences-{target}.json")["left_alone"], [])
+
+    def test_the_file_of_moments_is_only_replaced_when_nobody_changed_it(self):
+        rows = [{"kind": "reveal", "annotator": "model:story_signals", "confidence": 0.4, "text": "a"}, {"kind": None, "annotator": "human:<name>", "confidence": 0.9, "text": "b"}]
+        ctx, path = self.ctx(), self.project.dir / stages.MOMENTS
+        signals = mock.Mock(to_dict=dict)
+        with mock.patch.object(material, "segments", return_value=[]), mock.patch.object(material, "quiet_gaps", return_value={}), \
+                mock.patch("story_signals.analyse", return_value=signals), mock.patch("story_signals.to_markdown", return_value=""), mock.patch("story_signals.suggest_marks", return_value=rows):
+            stages._signals(ctx)
+            stages._signals(ctx)                                    # its own file: written again without a remark
+            self.assertEqual(ctx.notes, [])
+            written = json.loads(path.read_text(encoding="utf-8"))
+            for change in (lambda r: r[0].update(kind=None), lambda r: r[1].update(kind="question", rationale="mine")):     # a suggestion deleted; a mark with the name left out
+                mine = json.loads(json.dumps(written))
+                change(mine)
+                path.write_text(json.dumps(mine), encoding="utf-8")
+                stages._signals(ctx)
+                self.assertEqual(json.loads(path.read_text(encoding="utf-8")), mine)
+        self.assertEqual(len(ctx.notes), 2)
+
+    def test_a_new_setting_does_not_reopen_a_finished_stage(self):
+        self.assertEqual(run(self.project).status, "completed")
+        used = json.loads((self.project.dir / changes.USED).read_text(encoding="utf-8"))
+        for name in ("research_forms", "research_also", "research_search"):
+            del used["research"][name]                              # done by a version that did not know them
+        (self.project.dir / changes.USED).write_text(json.dumps(used), encoding="utf-8")
+        self.assertIsNone(changes.reopen_changed(self.project, ProductionConfig()))
+        self.assertIn("research_also", changes.reopen_changed(self.project, ProductionConfig(research_also=("news",))))
+
+
 class SpeakerTests(unittest.TestCase):
     def test_a_line_that_is_partly_somebody_elses_is_nobodys(self):
         from speaker_attribution import AttributionStore, Identity
