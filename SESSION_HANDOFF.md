@@ -84,7 +84,12 @@ Status record dated **2026-12-26**. Baseline commit **`93a9a829e073`** on `main`
 
 ## Active tasks
 
-No active tasks.
+| Task | Owner | Branch | Status | Lease expires | Owns |
+|---|---|---|---|---|---|
+| T-OVN-002 Mission of 2026-12-25 afternoon: records, roadmap, status and handoff | claude:repository-coordinator | `task/t-ovn-002-records` | ACTIVE | 2026-12-27T12:56:57+00:00 | coordination/mission-2026-12-25-pm/, CHANGELOG.md, PROJECT_STATUS.json, ACTIVE_TASKS.json, SESSION_HANDOFF.md, AI_Creator_Studio_Documentation/ROADMAP.md, AI_Creator_Studio_Documentation/REAL_FOOTAGE_TEST.md |
+| T-PRD-007 production: a warning when a library file whose words are said still waits for approval | claude:repository-coordinator | `task/t-prd-007-waiting-files` | ACTIVE | 2026-12-27T23:51:09+00:00 | orchestrator/production/, orchestrator/tests/test_production.py, orchestrator/tests/test_production_e2e.py, AI_Creator_Studio_Documentation/PRODUCTION_PIPELINE.md, AI_Creator_Studio_Documentation/REAL_FOOTAGE_TEST.md, orchestrator/tests/test_dev_claim.py |
+
+Leases are not judged here (this file never reads the clock): run `cd orchestrator && python -B -m governance leases` to list expired ones.
 
 ## Package ownership
 

@@ -17,7 +17,7 @@ Next, in this order:
 1. Lukas looks at the three files that wait for approval, listens to the music, and approves or rejects them with `asset_hunt` (its `README.md`). No program and no assistant may do this for him.
 2. Lukas watches one or two of the five registered YouTube videos and writes down what he sees with `reference_analysis observe`.
 3. The first real recording, by `AI_Creator_Studio_Documentation/REAL_FOOTAGE_TEST.md`.
-4. Small and safe for a session: `production` should warn when a library file whose words are said still waits for approval (planned as T-PRD-007, not started).
+4. Small and safe for a session: `production` should warn when a library file whose words are said still waits for approval (T-PRD-007, begun on 2026-12-27).
 
 New decisions for Lukas: may programs use the search of Openverse although its robots.txt closes the search addresses (not used since that was noticed), and is the documented interface of Wikimedia Commons fine although its robots.txt closes it to crawlers (used)? A key for the YouTube Data API would give real view counts.
 
