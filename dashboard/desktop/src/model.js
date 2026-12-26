@@ -8,7 +8,15 @@
 
 const { explain } = require('./explain');
 
-const REPO_URL = 'https://github.com/KasluBuilds/CreatorStudio';
+const DEFAULT_REPO = 'KasluBuilds/CreatorStudio';
+let REPO_URL = `https://github.com/${DEFAULT_REPO}`;          // the project of the snapshot being built; set at the start of buildModel, which never waits
+let REPO_LINK = null;
+function useRepo(repo) {
+  const r = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/.test(repo || '') ? repo : DEFAULT_REPO;
+  REPO_URL = `https://github.com/${r}`;
+  REPO_LINK = new RegExp(`^https://(github\\.com|raw\\.githubusercontent\\.com)/${r.replace(/\./g, '\\.')}(/|$)`);
+}
+useRepo(DEFAULT_REPO);
 
 // credits in twentieths so every sum is an exact integer (1/4 = 5, 1/2 = 10, 9/10 = 18, 1 = 20)
 const IMPL = { NOT_STARTED: 0, IN_PROGRESS: 10, IMPLEMENTED: 20, UNDER_REVIEW: 20, VERIFIED: 20, BLOCKED: 0, DEFERRED: 0, FAILED: 0 };
@@ -50,7 +58,7 @@ function weightedPercent(items) {
 function commitUrl(sha) { return `${REPO_URL}/commit/${sha}`; }
 function isHttps(u) { return typeof u === 'string' && /^https:\/\/[^\s]+$/.test(u); }
 function safeLink(url) {
-  return isHttps(url) && /^https:\/\/(github\.com\/KasluBuilds\/CreatorStudio|raw\.githubusercontent\.com\/KasluBuilds\/CreatorStudio)(\/|$)/.test(url) ? url : null;
+  return isHttps(url) && REPO_LINK.test(url) ? url : null;
 }
 
 // ---------------------------------------------------------------- agents
@@ -302,6 +310,7 @@ function buildGate(status, byId, checklistText, milestonesById) {
 
 // ---------------------------------------------------------------- main entry
 function buildModel(snapshot, opts = {}) {
+  useRepo(snapshot && snapshot.source && snapshot.source.repo);
   const now = opts.now ? opts.now() : new Date();
   const problems = [];
   const files = (snapshot && snapshot.files) || {};
@@ -405,7 +414,7 @@ function buildModel(snapshot, opts = {}) {
     ok: true,
     problems: problems.concat(arr(snapshot.warnings)),
     sync: { fetchedAt, ageMs, stale: ageMs > STALE_AFTER_MS, commit: snapshot.source.commit, shortCommit: snapshot.source.commit.slice(0, 7), commitUrl: commitUrl(snapshot.source.commit),
-      repo: snapshot.source.repo, refsVia: snapshot.source.refsVia, latestRelease: snapshot.latestRelease || null },
+      repo: snapshot.source.repo, repoUrl: REPO_URL, refsVia: snapshot.source.refsVia, latestRelease: snapshot.latestRelease || null },
     global, progress: explain({ status, milestones: ordered, global, proposals: snapshot.proposals, now }), weightsNote: str(status.weights_note), baselineDate: isObj(status.baseline) ? str(status.baseline.date) : '',
     milestones: roadmap, phases, agents, agentSource, tasks, waves, gates,
     summary: { major: major ? major.id : null, majorWhy, upcoming, blockers, activeAgents: agents.filter((a) => a.active).map((a) => a.id),

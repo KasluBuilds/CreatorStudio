@@ -27,10 +27,12 @@ function saveSnapshot(dir, snapshot) {
   atomicWrite(path.join(dir, SNAPSHOT_FILE), JSON.stringify(snapshot));
 }
 
-function loadSnapshot(dir) {
+/** The saved copy, or null. With `repo` ("owner/name") a copy of another project is not used. */
+function loadSnapshot(dir, repo = null) {
   const s = readJson(path.join(dir, SNAPSHOT_FILE));
   if (!s || typeof s !== 'object' || s.schema !== 1 || typeof s.fetchedAt !== 'string' || !s.files || typeof s.files !== 'object'
     || !s.source || !/^[0-9a-f]{40}$/.test(s.source.commit || '') || typeof s.files['PROJECT_STATUS.json'] !== 'string') return null;
+  if (repo && s.source.repo !== repo) return null;
   return s;
 }
 

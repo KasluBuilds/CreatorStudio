@@ -130,8 +130,8 @@
       lanes.length ? h('div', null, h('h3', null, 'Assigned wave work'), h('ul', { class: 'plain' }, lanes.map((l) => h('li', null,
         link(l.url, `${l.waveId}/${l.id}`), ` ${l.title} `, pill(LANE_LABEL[l.state], l.state), l.criteria.length ? h('span', { class: 'muted' }, ` ${l.criteria.length} acceptance criteria`) : null)))) : null,
       h('h3', null, 'Evidence'), evidenceList(m.evidence),
-      h('div', { class: 'links' }, m.commit ? link(`https://github.com/KasluBuilds/CreatorStudio/commit/${m.commit}`, `Milestone commit ${m.commit.slice(0, 7)}`) : null,
-        link('https://github.com/KasluBuilds/CreatorStudio/blob/main/PROJECT_STATUS.json', 'PROJECT_STATUS.json')));
+      h('div', { class: 'links' }, m.commit ? link(`${D.repoUrl}/commit/${m.commit}`, `Milestone commit ${m.commit.slice(0, 7)}`) : null,
+        link(`${D.repoUrl}/blob/main/PROJECT_STATUS.json`, 'PROJECT_STATUS.json')));
   }
 
   // ------------------------------------------------------------ agent tab
@@ -323,6 +323,12 @@
       h('td', null, h('span', { class: 'muted' }, r.label)), h('td', { 'data-quality': r.quality }, qualityPill(r.quality) || freshPill(r.freshness), ' ', h('span', { class: 'muted' }, r.ageText)));
   }
 
+  /** Several values that are missing for one and the same reason are said once. */
+  function sameReason(rows) {
+    const one = rows.length > 1 && rows.every((c) => c.label === 'UNAVAILABLE' && c.reason === rows[0].reason);
+    return one ? [{ ...rows[0], name: 'context' }] : rows;
+  }
+
   function orbitSection(s) {
     const body = [];
     if (s.rows.length) body.push(h('table', { class: 'orbit-table' }, h('tbody', null, s.rows.map(orbitRow))));
@@ -331,7 +337,7 @@
         i.status ? h('span', null, ' ', freshPill(i.status.freshness), ' ', h('span', { class: 'muted' }, `${i.status.label === 'UNAVAILABLE' ? 'status unavailable' : i.status.text} · ${i.status.ageText}`)) : null,
         i.activity ? h('div', { class: 'muted orbit-activity' }, `activity: ${i.activity.text}`) : null,
         i.inspect ? h('div', { class: 'muted' }, `inspect: ${i.inspect}`) : null,
-        i.context ? h('div', { class: 'muted orbit-context' }, ...i.context.map((c) => h('span', { 'data-quality': c.quality }, `${c.name}: ${c.label === 'UNAVAILABLE' ? `UNAVAILABLE (${c.reason})` : c.text} `, qualityPill(c.quality) || freshPill(c.freshness), '  '))) : null))));
+        i.context ? h('div', { class: 'muted orbit-context' }, ...sameReason(i.context).map((c) => h('span', { 'data-quality': c.quality }, `${c.name}: ${c.label === 'UNAVAILABLE' ? `UNAVAILABLE (${c.reason})` : c.text} `, qualityPill(c.quality) || freshPill(c.freshness), '  '))) : null))));
     }
     if (!s.rows.length && !s.items.length) body.push(empty(s.empty || 'Nothing recorded.'));
     if (s.note) body.push(h('p', { class: 'muted' }, s.note));
@@ -354,6 +360,23 @@
         h('p', null, 'Orbit is the name of the development supervisor and its observability view. This window is still the Creator Studio Dashboard: file names, release names and identifiers keep their existing names. Account usage is shown only when the snapshot labels it OBSERVED; otherwise it says unavailable and why.')));
   }
 
+  /** The registered projects: switch, add by owner/name, take off the list. `call(action, argument)` answers with an error sentence or ''. */
+  function renderProjects(p, call) {
+    const say = h('p', { id: 'project-message', role: 'status', class: 'muted' }, p.problem || '');
+    const run = async (action, arg) => { say.textContent = (await call(action, arg)) || ''; };
+    const input = (id, label, hint) => h('label', { class: 'field' }, label, h('input', { id, type: 'text', placeholder: hint, maxlength: '200' }));
+    const val = (id) => document.getElementById(id).value;
+    return h('div', { id: 'projects' },
+      h('section', { class: 'card' }, h('h1', null, 'Projects'),
+        h('p', { class: 'muted' }, 'Each project has its own saved copy, its own Orbit file and its own notifications. Only public repositories can be read; the project needs a PROJECT_STATUS.json.'),
+        h('ul', { class: 'project-list' }, p.list.map((x) => h('li', { 'data-project': x.id }, h('strong', null, x.name), ` ${x.repo} (${x.branch}) `,
+          x.id === p.active ? pill('shown now', 'active') : h('button', { class: 'btn', type: 'button', 'data-show': x.id, onclick: () => run('select', x.id) }, 'Show'), ' ',
+          x.builtIn ? null : h('button', { class: 'btn', type: 'button', 'data-remove': x.id, onclick: () => run('remove', x.id) }, 'Take off the list'))))),
+      h('section', { class: 'card' }, h('h2', null, 'Add a project'),
+        h('div', { class: 'project-form' }, input('project-repo', 'Repository', 'owner/name'), input('project-name', 'Name (optional)', 'as shown in the app'), input('project-branch', 'Branch (optional)', 'main'),
+          h('button', { class: 'btn primary', id: 'project-add', type: 'button', onclick: () => run('add', { repo: val('project-repo'), name: val('project-name'), branch: val('project-branch') }) }, 'Add')), say));
+  }
+
   D.parts = { pill, card, empty, table, freshPill };          // shared with jobs-view.js
-  D.views = { renderOrbit, renderOverview, renderProgress, renderAgent, renderRoadmap, renderGate, renderMarkdown, statePill, STATE_LABEL };
+  D.views = { renderProjects, renderOrbit, renderOverview, renderProgress, renderAgent, renderRoadmap, renderGate, renderMarkdown, statePill, STATE_LABEL };
 })();

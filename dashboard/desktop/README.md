@@ -27,6 +27,7 @@ opens offline.
 | **Banners** | Red: GitHub cannot be reached (the saved copy is shown). Amber: the data is more than an hour old. Green, pulsing: the filming gate is ready. Blue: a newer dashboard exists, or notes about missing/odd data. |
 | **Overview** | The big progress ring (click it for the global roadmap), current major milestone, current wave and its lanes, active agents, blockers and open decisions, upcoming milestones, progress by agent, and the filming gate card. |
 | **One tab per agent** | The agent's role and streams, implementation/verification rings, its **current assignment**, its **next substantial task**, and its **winding road** with its milestones. Click a milestone for its checklist, dependencies, blockers, wave lanes assigned to it, and evidence with GitHub links. |
+| **Projects** | The projects this app can show. Add a public GitHub repository as `owner/name`, switch between projects, take one off the list. |
 | **Progress figure** | Where the global percentage comes from: what each milestone adds, which work was only tested on synthetic data, how old the status record is, the last recorded test run, gaps in the record, the calculation, and open pull requests that would change the figure. |
 | **Global roadmap** | All milestones in dependency order, grouped by phase, with the responsible agent on every label. |
 | **Filming gate** | Pending or ready, what fires it, the five readiness criteria, the recorded procedure, and the full `FIRST_REAL_VIDEO_CHECKLIST.md`. |
@@ -66,7 +67,17 @@ The **Orbit** tab shows one snapshot JSON written by `python -m dev_supervisor.s
 - **Account usage** is shown only when the snapshot labels it OBSERVED. Anything else (including a statusline value labelled REPORTED) is shown as UNAVAILABLE with the reason.
 - **Readable usage windows**: known `rate_limit_event` keys show as `5-hour window: used` -> `21%`, `5-hour window: resets` -> `12:50 UTC (in 1 h 3 min)` (or `window already reset`), the same for the `7-day window`, and `rate-limit status`. Unknown keys keep the generic rendering. A provenance line under the section names the source in plain words and its age (no worker or file names).
 - **Data-quality badge** on every value: Live, Cached, Stale (its own timestamp is older than the stale threshold), Estimated (label INFERRED) or Unavailable (with the reason). Account usage that is REPORTED or INFERRED stays Unavailable and its number is never shown.
-- Status: implemented and unit-tested with synthetic fixtures (`tests/orbit.test.js`); NOT TESTED in a running Electron window.
+- **Whose snapshot**: the snapshot names its repository (from the Git remote). One of another project is refused; one that does not say is marked.
+- Status: implemented, unit-tested, and since 2026-12-26 checked in the running Electron window (`--selftest --orbit=<file>` compares every section and value on screen with the file, in both themes) with a snapshot of the real supervisor state. The supervisor itself was not running then, so a live supervisor in this view is NOT TESTED.
+
+## Projects: more than one repository
+
+- The built-in project is `KasluBuilds/CreatorStudio`. Others are added on the **Projects** tab and kept in `projects.json` in the app's own folder (at most 20).
+- Every added project has its own folder `projects\<id>\` for its saved copy, its chosen Orbit and jobs files and its notifications. The built-in one keeps the folder it always had.
+- A saved copy is used only for the repository it came from. An answer that arrives after you switched to another project is dropped. Links open only pages of the project on screen and of this app.
+- A repository that is private, missing, or has no `PROJECT_STATUS.json` gives an error message and no figures. There is no login.
+- Taking a project off the list deletes nothing. A damaged list is kept as `projects.json.damaged` and said on the tab.
+- Status: tested with unit tests and in the running window with a made-up second repository (`--selftest --fixture=<checkout>`). NOT TESTED: a second real project with records of this kind; none exists.
 
 ## Productions: what every video job is doing
 

@@ -24,6 +24,10 @@ SCHEMA_VERSION = 1
 # Documented defaults. Windows are configuration, not facts about any account; unknown model -> UNAVAILABLE.
 DEFAULT_CONTEXT_WINDOWS = {
     # Claude 5 family: 1M context. Observed locally: opus-5-5 at 419,585 and sonnet-5-5 at 898,255 tokens (issue #58).
+    # The ids of December 2026 are from the public model overview (platform.claude.com, read 2026-12-26).
+    "claude-fable-5-2": 1_000_000,
+    "claude-opus-5-6": 1_000_000,
+    "claude-sonnet-5-6": 1_000_000,
     "claude-fable-5-1": 1_000_000,
     "claude-opus-5-5": 1_000_000,
     "claude-sonnet-5-5": 1_000_000,

@@ -51,21 +51,21 @@ function laneRefs(refs) {
   return out;
 }
 
-async function syncFromGitHub(fetchFn, { now = () => new Date() } = {}) {
+async function syncFromGitHub(fetchFn, { now = () => new Date(), repo = github.REPO } = {}) {
   const warnings = [];
   let refsResult;
   try {
-    refsResult = await github.fetchRefs(fetchFn);
+    refsResult = await github.fetchRefs(fetchFn, repo);
   } catch (err) {
     throw new SyncError(`Could not reach GitHub: ${err.message}`, { offline: !!err.offline, cause: err });
   }
-  const main = refsResult.refs[`refs/heads/${github.REPO.branch}`];
-  if (!main) throw new SyncError('GitHub did not list the main branch');
+  const main = refsResult.refs[`refs/heads/${repo.branch}`];
+  if (!main) throw new SyncError(`GitHub did not list the branch ${repo.branch}`);
   const files = {};
   async function get(path, required) {
     let text;
     try {
-      text = await github.fetchFile(fetchFn, main, path);
+      text = await github.fetchFile(fetchFn, main, path, repo);
     } catch (err) {
       if (required) throw new SyncError(`Could not read ${path}: ${err.message}`, { offline: !!err.offline, cause: err });
       warnings.push(`Could not read ${path}: ${err.message}`);
@@ -85,7 +85,7 @@ async function syncFromGitHub(fetchFn, { now = () => new Date() } = {}) {
   for (const w of waveRefs(refsResult.refs)) {
     const mpath = `waves/${w.id}/wave.json`;
     let manifestText = null;
-    try { manifestText = await github.fetchFile(fetchFn, w.sha, mpath); } catch (err) { warnings.push(`Wave ${w.id}: ${err.message}`); }
+    try { manifestText = await github.fetchFile(fetchFn, w.sha, mpath, repo); } catch (err) { warnings.push(`Wave ${w.id}: ${err.message}`); }
     if (manifestText === null || !isJson(manifestText)) {
       warnings.push(`Wave ${w.id}: no readable manifest on its branch`);
       continue;
@@ -96,7 +96,7 @@ async function syncFromGitHub(fetchFn, { now = () => new Date() } = {}) {
     await mapLimit(lanes, 4, async (lane) => {
       if (!lane || !/^L\d{1,2}$/.test(lane.id || '')) return;
       try {
-        const t = await github.fetchFile(fetchFn, w.sha, `waves/${w.id}/lanes/${lane.id}/report.json`);
+        const t = await github.fetchFile(fetchFn, w.sha, `waves/${w.id}/lanes/${lane.id}/report.json`, repo);
         if (t !== null) reports[lane.id] = t;
       } catch (err) { warnings.push(`Wave ${w.id} lane ${lane.id}: ${err.message}`); }
     });
@@ -104,15 +104,15 @@ async function syncFromGitHub(fetchFn, { now = () => new Date() } = {}) {
   }
 
   // open pull requests with a status file of their own: they show what the progress figure will be once merged
-  const pulls = await github.fetchOpenPulls(fetchFn);
+  const pulls = await github.fetchOpenPulls(fetchFn, undefined, repo);
   let proposals = null;
   if (pulls) {
-    const read = async (sha) => github.fetchFile(fetchFn, sha, 'PROJECT_STATUS.json');
+    const read = async (sha) => github.fetchFile(fetchFn, sha, 'PROJECT_STATUS.json', repo);
     await mapLimit(pulls.list, 4, async (p) => {
       try { p.status = await read(p.sha); } catch (err) { p.unknown = true; return; }
       if (p.status === null || p.status === files['PROJECT_STATUS.json']) return;
       // it differs from main, which an older branch does without touching it: only a change since its own start counts
-      const base = await github.fetchMergeBase(fetchFn, main, p.sha);
+      const base = await github.fetchMergeBase(fetchFn, main, p.sha, repo);
       try { p.changed = base === null ? undefined : (base === main ? files['PROJECT_STATUS.json'] : await read(base)) !== p.status; } catch (err) { p.changed = undefined; }
       if (p.changed === undefined) p.unknown = true;
       p.outdated = base !== null && base !== main;
@@ -124,7 +124,7 @@ async function syncFromGitHub(fetchFn, { now = () => new Date() } = {}) {
   return {
     schema: SNAPSHOT_SCHEMA,
     fetchedAt: now().toISOString(),
-    source: { commit: main, branch: github.REPO.branch, refsVia: refsResult.via, repo: `${github.REPO.owner}/${github.REPO.name}` },
+    source: { commit: main, branch: repo.branch, refsVia: refsResult.via, repo: `${repo.owner}/${repo.name}` },
     files,
     waves,
     laneRefs: laneRefs(refsResult.refs),

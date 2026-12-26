@@ -62,7 +62,8 @@ const AUDIT_JS = `(() => {
 })()`;
 
 
-async function runSelftest({ app, win, controller, opts }) {
+async function runSelftest({ app, win, getController, opts }) {
+  const controller = getController();
   const out = path.resolve(opts.out || path.join(app.getPath('userData'), 'selftest'));
   fs.mkdirSync(out, { recursive: true });
   const checks = [];
@@ -100,6 +101,7 @@ async function runSelftest({ app, win, controller, opts }) {
 
   ok('renderer started', await waitFor('window.__ready === true'));
   const state = controller.getState();
+  if (opts.expectProjects) ok('the projects of the last start are there', opts.projects().list.length === opts.expectProjects, opts.projects().list.length);
   const model = state.model;
   ok('data is available', !!model && model.ok, model ? model.problems.join('; ') : 'no model');
   if (!model || !model.ok) return finish();
@@ -166,6 +168,51 @@ async function runSelftest({ app, win, controller, opts }) {
     await shot(`gate-${g.id}`);
   }
 
+  // Orbit: the real window shows what the snapshot holds, section by section and value by value
+  {
+    const o = opts.orbit();
+    await go('#/orbit');
+    ok('orbit tab shows the state of its file', (await exec('document.querySelector("#orbit-state") && document.querySelector("#orbit-state").dataset.orbitState')) === o.state, o.state);
+    const ids = await exec('[...document.querySelectorAll("[data-orbit-section]")].map(e => e.dataset.orbitSection)');
+    ok(`orbit tab draws all ${o.sections.length} sections`, JSON.stringify(ids) === JSON.stringify(o.sections.map((s) => s.id)), ids.join(','));
+    const texts = await exec('Object.fromEntries([...document.querySelectorAll("[data-orbit-section]")].map(e => [e.dataset.orbitSection, e.textContent]))');
+    // ages move on between two readings, so a text about time is not compared
+    const missing = o.sections.flatMap((s) => [...s.rows.filter((r) => !/ago|\bin \d|reset/.test(r.text)).map((r) => [s.id, r.quality === 'unavailable' ? r.reason : r.text]), ...s.items.map((i) => [s.id, i.text])]).filter(([id, t]) => t && !(texts[id] || '').includes(t));
+    ok('orbit tab shows every value of the snapshot', missing.length === 0, JSON.stringify(missing.slice(0, 5)));
+    win.setContentSize(1440, Math.min(Math.max((await exec('document.querySelector("main").scrollHeight')) + 190, 940), 6200)); await sleep(400);
+    await shot('orbit');
+    win.setContentSize(1440, 940);
+  }
+
+  // Projects: a second one is added in the window; nothing of either shows under the other
+  if (opts.fixture) {
+    const { SECOND } = require('./fixture');
+    const titleOf = (hash) => go(hash).then(() => exec('document.querySelector("main").textContent + [...document.querySelectorAll("main [aria-label]")].map(e => e.getAttribute("aria-label")).join("\\n")'));
+    const act = (action, arg) => exec(`window.dashboard.project(${JSON.stringify(action)}, ${JSON.stringify(arg)})`);
+    await go('#/projects');
+    ok('a repository that is not owner/name is refused', /owner\/name/.test(await act('add', { repo: 'nonsense', name: '', branch: '' })));
+    const known = opts.projects().list.some((p) => p.repo === SECOND.repo);          // after a restart it is on the list already
+    await exec(known ? 'document.querySelector(\'[data-show="second-project"]\').click()' : `document.querySelector('#project-repo').value = ${JSON.stringify(SECOND.repo)}; document.querySelector('#project-add').click()`);
+    ok('the added project is shown', await waitFor('document.querySelector("#project-select") && document.querySelector("#project-select").value === "second-project"'));
+    const shown = await titleOf('#/roadmap');
+    ok('before its first answer nothing of the first project is on screen', !model.milestones.some((m) => shown.includes(m.title)) && (getController().snapshot === null || getController().snapshot.source.repo === SECOND.repo));
+    ok('the second project is read', await waitFor('window.__debug.state.model && window.__debug.state.model.ok && window.__debug.state.model.sync.repo === "example-org/second-project"', 15000));
+    const second = await titleOf('#/roadmap');
+    ok('it shows its own milestone and none of the first project', second.includes(SECOND.milestone) && !model.milestones.slice(1).some((m) => second.includes(m.title)));
+    ok('it has its own folder', fs.existsSync(path.join(app.getPath('userData'), 'projects', 'second-project', 'last-snapshot.json')));
+    ok('an orbit file is not taken over', opts.orbit().state === 'unconfigured', opts.orbit().state);
+    await shot('second-project');
+    // an answer that arrives after the switch belongs to the project that asked
+    await exec('window.dashboard.refresh(); window.dashboard.project("select", "creatorstudio")');
+    await waitFor('window.__debug.state.projects.active === "creatorstudio" && !window.__debug.state.refreshing', 15000);
+    await sleep(2500);
+    ok('a late answer of the other project is not shown', (await exec('window.__debug.state.model.sync.repo')) === model.sync.repo && getController().snapshot.source.repo === model.sync.repo);
+    ok('the first project is complete again', (await titleOf('#/roadmap')).includes(model.milestones[1].title));
+    await go('#/projects');
+    await shot('projects');
+    if (!opts.leaveProjects) { await act('remove', 'second-project'); ok('a project can be taken off the list and keeps its folder', opts.projects().list.length === 1 && fs.existsSync(path.join(app.getPath('userData'), 'projects', 'second-project'))); }
+  }
+
   // Productions: without a file it says so; with --jobs=<file> every job in it is listed and opens
   const jobs = opts.jobs();
   await go('#/jobs');
@@ -202,7 +249,7 @@ async function runSelftest({ app, win, controller, opts }) {
     if (opts.expectTheme) ok(`the saved appearance (${opts.expectTheme}) was restored at startup`, startPref === opts.expectTheme, startPref);
     ok('appearance switch has Light, Dark and System', JSON.stringify(await exec('[...document.querySelectorAll("#theme-switch button")].map(b => b.dataset.themeMode)')) === '["light","dark","system"]');
     const firstAgent = model.agents[0].id;
-    const views = [['overview', '#/overview'], ['roadmap', '#/roadmap'], [`agent-${firstAgent}`, `#/agent/${firstAgent}`], ['gate', `#/gate/${model.gates[0] ? model.gates[0].id : ''}`],
+    const views = [['overview', '#/overview'], ['orbit', '#/orbit'], ['projects', '#/projects'], ['roadmap', '#/roadmap'], [`agent-${firstAgent}`, `#/agent/${firstAgent}`], ['gate', `#/gate/${model.gates[0] ? model.gates[0].id : ''}`],
       ...(jobs.jobs.length ? [['jobs', '#/jobs'], ...jobs.jobs.map((j) => [`job-${j.slug.replace(/[^\w-]/g, '_')}`, `#/jobs?job=${encodeURIComponent(j.slug)}`])] : [])];
     for (const mode of ['dark', 'light', 'system']) {
       await go('#/overview');

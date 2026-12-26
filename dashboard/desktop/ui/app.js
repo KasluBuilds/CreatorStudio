@@ -34,12 +34,12 @@
     const ageText = c.lastSuccessAt ? `${ago(c.lastSuccessAt)} (${when(c.lastSuccessAt)})` : 'never';
     const chipCls = c.state === 'online' ? 'ok' : (c.state === 'offline' || c.state === 'error') ? 'bad' : c.state === 'cached' ? 'warn' : 'warn';
     return h('header', { class: 'topbar' },
-      h('div', { class: 'brand' }, h('span', { class: 'logo', 'aria-hidden': 'true' }, '◆'), h('div', null, h('div', { class: 'brand-name' }, 'Creator Studio'), h('div', { class: 'brand-sub' }, 'Development dashboard · read-only'))),
+      h('div', { class: 'brand' }, h('span', { class: 'logo', 'aria-hidden': 'true' }, '◆'), h('div', null, h('div', { class: 'brand-name', id: 'project-title' }, state.projects ? state.projects.name : 'Creator Studio'), h('div', { class: 'brand-sub' }, 'Development dashboard · read-only'))),
       h('div', { class: 'sync' },
         h('span', { class: `chip chip-${chipCls}`, id: 'conn-chip' }, c.state === 'online' ? 'Live' : c.state === 'cached' ? 'Saved copy' : c.state === 'never' ? 'Not synced' : 'Offline'),
         h('div', { class: 'sync-text' }, h('div', { id: 'sync-time' }, `Last synchronized: ${ageText}`),
           m ? h('div', { class: 'muted', id: 'sync-commit' }, 'Source commit ', link(m.sync.commitUrl, m.sync.shortCommit), ` on ${m.sync.repo}`) : h('div', { class: 'muted' }, 'No data yet'))),
-      h('div', { class: 'topbar-actions' }, themeSwitch(),
+      h('div', { class: 'topbar-actions' }, projectSwitch(), themeSwitch(),
         h('button', { class: 'btn primary', id: 'refresh', disabled: state.refreshing, onclick: () => window.dashboard.refresh() }, state.refreshing ? 'Refreshing…' : '⟳ Refresh')));
   }
 
@@ -54,6 +54,14 @@
         title: mode === 'system' ? `Follow Windows (currently ${state.resolvedTheme || 'light'})` : `${label} appearance`,
         onclick: () => window.dashboard.setTheme(mode),
       }, h('span', { 'aria-hidden': 'true' }, icon), label)));
+  }
+
+  /** Which project is shown. The list is short, so a plain menu is enough. */
+  function projectSwitch() {
+    const p = state.projects;
+    if (!p || p.list.length < 2) return null;
+    return h('select', { class: 'btn', id: 'project-select', 'aria-label': 'Project', onchange: (e) => window.dashboard.project('select', e.target.value) },
+      p.list.map((x) => h('option', x.id === p.active ? { value: x.id, selected: 'selected' } : { value: x.id }, x.name)));
   }
 
   function banners() {
@@ -90,7 +98,7 @@
 
   function tabs() {
     const m = state.model && state.model.ok ? state.model : null;
-    const items = [['overview', 'Overview', '#/overview'], ['orbit', 'Orbit', '#/orbit'], ['jobs', 'Productions', '#/jobs']];
+    const items = [['overview', 'Overview', '#/overview'], ['orbit', 'Orbit', '#/orbit'], ['jobs', 'Productions', '#/jobs'], ['projects', 'Projects', '#/projects']];
     if (m) {
       for (const a of m.agents) items.push([`agent:${a.id}`, a.name, `#/agent/${a.id}`, a.active]);
       items.push(['roadmap', 'Global roadmap', '#/roadmap'], ['progress', 'Progress figure', '#/progress']);
@@ -105,6 +113,7 @@
     const m = state.model;
     if (route.view === 'orbit') return h('main', { id: 'view', 'data-view': 'orbit' }, D.views.renderOrbit(state.orbit));
     if (route.view === 'jobs') return h('main', { id: 'view', 'data-view': 'jobs' }, D.views.renderJobs(state.jobs, route.job));
+    if (route.view === 'projects' && state.projects) return h('main', { id: 'view', 'data-view': 'projects' }, D.views.renderProjects(state.projects, window.dashboard.project));
     if (!m) return h('main', { class: 'empty' }, h('h1', null, 'Waiting for data'), h('p', null, state.refreshing ? 'Fetching the canonical records from GitHub…' : 'No data has been loaded yet. Check your internet connection and press Refresh.'));
     if (!m.ok) return h('main', { class: 'empty' }, h('h1', null, 'The data cannot be shown'), h('p', null, m.problems.join(' ')));
     let view;
@@ -123,6 +132,7 @@
   function render() {
     if (!state) return;
     route = parseHash();
+    D.repoUrl = state.model && state.model.ok ? state.model.sync.repoUrl : '';
     const scroller = els.root.querySelector('main');
     const top = scroller ? scroller.scrollTop : 0;
     clear(els.root);

@@ -8,7 +8,8 @@
 // Every function takes the fetch implementation as a parameter so tests never touch the network.
 
 const REPO = Object.freeze({ owner: 'KasluBuilds', name: 'CreatorStudio', branch: 'main' });
-const REPO_URL = `https://github.com/${REPO.owner}/${REPO.name}`;
+const urlOf = (repo) => `https://github.com/${repo.owner}/${repo.name}`;
+const REPO_URL = urlOf(REPO);
 const TIMEOUT_MS = 15000;
 
 class GitHubError extends Error {
@@ -72,13 +73,13 @@ function parseInfoRefs(text) {
   return refs;
 }
 
-async function fetchRefsViaGit(fetchFn) {
-  const { res } = await request(fetchFn, `${REPO_URL}/info/refs?service=git-upload-pack`);
+async function fetchRefsViaGit(fetchFn, repo = REPO) {
+  const { res } = await request(fetchFn, `${urlOf(repo)}/info/refs?service=git-upload-pack`);
   return parseInfoRefs(await res.text());
 }
 
-async function fetchRefsViaApi(fetchFn) {
-  const { res, status } = await request(fetchFn, `https://api.github.com/repos/${REPO.owner}/${REPO.name}/git/matching-refs/heads/`,
+async function fetchRefsViaApi(fetchFn, repo = REPO) {
+  const { res, status } = await request(fetchFn, `https://api.github.com/repos/${repo.owner}/${repo.name}/git/matching-refs/heads/`,
     { headers: { Accept: 'application/vnd.github+json' } });
   if (status === 404) throw new GitHubError('Repository not found (is it still public?)', { status: 404 });
   const list = await res.json();
@@ -88,14 +89,14 @@ async function fetchRefsViaApi(fetchFn) {
   return refs;
 }
 
-async function fetchRefs(fetchFn) {
+async function fetchRefs(fetchFn, repo = REPO) {
   try {
-    const refs = await fetchRefsViaGit(fetchFn);
+    const refs = await fetchRefsViaGit(fetchFn, repo);
     if (Object.keys(refs).length) return { refs, via: 'git' };
   } catch (err) {
     if (err.offline) throw err;               // no network at all: do not try again through another door
   }
-  return { refs: await fetchRefsViaApi(fetchFn), via: 'api' };
+  return { refs: await fetchRefsViaApi(fetchFn, repo), via: 'api' };
 }
 
 // ---------------------------------------------------------------- files
@@ -107,14 +108,15 @@ function safePath(p) {
 }
 
 /** Raw text of a repository file at a commit, or null when the file does not exist there. */
-async function fetchFile(fetchFn, sha, path) {
+async function fetchFile(fetchFn, sha, path, repo = REPO) {
   if (!/^[0-9a-f]{40}$/.test(sha)) throw new GitHubError('A full commit SHA is required to read files');
-  const url = `https://raw.githubusercontent.com/${REPO.owner}/${REPO.name}/${sha}/${safePath(path)}`;
+  const url = `https://raw.githubusercontent.com/${repo.owner}/${repo.name}/${sha}/${safePath(path)}`;
   const { res, status } = await request(fetchFn, url);
   if (status === 404) return null;
   return res.text();
 }
 
+/** Releases of the app itself: always this app's own repository, whichever project is shown. */
 async function fetchLatestRelease(fetchFn) {
   try {
     const { res, status } = await request(fetchFn, `https://api.github.com/repos/${REPO.owner}/${REPO.name}/releases/latest`,
@@ -130,16 +132,16 @@ async function fetchLatestRelease(fetchFn) {
 const MAX_PULLS = 30;
 
 /** Newest open pull requests { list: [{ number, title, url, sha }], more }, or null when GitHub does not answer: it is an extra, not a need. */
-async function fetchOpenPulls(fetchFn, limit = MAX_PULLS) {
+async function fetchOpenPulls(fetchFn, limit = MAX_PULLS, repo = REPO) {
   try {
-    const { res, status } = await request(fetchFn, `https://api.github.com/repos/${REPO.owner}/${REPO.name}/pulls?state=open&per_page=${limit}`,
+    const { res, status } = await request(fetchFn, `https://api.github.com/repos/${repo.owner}/${repo.name}/pulls?state=open&per_page=${limit}`,
       { headers: { Accept: 'application/vnd.github+json' }, retries: 0 });
     if (status === 404) return null;
     const list = await res.json();
     if (!Array.isArray(list)) return null;
     const own = list.filter((p) => p && Number.isInteger(p.number) && p.head && /^[0-9a-f]{40}$/.test(p.head.sha || '')
-      && p.head.repo && p.head.repo.full_name === `${REPO.owner}/${REPO.name}`)
-      .map((p) => ({ number: p.number, title: String(p.title || ''), url: `${REPO_URL}/pull/${p.number}`, sha: p.head.sha }));
+      && p.head.repo && p.head.repo.full_name === `${repo.owner}/${repo.name}`)
+      .map((p) => ({ number: p.number, title: String(p.title || ''), url: `${urlOf(repo)}/pull/${p.number}`, sha: p.head.sha }));
     return { list: own, more: list.length >= limit };
   } catch (err) {
     return null;
@@ -147,9 +149,9 @@ async function fetchOpenPulls(fetchFn, limit = MAX_PULLS) {
 }
 
 /** The commit a pull request's branch started from (its merge base with main), or null when GitHub does not say. */
-async function fetchMergeBase(fetchFn, main, sha) {
+async function fetchMergeBase(fetchFn, main, sha, repo = REPO) {
   try {
-    const { res, status } = await request(fetchFn, `https://api.github.com/repos/${REPO.owner}/${REPO.name}/compare/${main}...${sha}?per_page=1`,
+    const { res, status } = await request(fetchFn, `https://api.github.com/repos/${repo.owner}/${repo.name}/compare/${main}...${sha}?per_page=1`,
       { headers: { Accept: 'application/vnd.github+json' }, retries: 0 });
     if (status === 404) return null;
     const j = await res.json();
@@ -159,4 +161,4 @@ async function fetchMergeBase(fetchFn, main, sha) {
   }
 }
 
-module.exports = { fetchOpenPulls, fetchMergeBase, REPO, REPO_URL, GitHubError, parseInfoRefs, fetchRefs, fetchRefsViaGit, fetchRefsViaApi, fetchFile, fetchLatestRelease, safePath, request };
+module.exports = { urlOf, fetchOpenPulls, fetchMergeBase, REPO, REPO_URL, GitHubError, parseInfoRefs, fetchRefs, fetchRefsViaGit, fetchRefsViaApi, fetchFile, fetchLatestRelease, safePath, request };

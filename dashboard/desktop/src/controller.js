@@ -4,13 +4,15 @@
 const store = require('./store');
 const { syncFromGitHub, SyncError } = require('./sync');
 const { buildModel } = require('./model');
+const { REPO } = require('./github');
 
 const AUTO_REFRESH_MS = 10 * 60 * 1000;
 
 class Controller {
-  constructor({ fetchFn, dir, now = () => new Date(), notify = () => {}, onChange = () => {} }) {
+  constructor({ fetchFn, dir, repo = REPO, now = () => new Date(), notify = () => {}, onChange = () => {} }) {
     this.fetchFn = fetchFn;
     this.dir = dir;
+    this.repo = repo;
     this.now = now;
     this.notify = notify;
     this.onChange = onChange;
@@ -23,7 +25,7 @@ class Controller {
 
   init() {
     this.meta = store.loadMeta(this.dir);
-    this.snapshot = store.loadSnapshot(this.dir);
+    this.snapshot = store.loadSnapshot(this.dir, `${this.repo.owner}/${this.repo.name}`);
     if (this.snapshot) {
       this.connection = { state: 'cached', message: 'Showing the last saved snapshot; not refreshed yet', lastAttemptAt: null,
         lastSuccessAt: this.snapshot.fetchedAt, lastError: null };
@@ -55,7 +57,7 @@ class Controller {
   async _refresh() {
     const attemptAt = this.now().toISOString();
     try {
-      const snap = await syncFromGitHub(this.fetchFn, { now: this.now });
+      const snap = await syncFromGitHub(this.fetchFn, { now: this.now, repo: this.repo });
       // a snapshot that cannot be turned into a model is never saved over a good one
       const probe = buildModel(snap, { now: this.now });
       if (!probe.ok) throw new SyncError(`GitHub data is unusable: ${probe.problems.join('; ')}`);

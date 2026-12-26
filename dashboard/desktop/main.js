@@ -7,6 +7,7 @@ const theme = require('./src/theme');
 const orbit = require('./src/orbit');
 const orbitFile = require('./src/orbit-file');
 const jobs = require('./src/jobs');
+const projects = require('./src/projects');
 
 const args = process.argv.slice(1);
 const flag = (n) => args.includes(n);
@@ -20,12 +21,55 @@ let win = null;
 let controller = null;
 let timer = null;
 let themeMode = theme.DEFAULT_MODE;
+let registry = null;                   // the projects of the list and the one that is shown (src/projects.js)
 let jobsPath = null;                   // the snapshot of the Productions tab, written by orchestrator/jobs (read-only): chosen by the user or --jobs=<file>
 let orbitPath = null;                  // the snapshot file Orbit reads (read-only): chosen by the user or --orbit=<file>
 
+const current = () => registry.projects.find((p) => p.id === registry.active);
+const projectDir = () => projects.folder(app.getPath('userData'), current());
+const linkOk = (url) => isAllowedLink(url, projects.repoText(current().repo));
+
+function projectList() {
+  return { active: registry.active, name: current().name, problem: registry.problem,
+    list: registry.projects.map((p) => ({ id: p.id, name: p.name, repo: projects.repoText(p.repo), branch: p.repo.branch, builtIn: p.id === projects.BUILT_IN.id })) };
+}
+
+/** Shows a project: its own folder, saved copy, files and reader. An answer that is still on its way for the one before is dropped on arrival. */
+function openProject(fetchFn, { orbitArg = null, jobsArg = null } = {}) {
+  const c = new Controller({
+    fetchFn, dir: projectDir(), repo: current().repo, onChange: (state) => { if (controller === c) send(state); },
+    notify: ({ title, body }) => { if (controller === c && Notification.isSupported()) new Notification({ title, body }).show(); },
+  });
+  c.appVersion = app.getVersion();
+  orbitPath = orbitArg || orbitFile.loadSetting(projectDir());
+  jobsPath = jobsArg || orbitFile.loadSetting(projectDir(), orbitFile.JOBS_SETTING_FILE);
+  controller = c;
+  c.init();
+  return c;
+}
+
+/** The three things the page may ask for. Answers with a sentence when something is wrong, otherwise ''. */
+function projectAction(fetchFn, action, arg) {
+  const dir = app.getPath('userData');
+  const before = registry.active;
+  let next = registry;
+  if (action === 'add') {
+    const r = projects.add(registry, arg && typeof arg === 'object' ? arg : {});
+    if (r.error) return r.error;
+    next = { ...r.reg, active: r.project.id };
+  } else if (action === 'select' && registry.projects.some((p) => p.id === arg)) next = { ...registry, active: arg };
+  else if (action === 'remove') next = projects.remove(registry, arg);
+  if (next === registry) return 'Nothing was changed.';
+  try { projects.save(dir, next); } catch (err) { return 'The list of projects could not be saved, so nothing was changed.'; }
+  registry = { ...next, problem: null };
+  if (registry.active !== before) openProject(fetchFn).refresh();
+  send(controller.getState());
+  return '';
+}
+
 /** The state sent to the page: the controller's state plus the appearance choice (presentation only). */
 function withTheme(state) {
-  return { ...state, theme: themeMode, resolvedTheme: nativeTheme.shouldUseDarkColors ? 'dark' : 'light', orbit: orbit.fromLoad(orbitFile.load(orbitPath)), jobs: jobs.fromLoad(orbitFile.load(jobsPath, orbitFile.JOBS_MAX_BYTES)) };
+  return { ...state, theme: themeMode, resolvedTheme: nativeTheme.shouldUseDarkColors ? 'dark' : 'light', orbit: orbit.fromLoad(orbitFile.load(orbitPath), Date.now(), projects.repoText(current().repo)), projects: projectList(), jobs: jobs.fromLoad(orbitFile.load(jobsPath, orbitFile.JOBS_MAX_BYTES)) };
 }
 
 function send(state) {
@@ -34,7 +78,7 @@ function send(state) {
 }
 
 function makeFetch() {
-  if (opt('--fixture')) return require('./src/fixture').makeFixtureFetch({ root: path.resolve(opt('--fixture')) });
+  if (opt('--fixture')) return require('./src/fixture').makeTwoProjectFetch(path.resolve(opt('--fixture')), 400);
   if (flag('--offline')) return async () => { throw new TypeError('fetch failed (simulated offline)'); };
   return (url, init) => net.fetch(url, init);
 }
@@ -46,8 +90,8 @@ function createWindow() {
       webSecurity: true, spellcheck: false, devTools: !app.isPackaged || SELFTEST },
   });
   win.removeMenu();
-  win.webContents.setWindowOpenHandler(({ url }) => { if (isAllowedLink(url)) shell.openExternal(url); return { action: 'deny' }; });
-  win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith('file://')) { e.preventDefault(); if (isAllowedLink(url)) shell.openExternal(url); } });
+  win.webContents.setWindowOpenHandler(({ url }) => { if (linkOk(url)) shell.openExternal(url); return { action: 'deny' }; });
+  win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith('file://')) { e.preventDefault(); if (linkOk(url)) shell.openExternal(url); } });
   win.on('focus', () => win.flashFrame(false));
   win.webContents.on('before-input-event', (event, input) => {          // F5 or Ctrl+R refreshes the data
     if (input.type === 'keyDown' && (input.key === 'F5' || (input.control && input.key.toLowerCase() === 'r'))) { event.preventDefault(); controller.refresh(); }
@@ -58,15 +102,10 @@ function createWindow() {
 async function start() {
   await app.whenReady();
   session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
-  controller = new Controller({
-    fetchFn: makeFetch(), dir: app.getPath('userData'), onChange: send,
-    notify: ({ title, body }) => { if (Notification.isSupported()) new Notification({ title, body }).show(); },
-  });
-  controller.appVersion = app.getVersion();
-  controller.init();
+  const fetchFn = makeFetch();
+  registry = projects.load(app.getPath('userData'));
+  openProject(fetchFn, { orbitArg: opt('--orbit') && path.resolve(opt('--orbit')), jobsArg: opt('--jobs') && path.resolve(opt('--jobs')) });
   themeMode = theme.load(app.getPath('userData'));
-  orbitPath = opt('--orbit') ? path.resolve(opt('--orbit')) : orbitFile.loadSetting(app.getPath('userData'));
-  jobsPath = opt('--jobs') ? path.resolve(opt('--jobs')) : orbitFile.loadSetting(app.getPath('userData'), orbitFile.JOBS_SETTING_FILE);
   theme.apply(nativeTheme, themeMode);               // before the window exists, so the first paint is already themed
   nativeTheme.on('updated', () => send(controller.getState()));     // Windows switched light/dark while in System mode
 
@@ -80,28 +119,29 @@ async function start() {
     send(controller.getState());
     return state;
   });
+  ipcMain.handle('project:do', (_e, action, arg) => projectAction(fetchFn, action, arg));
   ipcMain.handle('orbit:reload', () => { send(controller.getState()); return withTheme(controller.getState()); });
   ipcMain.handle('orbit:select', async () => {          // the user picks a file; it is only ever read
     const r = await dialog.showOpenDialog(win, { title: 'Choose the Orbit snapshot file', properties: ['openFile'], filters: [{ name: 'Orbit snapshot (JSON)', extensions: ['json'] }] });
-    if (!r.canceled && r.filePaths[0]) { orbitPath = r.filePaths[0]; orbitFile.saveSetting(app.getPath('userData'), orbitPath); }
+    if (!r.canceled && r.filePaths[0]) { orbitPath = r.filePaths[0]; orbitFile.saveSetting(projectDir(), orbitPath); }
     send(controller.getState());
     return withTheme(controller.getState());
   });
   ipcMain.handle('jobs:reload', () => { send(controller.getState()); return withTheme(controller.getState()); });
   ipcMain.handle('jobs:select', async () => {
     const r = await dialog.showOpenDialog(win, { title: 'Choose the jobs snapshot file', properties: ['openFile'], filters: [{ name: 'Jobs snapshot (JSON)', extensions: ['json'] }] });
-    if (!r.canceled && r.filePaths[0]) { jobsPath = r.filePaths[0]; orbitFile.saveSetting(app.getPath('userData'), jobsPath, orbitFile.JOBS_SETTING_FILE); }
+    if (!r.canceled && r.filePaths[0]) { jobsPath = r.filePaths[0]; orbitFile.saveSetting(projectDir(), jobsPath, orbitFile.JOBS_SETTING_FILE); }
     send(controller.getState());
     return withTheme(controller.getState());
   });
-  ipcMain.handle('link:open', async (_e, url) => { if (isAllowedLink(url)) { await shell.openExternal(url); return true; } return false; });
+  ipcMain.handle('link:open', async (_e, url) => { if (linkOk(url)) { await shell.openExternal(url); return true; } return false; });
 
   createWindow();
   win.webContents.once('did-finish-load', () => {
     const first = controller.refresh();            // refresh on open; the saved snapshot (if any) is already on screen
     if (SELFTEST) {
       const { runSelftest } = require('./src/selftest');
-      first.then(() => runSelftest({ app, win, controller, opts: { jobs: () => withTheme(controller.getState()).jobs, out: opt('--out'), offline: flag('--offline'), expectTheme: opt('--expect-theme'), leaveTheme: flag('--leave-theme') } }))
+      first.then(() => runSelftest({ app, win, getController: () => controller, opts: { leaveProjects: flag('--leave-projects'), expectProjects: Number(opt('--expect-projects')) || 0, orbit: () => withTheme(controller.getState()).orbit, fixture: !!opt('--fixture'), projects: () => projectList(), jobs: () => withTheme(controller.getState()).jobs, out: opt('--out'), offline: flag('--offline'), expectTheme: opt('--expect-theme'), leaveTheme: flag('--leave-theme') } }))
         .catch((err) => { console.error('selftest crashed:', err); app.exit(2); });
     }
   });

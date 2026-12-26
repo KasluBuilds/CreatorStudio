@@ -14,6 +14,7 @@ Every value is a field `{label, value, timestamp, source, freshness, age_seconds
 Operation picture (T-DEV-015): `operation` (what Main should do next, from autonomy.compute_items), `supervisor_health`
 (lock, last tick/event), `handoff` (newest handoff and its recorded verification) and a per-worker `context_pressure`.
 `python -B -m dev_supervisor.snapshot --out FILE` builds the full snapshot from the real state, read-only.
+`project` names the repository ("owner/name", from the remote `origin`), so that a reader can refuse a snapshot of another project.
 No prompts, transcript text or file contents are ever included: only identifiers, counts, labels and timestamps.
 Stdlib only. No network.
 """
@@ -22,6 +23,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import tempfile
 from datetime import datetime, timezone
@@ -208,6 +210,36 @@ def _events(events: List[Mapping], kinds, now, kw) -> List[Dict[str, Any]]:
     return out[-MAX_EVENTS:]
 
 
+def _merged_pr(e: Mapping) -> bool:
+    d = e.get("data") or {}
+    return e.get("kind") == "integrate" and d.get("result") == "MERGED" and isinstance(d.get("pr"), int)
+
+
+_REMOTE = re.compile(r"(?:https://(?:[^/@\s]+@)?|ssh://git@|git@)github\.com[/:]([\w.-]+)/([\w.-]+?)(?:\.git)?/?")
+
+
+def git_facts(git, now: datetime) -> Dict[str, Evidence]:
+    """{project, branch} of the repository, from local git only. A user name or token inside the remote address is never passed on."""
+    ts = now.isoformat()
+    rc, out = git(["remote", "get-url", "origin"])
+    m = _REMOTE.fullmatch(out.strip()) if rc == 0 else None
+    facts = {"project": _ev(Label.OBSERVED, "%s/%s" % m.groups(), "git remote origin", ts) if m else
+             unavailable("the repository has no GitHub remote called origin", "git", ts)}
+    rc, out = git(["rev-parse", "--abbrev-ref", "HEAD"])
+    name = out.strip() if rc == 0 else ""
+    facts["branch"] = (_ev(Label.OBSERVED, name, "git HEAD of the main folder", ts) if name and name != "HEAD" else
+                       unavailable("no branch is checked out" if name else "git gave no branch", "git", ts))
+    return facts
+
+
+def last_merged(events: List[Mapping]) -> Optional[Evidence]:
+    """The last pull request the integration tool recorded as merged. Open ones are read from GitHub by the app itself."""
+    for e in reversed(events):
+        if _merged_pr(e):
+            return _ev(Label.REPORTED, "#%d merged (the last one recorded)" % e["data"]["pr"], "event_log:integrate", e.get("ts", ""))
+    return None
+
+
 def _checkpoint(events: List[Mapping], explicit, now, kw) -> Dict[str, Any]:
     """Last durable GitHub checkpoint: an explicit value from the caller, else the newest checkpoint event."""
     if explicit is not None:
@@ -217,6 +249,9 @@ def _checkpoint(events: List[Mapping], explicit, now, kw) -> Dict[str, Any]:
             d = e.get("data") or {}
             val = {k: d.get(k) for k in ("issue", "event_id", "kind") if d.get(k) is not None} or {"event": e["kind"]}
             return field(_ev(Label.REPORTED, val, "event_log", e.get("ts", "")), now=now, cached=True, **kw)
+        if _merged_pr(e):
+            return field(_ev(Label.REPORTED, {"kind": "merge", "pull_request": e["data"]["pr"]}, "event_log", e.get("ts", "")),
+                         now=now, cached=True, **kw)
     return _unavail("no GitHub checkpoint recorded", "event_log", now, cached=True, **kw)
 
 
@@ -249,7 +284,7 @@ def build_snapshot(telemetry: Optional[Mapping] = None, registry=None, events: O
                    orchestration: Optional[Mapping] = None) -> Dict[str, Any]:
     """Build the Orbit snapshot. Pure: reads its arguments only. `telemetry` is the dict from
     `dev_supervisor.telemetry.snapshot()`; `registry` a `WorkerRegistry`; `events` the supervisor event list;
-    `branch_pr` an optional {"branch": Evidence, "pr": Evidence} supplied by a caller that really observed them.
+    `branch_pr` an optional {"branch": Evidence, "pr": Evidence, "project": Evidence} supplied by a caller that really observed them.
     New optional inputs (a missing one yields an explicit UNAVAILABLE section, never an empty success):
     `operation` = the dict from `autonomy.compute_items`; `health` = {lock_alive, last_tick_at, last_event_kind}
     of Evidence; `handoff` = {latest_id, verified, created_at} of Evidence; `worker_context` = worker_id ->
@@ -289,6 +324,8 @@ def build_snapshot(telemetry: Optional[Mapping] = None, registry=None, events: O
         _unavail("branch not supplied (workers list their own branches)", "git", n, **kw)
     snap["pull_request"] = field(bp["pr"], now=n, **kw) if bp.get("pr") is not None else \
         _unavail("pull request not observed", "github", n, **kw)
+    snap["project"] = field(bp["project"], now=n, **kw) if bp.get("project") is not None else \
+        _unavail("project not supplied", "git", n, **kw)
     snap["last_github_checkpoint"] = _checkpoint(events, checkpoint, n, kw)
     for w in snap["workers"]:
         w["context_pressure"] = _worker_pressure((worker_context or {}).get(w["worker_id"]), n, kw)
@@ -485,18 +522,22 @@ def build_full_snapshot(state_dir=None, repo=None, sessions_dir=None, projects_d
     root = Path(repo) if repo else (cfg.repository_root() or find_git_root(Path(__file__).resolve().parent))
     sessions = Path(sessions_dir) if sessions_dir else cfg.sessions_directory()
     projects = Path(projects_dir) if projects_dir else cfg.projects_directory()
+    try:
+        directory = Path(state_dir) if state_dir else cfg.state_directory(env)
+    except Exception:  # noqa: BLE001 - no usable state directory: every section that needs it says so
+        directory = None
     provider = None
     cls = getattr(tl, "RateLimitEventProvider", None)      # may not exist yet: account usage is then UNAVAILABLE
-    if cls is not None:
+    if cls is not None and directory is not None:
         try:
-            provider = cls()
+            provider = cls(directory / "logs")
         except Exception:  # noqa: BLE001
             provider = None
     kw = {} if pid_alive is None else {"pid_alive": pid_alive}
-    tele = tl.snapshot(sessions, projects, usage_provider=provider, now=n, **kw)
+    pressure = tl.PressureConfig.from_config(cfg)
+    tele = tl.snapshot(sessions, projects, pressure, usage_provider=provider, now=n, **kw)
     store, reg, events = None, None, []
     try:
-        directory = Path(state_dir) if state_dir else cfg.state_directory(env)
         store = StateStore(directory, repo_roots=[root] if root else [], create=False)
         if store.directory.is_dir():
             reg = WorkerRegistry(store)
@@ -505,8 +546,9 @@ def build_full_snapshot(state_dir=None, repo=None, sessions_dir=None, projects_d
             store = None
     except Exception:  # noqa: BLE001
         store, reg = None, None
-    op = None
+    op, facts = None, {}
     if root is not None:
+        facts = git_facts(git or autonomy.real_git_runner(Path(root)), n)
         try:
             op = autonomy.compute_items(Path(root), store, git)
         except Exception as e:  # noqa: BLE001
@@ -525,9 +567,10 @@ def build_full_snapshot(state_dir=None, repo=None, sessions_dir=None, projects_d
         except Exception:  # noqa: BLE001
             main_id = None
         if reg is not None:
-            wctx = worker_contexts(reg, projects, None)
+            wctx = worker_contexts(reg, projects, pressure)
+    facts["pr"] = last_merged(events)
     return build_snapshot(tele, reg, events, main_session_id=main_id, now=n, operation=op, health=health,
-                          handoff=handoff, worker_context=wctx, orchestration=orch)
+                          handoff=handoff, worker_context=wctx, orchestration=orch, branch_pr=facts)
 
 
 def load_inputs(directory=None, sessions_dir=None, projects_dir=None, now=None):

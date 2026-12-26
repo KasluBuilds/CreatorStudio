@@ -274,6 +274,7 @@ function evaluate(raw, nowMs = Date.now()) {
   for (const extra of operationSections(raw, nowMs, thr)) add(extra);
   add(cycleSection(raw, nowMs, thr));
   add({ id: 'git', title: 'Branch, pull request and last GitHub checkpoint', rows: [
+    ...(raw.project ? [row('project', raw.project, nowMs, thr)] : []),
     row('branch', raw.branch, nowMs, thr), row('pull request', raw.pull_request, nowMs, thr), row('last GitHub checkpoint', raw.last_github_checkpoint, nowMs, thr)] });
   add({ id: 'blockers', title: 'Blockers', items: arr(raw.blockers).map((b) => ({ text: text(b && typeof b === 'object' ? (b.reason || b.worker_id || b) : b) })), empty: 'No blockers recorded.' });
   add({ id: 'failures', title: 'Failures', items: arr(raw.failures).map((f) => ({ text: `${text(f.kind)} ${text(f.worker_id)} ${text(f.detail && f.detail.value)}`.trim() })), empty: 'No failures recorded.' });
@@ -301,13 +302,20 @@ function evaluate(raw, nowMs = Date.now()) {
 }
 
 /** Result of reading the file (see orbit-file.js) -> view model. Every failure is an explicit state. */
-function fromLoad(load, nowMs = Date.now()) {
+/** `project` ("owner/name") is the project on screen: a snapshot of another one is refused, one that does not say is marked. */
+function fromLoad(load, nowMs = Date.now(), project = null) {
   if (!load || load.status === 'unconfigured') {
     return { state: 'unconfigured', title: TITLE, message: 'No snapshot file is selected. Choose the Orbit snapshot JSON written by the supervisor. Nothing is shown until you do.', sections: [] };
   }
   if (load.status === 'missing') return { state: 'offline', title: TITLE, message: `Offline: the snapshot file is not there (${load.name || 'unknown file'}). The supervisor may not be running.`, sections: [], fileName: load.name };
   if (load.status === 'error') return { ...invalid(`The snapshot file could not be read: ${load.reason}`), fileName: load.name };
-  return { ...evaluate(load.data, nowMs), fileName: load.name };
+  const named = load.data && load.data.project && load.data.project.value;
+  if (project && typeof named === 'string' && named.toLowerCase() !== project.toLowerCase()) {
+    return { ...invalid(`This snapshot belongs to ${text(named)}, not to ${project}. Choose the file of this project.`), fileName: load.name };
+  }
+  const view = evaluate(load.data, nowMs);
+  if (project && !named && view.sections.length) view.message += ' The snapshot does not say which project it belongs to.';
+  return { ...view, fileName: load.name };
 }
 
 module.exports = { activityOf, evaluate, fromLoad, fieldView, ageText, relativeReset, resetText, FRESHNESS, QUALITY, LABELS, thresholds, TITLE };
