@@ -131,10 +131,10 @@
  "limits": "only the newest entries of the feed; no number of readers",
  "on_failure": "this source is left out of the run and its state says why; the others go on",
  "enabled": false,
- "why": "off: general news; it mostly tells the same events as Index.hr, and one such list is enough. Turn on with --only or a feeds file of your own",
+ "why": "off: general news with much about celebrities; three general Croatian lists are on already. Turn on with --only or a feeds file of your own",
  "tested": {
-  "on": "2026-12-25",
-  "result": "answered one request, robots.txt allowed it; entries were not read"
+  "on": "2026-12-26",
+  "result": "one live run: 20 items, all with a date"
  }
 },
 {
@@ -153,11 +153,11 @@
  "min_interval_s": 1800,
  "limits": "only the newest entries of the feed; no number of readers",
  "on_failure": "this source is left out of the run and its state says why; the others go on",
- "enabled": false,
- "why": "off: general news; it mostly tells the same events as Index.hr, and one such list is enough. Turn on with --only or a feeds file of your own",
+ "enabled": true,
+ "why": "on: a second and third general Croatian list, so that one can see whether several publishers tell the same story",
  "tested": {
-  "on": "2026-12-25",
-  "result": "answered one request, robots.txt allowed it; entries were not read"
+  "on": "2026-12-26",
+  "result": "one live run: 20 items, all with a date"
  }
 },
 {
@@ -176,11 +176,11 @@
  "min_interval_s": 1800,
  "limits": "only the newest entries of the feed; no number of readers",
  "on_failure": "this source is left out of the run and its state says why; the others go on",
- "enabled": false,
- "why": "off: general news; it mostly tells the same events as Index.hr, and one such list is enough. Turn on with --only or a feeds file of your own",
+ "enabled": true,
+ "why": "on: a second and third general Croatian list, so that one can see whether several publishers tell the same story",
  "tested": {
-  "on": "2026-12-25",
-  "result": "answered one request, robots.txt allowed it; entries were not read"
+  "on": "2026-12-26",
+  "result": "one live run: 20 items, all with a date"
  }
 },
 {
@@ -202,8 +202,8 @@
  "enabled": false,
  "why": "off: business is not a subject of the creator",
  "tested": {
-  "on": "2026-12-25",
-  "result": "answered one request, robots.txt allowed it; entries were not read"
+  "on": "2026-12-26",
+  "result": "one live run: 20 items, all with a date"
  }
 },
 {
@@ -315,10 +315,10 @@
  "limits": "only the newest entries of the feed; no number of readers",
  "on_failure": "this source is left out of the run and its state says why; the others go on",
  "enabled": true,
- "why": "on: science first hand; not read yet, see tested",
+ "why": "on: science first hand",
  "tested": {
-  "on": "2026-12-25",
-  "result": "one live run: NOT READ: the answer contained a DOCTYPE and was refused. Since then a DOCTYPE quoted inside an entry is taken out; whether that was the cause has not been seen"
+  "on": "2026-12-26",
+  "result": "one live run: 10 items, all with a date; the run of 2026-12-25 was refused because of a DOCTYPE inside an entry, which is now taken out"
  }
 },
 {
