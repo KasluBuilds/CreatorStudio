@@ -122,7 +122,9 @@ test('orbit operation: a registered-only worker is never active, and a blocked t
   r.operation.blocked[0].summary = 'waits for T-Z (ACTIVE); a worker is already running for it';
   assert.match(items(orbit.evaluate(r, sec(5)), 'tasks')[0], /T-A \[BLOCKED, not running\]/);
   r.workers[0].status = ev('STALE');
-  assert.doesNotMatch(items(orbit.evaluate(r, sec(5)), 'tasks')[0], /BLOCKED/);
+  assert.match(items(orbit.evaluate(r, sec(5)), 'tasks')[0], /T-A \[worker is stale, may still run\]/);
+  r.tasks[0].workers = ['w-a', 'w-b'];
+  assert.match(items(orbit.evaluate(r, sec(5)), 'tasks')[0], /T-A \[worker is stale, may still run, another worker is BLOCKED\]/);
   for (const s of ['ASSIGNED', 'STOPPED', 'FAILED']) assert.notEqual(orbit.activityOf({ label: 'OBSERVED', value: s }).kind, 'active');
 });
 
