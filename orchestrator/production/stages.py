@@ -364,7 +364,8 @@ def _compare_outline(ctx: Context) -> None:
 
 
 def _pace(plan) -> dict:
-    """Changes of picture in a plan. Where a recording simply runs on across two segments, nobody sees a change."""
+    """Changes of picture in a plan. Where a recording simply runs on across two segments, nobody sees a change.
+    A cut below a picture that covers it is still counted (the draft has no such pictures)."""
     from edit_plan import frames
     tl = frames.to_rate(plan.timeline.frame_rate)
     rates = {s.source_id: frames.to_rate(s.frame_rate) for s in plan.sources}
@@ -393,7 +394,15 @@ def _reference_notes(ctx: Context, plan) -> None:
     records, damaged = Store(folder).all()
     if damaged:
         ctx.warn(f"{len(damaged)} reference record(s) cannot be read and were left out: {'; '.join(damaged)[:300]}")
-    g = guide(records, words=" ".join(filter(None, (ctx.cfg.research_topic, ctx.cfg.central_idea))))
+    about, usable = " ".join(filter(None, (ctx.cfg.research_topic, ctx.cfg.central_idea))), []
+    for r in records:
+        try:
+            guide([r], words=about)
+            usable.append(r)
+        except (KeyError, TypeError, AttributeError, ValueError) as exc:
+            ctx.warn(f"a reference record is damaged and was left out: {type(exc).__name__} in {str(r.get('id'))[:40]}")
+    records, g = usable, guide(usable, words=about)
+    plain = lambda t: " ".join(str(t).split())[:400]           # a record's text stays one line of the list  # noqa: E731
     if not g["principles"]:
         ctx.warn("the folder in references holds no measured reference video, so there are no notes from it")
     pace, seen = _pace(plan), g["measured_ranges"].get("cuts_per_minute")
@@ -404,7 +413,7 @@ def _reference_notes(ctx: Context, plan) -> None:
                   f"the middle one {seen['median']:g}. The draft has no pictures from outside yet, and a faster cut is not a better one.", ""]
     for p in g["principles"]:
         e, n = p["examples"][0], len(set(p["references"]))
-        lines += [f"- **{', '.join(p['tags'])}**: {e['text']}", f"  Why: {e['because']} From {n} video(s), for example {e['reference']} <{e['url']}>."]
+        lines += [f"- **{plain(', '.join(p['tags']))}**: {plain(e['text'])}", f"  Why: {plain(e['because'])} From {n} video(s), for example {e['reference']} <{plain(e['url'])}>."]
     ctx.path(NOTES_TEXT).write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 

@@ -589,6 +589,13 @@ class NewInputTests(RunnerCase):
             stages._reference_notes(ctx, None)
         self.assertIn("1 reference record(s) cannot be read", ctx.notes[0])
         notes = ctx.read_json(stages.NOTES)
+        text = R.reference()
+        bad = json.loads(json.dumps(text))
+        del bad["topic"]
+        with mock.patch("reference_analysis.record.Store.all", return_value=([bad, text], [])), mock.patch.object(stages, "_pace", return_value={"seconds": 1.0, "changes": 0, "per_minute": 0.0}):
+            ctx = self.ctx("creative_plan", references=str(folder))
+            stages._reference_notes(ctx, None)
+        self.assertEqual((len(ctx.notes), ctx.read_json(stages.NOTES)["references_read"]), (1, 1))
         self.assertEqual((notes["references_read"], notes["draft_pace"]["changes"]), (1, 3))
         self.assertTrue(all(e["rests_on"] and e["url"] for p in notes["principles"] for e in p["examples"]))
 
