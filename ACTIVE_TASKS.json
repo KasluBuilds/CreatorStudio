@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated": "2026-12-25",
+  "updated": "2026-12-26",
   "lease_policy": {
     "default_hours": 24,
     "max_hours": 72
@@ -1315,6 +1315,8 @@
       ],
       "paths": [
         "orchestrator/source_reading/statements.py",
+        "orchestrator/source_reading/README.md",
+        "orchestrator/source_reading/report.py",
         "orchestrator/tests/test_source_reading_numbers.py",
         "orchestrator/costs/README.md",
         "orchestrator/story_signals/README.md",
@@ -5494,10 +5496,10 @@
         "cd orchestrator && python -B -I -m unittest discover -s tests -p test_dashboard_app.py",
         "independent review of the exact diff"
       ],
-      "integration_notes": "Claimed 2026-12-25 under Lukas's overnight mission. Generated media and fixtures only; no real footage, no live Resolve. #306 is open with changes requested: on Windows, reading project_state.json can make the production's own write fail. The clean fix is a short retry in creator_state.util.atomic_write_text, a package whose owner is UNRESOLVED, so it waits for Lukas.",
+      "integration_notes": "Continued 2026-12-26 under Lukas's recovery mission. Generated media, public sources and fixtures only; no real footage, no live Resolve. Part 1 is merged (#306); the smaller findings are #314. The viewer reads the state under the project's own lock, so creator_state needed no change.",
       "lease": {
-        "acquired": "2026-12-25T00:11:11+00:00",
-        "expires": "2026-12-26T00:11:11+00:00"
+        "acquired": "2026-12-26T00:56:57+00:00",
+        "expires": "2026-12-27T12:56:57+00:00"
       }
     },
     {
@@ -5691,10 +5693,10 @@
         "cd orchestrator && python -B -I -m unittest discover -s tests -p test_local_render.py",
         "independent review of the exact diff"
       ],
-      "integration_notes": "Claimed 2026-12-25 under Lukas's overnight mission. Generated media and fixtures only; no real footage, no live Resolve. Part 1 (quality checks, run lock, matrix of recordings) is merged (#299). Part 2 (story signals, research report, platform checks, costs and subject detection called by the pipeline) is an unfinished checkpoint on branch wip/t-prd-004-b; what is missing is in coordination/mission-2026-12-25/HANDOFF.md.",
+      "integration_notes": "Continued 2026-12-26 under Lukas's recovery mission. Generated media, public sources and fixtures only; no real footage, no live Resolve. Part 1 (#299) and part 2 (#311) are merged. Part 3, `production start --research <package>`, is on the task branch and follows T-RDR-001 (#312), because its chain test uses the radar.",
       "lease": {
-        "acquired": "2026-12-25T00:11:11+00:00",
-        "expires": "2026-12-26T00:11:11+00:00"
+        "acquired": "2026-12-26T00:56:57+00:00",
+        "expires": "2026-12-27T12:56:57+00:00"
       }
     },
     {
@@ -5728,10 +5730,10 @@
         "cd orchestrator && python -B -I -m unittest discover -s tests -p test_source_reading.py",
         "independent review of the exact diff"
       ],
-      "integration_notes": "Claimed 2026-12-25 under Lukas's mission of 2026-12-25 afternoon (coordination/mission-2026-12-25-pm/MISSION.md). Public sources and fixtures only; no real footage, no live Resolve, no paid service.",
+      "integration_notes": "Continued 2026-12-26 under Lukas's recovery mission. Generated media, public sources and fixtures only; no real footage, no live Resolve. Part 1 is merged (#309). Part 2: a daily collection that Windows starts, with its last success in `health`; findings on identity; the Croatian sources.",
       "lease": {
-        "acquired": "2026-12-25T14:02:12+00:00",
-        "expires": "2026-12-26T14:02:12+00:00"
+        "acquired": "2026-12-26T00:56:57+00:00",
+        "expires": "2026-12-27T12:56:57+00:00"
       }
     },
     {
@@ -5767,8 +5769,8 @@
       ],
       "integration_notes": "Claimed 2026-12-25 under Lukas's mission of 2026-12-25 afternoon (coordination/mission-2026-12-25-pm/MISSION.md). Public sources and fixtures only; no real footage, no live Resolve, no paid service.",
       "lease": {
-        "acquired": "2026-12-25T14:02:12+00:00",
-        "expires": "2026-12-26T14:02:12+00:00"
+        "acquired": "2026-12-26T00:56:57+00:00",
+        "expires": "2026-12-27T12:56:57+00:00"
       }
     },
     {
@@ -5803,10 +5805,10 @@
         "cd orchestrator && python -B -I -m unittest discover -s tests -p test_outline.py",
         "independent review of the exact diff"
       ],
-      "integration_notes": "Claimed 2026-12-25 under Lukas's mission of 2026-12-25 afternoon (coordination/mission-2026-12-25-pm/MISSION.md). Public sources and fixtures only; no real footage, no live Resolve, no paid service.",
+      "integration_notes": "Continued 2026-12-26 under Lukas's recovery mission. Generated media, public sources and fixtures only; no real footage, no live Resolve. Part 1 is merged (#313). Part 2: key quotes of questions for a size, and the smaller findings of its review.",
       "lease": {
-        "acquired": "2026-12-25T14:02:12+00:00",
-        "expires": "2026-12-26T14:02:12+00:00"
+        "acquired": "2026-12-26T00:56:57+00:00",
+        "expires": "2026-12-27T12:56:57+00:00"
       }
     },
     {
@@ -5841,8 +5843,8 @@
       ],
       "integration_notes": "Claimed 2026-12-25 under Lukas's mission of 2026-12-25 afternoon (coordination/mission-2026-12-25-pm/MISSION.md). Public sources and fixtures only; no real footage, no live Resolve, no paid service.",
       "lease": {
-        "acquired": "2026-12-25T14:02:12+00:00",
-        "expires": "2026-12-26T14:02:12+00:00"
+        "acquired": "2026-12-26T00:56:57+00:00",
+        "expires": "2026-12-27T12:56:57+00:00"
       }
     },
     {
@@ -5860,6 +5862,8 @@
       ],
       "owned_paths": [
         "orchestrator/source_reading/statements.py",
+        "orchestrator/source_reading/README.md",
+        "orchestrator/source_reading/report.py",
         "orchestrator/tests/test_source_reading_numbers.py",
         "orchestrator/costs/README.md",
         "orchestrator/story_signals/README.md",
@@ -5877,9 +5881,35 @@
       ],
       "integration_notes": "Claimed 2026-12-25 under Lukas's mission of 2026-12-25 afternoon (coordination/mission-2026-12-25-pm/MISSION.md). Public sources and fixtures only; no real footage, no live Resolve, no paid service.",
       "lease": {
-        "acquired": "2026-12-25T17:46:59+00:00",
-        "expires": "2026-12-26T17:46:59+00:00"
+        "acquired": "2026-12-26T00:56:57+00:00",
+        "expires": "2026-12-27T12:56:57+00:00"
       }
+    },
+    {
+      "id": "T-STA-001",
+      "title": "creator_state: the project lock survives a rare PermissionError of Windows",
+      "description": "FileLock in creator_state/util.py catches only FileExistsError. On Windows, opening the lock while another process is deleting it can raise PermissionError (seen once in 10118 tries on 2026-12-25), and the command then stops. The package has no owner (UNRESOLVED), so the fix is only proposed: Lukas names an owner or agrees to this one change.",
+      "owner": "claude:repository-coordinator",
+      "branch": "task/t-sta-001-lock-retry",
+      "worktree": "../CreatorStudio-worktrees/t-sta-001-lock-retry",
+      "status": "PLANNED",
+      "depends_on": [],
+      "exclusive_resources": [],
+      "integration_agreements": [],
+      "owned_paths": [
+        "orchestrator/creator_state/util.py",
+        "orchestrator/tests/test_state.py"
+      ],
+      "acceptance_criteria": [
+        "A PermissionError while the lock is being deleted is tried again until the timeout",
+        "A folder that cannot be written still gives a clear error and no endless wait",
+        "The lock stays exclusive under many processes"
+      ],
+      "test_requirements": [
+        "cd orchestrator && python -B -I -m unittest discover -s tests -p test_state.py",
+        "independent review of the exact diff"
+      ],
+      "integration_notes": "Registered 2026-12-26. Waits for Lukas: nothing in creator_state is merged without a named owner or an agreement."
     }
   ]
 }

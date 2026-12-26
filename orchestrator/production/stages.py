@@ -6,6 +6,7 @@ the same result after a crash or in a new session. Nothing here edits a transcri
 from __future__ import annotations
 
 import dataclasses
+import datetime as dt
 import hashlib
 import json
 import shutil
@@ -13,7 +14,7 @@ from dataclasses import replace
 from functools import lru_cache
 from pathlib import Path
 
-from creator_state import ingest
+from creator_state import ingest, util
 from media_analysis import pipeline as analysis
 
 from . import material as M
@@ -35,6 +36,7 @@ MOMENTS_WRITTEN = "analysis/moments-written.json"      # the checksum of the fil
 SIGNALS, SIGNALS_TEXT = "analysis/story_signals.json", "analysis/story_signals.md"
 PLATFORM_CHECKS = "platform_checks.json"
 FRAMING = "analysis/framing.json"
+PACKAGE, BRIEFING, POINTS, SOURCES_TEXT = "research/package.json", "research/package.md", "research/talking_points.md", "research/sources.txt"
 COSTS, COSTS_TEXT = "costs/summary.json", "costs/summary.txt"
 
 
@@ -241,7 +243,73 @@ def understand(ctx: Context) -> StageResult:
                        f"{len(segs) - raw} reviewed")
 
 
+def research_package(folder: Path) -> tuple[dict, dict]:
+    """(the finished package in `folder`, the files a project gets from it), or a question. The package is checked against its stored pages, and
+    everything else is made again from what was checked, so a report or packet that somebody changed in the folder cannot come in."""
+    from research_package import check
+    from research_package.handover import source_list
+    from research_package.markdown import points_markdown, to_markdown
+    from source_reading import build_report, to_packet
+    from source_reading.reading import Reading, SourceState
+    from source_reading.report import to_markdown as report_markdown
+    from source_reading.statements import Difference, Statement
+    how = "build the package again (python -B -m research_package build), or continue without research: research_package=null research_topic=null"
+    try:
+        package = json.loads((folder / "package.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise NeedsInput("RESEARCH_PACKAGE_MISSING", f"there is no finished research package in {folder.name} ({type(exc).__name__})",
+                         "after moving the folder set both research_package=<folder> and outline=<folder>/outline.json; or " + how) from exc
+    problems = check(package, folder)
+    if problems:
+        raise NeedsInput("RESEARCH_PACKAGE_DAMAGED", "the research package does not agree with its own pages: " + "; ".join(f"{p.code} {p.where}: {p.message}" for p in problems[:5]), how)
+    if not package["claims"]:
+        raise NeedsInput("RESEARCH_PACKAGE_EMPTY", "this package has no quote: nothing was found, or no page could be read", how)
+    try:
+        r, found = (json.loads((folder / "research" / name).read_text(encoding="utf-8")) for name in ("reading.json", "search.json"))
+        made = dt.datetime.fromisoformat(package["made_at"]).date()
+        report = build_report(r, folder / "research/pages", found=found["report"], today=made)
+        if report["quotes_left_out"]:
+            raise ValueError(f"{len(report['quotes_left_out'])} quote(s) are not on their pages")
+        reading = Reading(r["topic"], tuple(r["questions"]), tuple(SourceState(**{**s, "authors": tuple(s["authors"])}) for s in r["sources"]),
+                          tuple(Statement(**{**s, "questions": tuple(s["questions"])}) for s in r["statements"]), tuple(Difference(**d) for d in r["differences"]), tuple(r["unanswered"]))
+        packet = to_packet(reading, audience=package["choice"]["audience"], language=package["language"], today=made)
+        texts = {"research/report.md": report_markdown(report), BRIEFING: to_markdown(package), POINTS: points_markdown(package), SOURCES_TEXT: source_list(package)}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise NeedsInput("RESEARCH_PACKAGE_DAMAGED", f"the files of the research package cannot be used ({type(exc).__name__}: {exc})", how) from exc
+    return package, {RESEARCH: packet, READING: r, "research/report.json": report, PACKAGE: package, **texts}
+
+
+def _take_over(ctx: Context) -> StageResult:
+    """The research a person has already built, read and chosen from; nothing is searched."""
+    folder = Path(ctx.cfg.research_package)
+    package, files = research_package(folder)
+    for rel, content in files.items():
+        if isinstance(content, str):
+            util.atomic_write_text(ctx.path(rel), content)
+        else:
+            ctx.write_json(rel, content)
+    shutil.copytree(folder / "research/pages", ctx.dir / "research/pages", dirs_exist_ok=True)
+    if ctx.cfg.research_topic != package["settings"].get("research_topic"):
+        ctx.warn("research_topic differs from that of the research package; the package was taken over as it is and nothing was searched for the other one")
+    renew = package["freshness"]["renew_on"]
+    if renew < dt.date.today().isoformat():
+        ctx.warn(f"the research package was to be renewed on {renew}: what it says may be out of date")
+    if list(ctx.cfg.research_questions) != [q["text"] for q in package["questions"]]:
+        ctx.warn("research_questions differ from those of the research package; the package was taken over as it is and nothing was searched for the others")
+    for x in package["conflicts"]:
+        if x["close"]:
+            ctx.warn(f"sources differ: read both before saying either ({' / '.join(s['quote'][:80] for s in x['sides'])})")
+    answered = {q for c in package["claims"] for q in c["key_for"]}
+    for q in package["questions"]:
+        if q["id"] not in answered:
+            ctx.warn(f"no source that was read answers: {q['text']}")
+    return StageResult(tuple(files), f"research package of {package['choice']['chosen_by']} taken over: {len(package['claims'])} quote(s) from "
+                       f"{len({c['source'] for c in package['claims']})} source(s); nobody has checked them")
+
+
 def research(ctx: Context) -> StageResult:
+    if ctx.cfg.research_package:
+        return _take_over(ctx)
     if not ctx.cfg.research_topic:
         return StageResult(summary="no research topic was set for this project", skipped=True)
     from research_providers import InputRejected, build_packet
@@ -338,7 +406,7 @@ def creative_plan(ctx: Context) -> StageResult:
         if not Path(ctx.cfg.dna_store).is_dir():
             raise NeedsInput("DNA_STORE_MISSING", "dna_store is not a folder", "correct dna_store in production.json")
         dna = CreatorProfileView.from_export(DNAStore(ctx.cfg.dna_store).export())
-    packet = ResearchContext.from_packet(ctx.read_json(RESEARCH)) if (ctx.dir / RESEARCH).exists() and ctx.cfg.research_topic else None
+    packet = ResearchContext.from_packet(ctx.read_json(RESEARCH)) if (ctx.dir / RESEARCH).exists() and (ctx.cfg.research_topic or ctx.cfg.research_package) else None
     kw = {"mode": "both", "dna": dna, "research": packet, "brief_id": f"{ctx.dir.name}-brief"}
     try:
         brief = CreativeDirector().plan(_material(ctx), **kw)
