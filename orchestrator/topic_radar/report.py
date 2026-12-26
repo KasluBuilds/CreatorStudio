@@ -13,12 +13,13 @@ from trends import FetchError, Signal
 
 from . import score as scoring
 from .same_story import _COMMON, Story, clean_address, folded_stems, publishers, stories, when, without_publisher
-from .state import as_signal, from_observations, judge, state_of
+from .state import as_signal, from_observations, judge, number, state_of
 
 SCHEMA, CHOICE = "topic_radar.report/1", "topic_radar.choice/1"
 KINDS = ("article", "search_trend", "discussion", "article_views", "paper")
 MAX_TOPICS = 200
 SHOWN = 30
+AUDIENCE_DAYS = 2          # a count of an audience this old still says something about today
 MAX_COPIES_TOLD = 5
 _BAD = ("degraded", "rate_limited", "unavailable")
 _PROGRAMS = {"claude", "chatgpt", "gpt", "codex", "gemini", "copilot", "agent", "assistant", "ai", "bot", "program", "script", "auto", "automatic", "system",
@@ -202,11 +203,30 @@ def make_report(items: Iterable[Mapping], *, observations: Mapping[str, Sequence
             note = f"the outside counters could not be asked: {sanitize_text(exc, ERROR_MAX)}"
         topics[n] = (build(story, more, asked, note), story)
     ranked = sorted((t for t, _ in topics), key=_order)
-    return {"schema": SCHEMA, "made_at": _iso(now), "interests": interests, "rule": scoring.RULE, "topics": ranked[:limit],
+    audience = _audience(ranked, {t["id"]: s for t, s in topics}, region, now)
+    counted = {a["id"] for a in audience}
+    listed = ranked[:limit] + [t for t in ranked[limit:] if t["id"] in counted]        # what people were counted doing is never cut off
+    return {"schema": SCHEMA, "made_at": _iso(now), "interests": interests, "rule": scoring.RULE, "topics": listed, "audience": audience,
             "health": {"sources": health,
-                       "items": {"read": len(usable), "left_out": dict(sorted(left.items())), "topics_found": len(ranked), "topics_not_listed": max(0, len(ranked) - limit)},
+                       "items": {"read": len(usable), "left_out": dict(sorted(left.items())), "topics_found": len(ranked), "topics_not_listed": len(ranked) - len(listed)},
                        "note": "A source that was not reached is missing data. It never means that interest fell." if health else
                        "No runs were given, so nothing is known about outages."}}
+
+
+def _audience(ranked: Sequence[Mapping], stories_of: Mapping[str, Story], region: str, now: dt.datetime) -> list[dict]:
+    """What an audience was counted doing (searching, viewing), for the asked region first, then the counts of the last days, then by the count. The score compares topics by
+    everything that is known and lets an article without any count stand above a search with a small one; this list does not."""
+    out, since = [], (now - dt.timedelta(days=AUDIENCE_DAYS)).date().isoformat()
+    of = lambda d, s: (_text(s.get("day"), 10) or (d.item["published"] or "")[:10])                  # the day that was counted, else the day the list named it  # noqa: E731
+    for t in ranked:
+        rows = [(value, kind, d, s) for d in stories_of[t["id"]].docs for s in d.item.get("signals") or []
+                if (value := number(s.get("value"))) is not None and (kind := scoring._kind(s)) in ("searches", "views")]
+        if not rows:
+            continue
+        value, kind, d, s = max(rows, key=lambda r: (bool(region) and r[2].item["region"].upper() == region.upper(), of(r[2], r[3]) >= since, r[0], r[2].id))
+        out.append({"id": t["id"], "title": t["title"], "asked": d.item["title"], "region": d.item["region"], "count": value, "at_least": bool(s.get("at_least")), "what": kind,
+                    "counted_by": _text(s.get("counted_by"), 80), "day": of(d, s), "recent": of(d, s) >= since, "about": d.item["summary"][:400], "publishers": t["independent_publishers"]})
+    return sorted(out, key=lambda x: (bool(region) and x["region"].upper() != region.upper(), not x["recent"], -x["count"], x["title"], x["id"]))[:MAX_TOPICS]
 
 
 def _why_now(t: Mapping) -> str:
@@ -225,6 +245,12 @@ def to_markdown(report: Mapping, shown: int = SHOWN) -> str:
         out.append(f"{len(h['sources']) - len(bad)} of {len(h['sources'])} without trouble. {e(h['note'], NOTE_MAX)}")
     out += [f"- **{e(k)}: {e(s['state'])}**, failed {s['failed']} of {s['asked']} time(s), last good {e(s['last_good'] or 'never')}" +
             (f". {e(s['reason'], NOTE_MAX)}" if s["reason"] else "") for k, s in bad.items()]
+    if report.get("audience"):
+        out += ["", "## What people searched for or read", "", "Counts of an audience, not of editors. Counts of different countries cannot be compared: a small country has fewer people.", ""]
+        out += [f"- {e(a['asked'])}: {'at least ' if a['at_least'] else ''}{a['count']:,.0f} {a['what']}" + (f" in {e(a['region'])}" if a["region"] else "") +
+                (f", counted by {e(a['counted_by'])}" if a["counted_by"] else "") + f", {e(a['day'] or 'day unknown')}{'' if a['recent'] else ' (older)'}" + (f". Reports: {e(a['about'], 400)}" if a["about"] else "") + f" {md_code(a['id'])}" for a in report["audience"][:shown]]
+        if len(report["audience"]) > shown:
+            out.append(f"- and {len(report['audience']) - shown} more in the JSON file")
     out += ["", "## Topics", ""]
     for n, t in enumerate(report["topics"][:shown], 1):
         known = sum(p["weight"] for p in t["score_parts"] if p["value"] is not None)
