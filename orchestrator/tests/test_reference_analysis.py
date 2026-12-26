@@ -149,6 +149,14 @@ class Records(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.store = rec.Store(Path(tmp.name))
 
+    def test_the_example_is_not_the_extreme_one(self):
+        made = []
+        for k, rate in enumerate((2.0, 7.0, 34.0)):
+            r = rec.add_measurements(src._peertube(video(url=URL.replace("0b2f", f"0b{k}f"))), {**MEASURED, "pace": {**MEASURED["pace"], "cuts_per_minute": rate, "shot_median_s": 60 / rate}}, {"sha256": "0" * 64, "bytes": 1, "height": 360, "from": URL})
+            made.append({**r, "id": f"ref-{k:012x}"})
+        first = next(p for p in rec.guide(made)["principles"] if p["tags"] == ["pacing", "cuts"])["examples"][0]
+        self.assertEqual(first["reference"], "ref-000000000001")
+
     def test_a_record_of_another_shape_is_left_out_and_named(self):
         with tempfile.TemporaryDirectory() as tmp:
             store = rec.Store(Path(tmp))
@@ -160,6 +168,11 @@ class Records(unittest.TestCase):
                     (Path(tmp) / f"ref-{n:012x}.json").write_text(json.dumps({**whole, "id": f"ref-{n:012x}", key: value}), encoding="utf-8")
                     n += 1
                 (Path(tmp) / f"ref-{n:012x}.json").write_text(json.dumps({k: v for k, v in whole.items() if k != key}), encoding="utf-8")
+                n += 1
+            for value in (None, 7, ["x"]):
+                changed = json.loads(json.dumps(whole))
+                changed["principles"][0]["tags"] = ["pacing", value]
+                (Path(tmp) / f"ref-{n:012x}.json").write_text(json.dumps({**changed, "id": f"ref-{n:012x}"}), encoding="utf-8")
                 n += 1
             records, bad = store.all()                                              # no exception
             self.assertGreater(len(bad), n // 2)
