@@ -1,5 +1,58 @@
 # Handoff, mission of 2026-12-25 afternoon
 
+## Session close, 2026-12-26 (read this first)
+
+Checked before the session was cleared. The text below the line "State at 23:15" still holds unless this section says otherwise.
+
+**Start here:** this file is not on `main` yet. It is on branch `task/t-ovn-002-records` (PR #316), worktree `../CreatorStudio-worktrees/t-ovn-002-records`.
+
+### Running work (OBSERVED)
+
+No other Claude session, subagent, scheduled job, governance or Supervisor process was seen. No review is in progress; the cut-off reviews of #312, #313 and #314 left no verdict.
+
+### Open PRs
+
+- #311 to #315: as in the table below. All five and #316 are `CLEAN` with a green check.
+- #316: this handoff and the mission records.
+- #34 `task/t-dna-002-claim` (Creator DNA core): older, has conflicts with `main`.
+- #31 `chatgpt/communication-and-autonomy-rules`: older, behind `main`.
+
+### Unfinished tasks (`ACTIVE_TASKS.json`, status ACTIVE)
+
+T-PRD-004 (#311), T-RDR-001 (#312), T-RPK-001 (#313), T-OPS-001 (#314), T-TSR-001 (merged as #309, not released), T-OVN-002 (#316). T-RSR-005 is registered by #315.
+
+### WIP branches
+
+- On GitHub: `wip/t-rsr-005-numbers`, `wip/pm-integration` (both described below), `wip/t-prd-004-b` (the earlier part 2; #311 is the reviewed version, so do not merge the wip branch over it).
+- Only on this computer: `wip/t-dna-002-impl` (2 commits), `backup/t-ast-001-pre-rebase` (2), `backup/t042-full` (1), `backup/regression-2026-12-25` (6 merge commits of the detached `regression-2026-12-25` worktree; the branch was created at this close).
+
+### Uncommitted and local-only work
+
+Left where it was. No worktree or branch was deleted or changed. A copy is in `../CreatorStudio-worktrees/_preserved-2026-12-26/` (same disk, not on GitHub, because the repository is public and this content was not reviewed for publishing):
+
+- `local-only-commits.bundle`: the local-only branches above (needs a clone of this repository).
+- One folder per dirty worktree with `BASE_HEAD`, `tracked.patch` and `untracked/`:
+  - `dev-supervisor-main-terminal-host`: about 3,400 uncommitted lines (main terminal host, its tests and notes). They differ from the files on `main`; whether anything is still wanted was not checked.
+  - `t-gov-003-final-closeout`: uncommitted edits of four registry files (old closeout).
+  - `review-*` (11 worktrees), `smoke-prod-worker`: untracked review comments and one script, one hook result.
+  - `CreatorStudio` (main folder): `ORBIT_MIGRATION_INVENTORY.md`, untracked.
+- `%TEMP%/pr124` shows 336 deleted files and no other change (probably a temp cleanup). Everything there is committed, so nothing was copied.
+
+### Only on this computer, not copied
+
+- `Research/topics/store/` (505 items, 30 runs) and `Projects/` in the main folder, ignored by Git.
+
+### Not preserved
+
+- The partial work of the cut-off reviewers.
+- The research packages and generated project of the live run: not found under `Research/`. Only the results written below remain.
+
+### Unresolved decisions for Lukas
+
+The four below, plus: gate `G-FIRST-REAL-VIDEO` is `PENDING` (not fired), and #31 and #34 need a decision to finish or close.
+
+---
+
 State at 23:15 (OBSERVED). `main` is `61f6d33`. The mission is **not complete**: the usage limit stopped it from 15:03 to 18:10 and from about 18:49 to 23:10.
 GitHub, `PROJECT_STATUS.json` and `ACTIVE_TASKS.json` win where they disagree with this file.
 
