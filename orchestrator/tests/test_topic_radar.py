@@ -159,6 +159,20 @@ class SameStory(unittest.TestCase):
         t = one([item("Hrvatska turistička zajednica predstavila novu kampanju za zimu"), item("Hrvatska turistička zajednica predstavila novu kampanju za zimu", "Portal B")])
         self.assertTrue(any("called a copy because of the same title" in u for u in t["unknown"]))
 
+    def test_a_single_letter_names_another_thing(self):
+        pairs = [("Doctors warn of rising cases of Hepatitis A in Oslo", "Doctors warn of rising cases of Hepatitis B in Oslo"),
+                 ("Hrvatska u skupini A igra protiv Slovenije u Zagrebu", "Hrvatska u skupini B igra protiv Slovenije u Zagrebu"),
+                 ("Tesla cuts the price of the Model 3 in Germany again", "Tesla cuts the price of the Model Y in Germany again"),
+                 ("New season of Formula 1 opens in Bahrain with record crowd", "New season of Formula E opens in Bahrain with record crowd"),
+                 ("Study links Vitamin D to better sleep in older adults", "Study links Vitamin B to better sleep in older adults")]
+        for a, b in pairs:
+            for sa, sb in (("", ""), ("The first group was asked in spring.", "Nobody expected so many visitors there.")):
+                with self.subTest(a, summary=bool(sa)):
+                    self.apart(item(a, summary=sa), item(b, "Portal B", summary=sb))
+            self.together(item(a), item(a, "Portal B"))
+        self.together(item("SABOR I VLADA DANAS O PRORAČUNU ZA IDUĆU GODINU"), item("Sabor i Vlada danas o proračunu za iduću godinu", "Portal B"))
+        self.assertEqual([s.copy_of for s in stories([item("Sabor izglasao novi zakon o radu"), item("Sabor nije izglasao novi zakon o radu", "Portal B")])], [{}, {}])
+
     def test_thousands_of_one_title(self):
         base = dt.datetime(2026, 12, 23, tzinfo=dt.timezone.utc)
         for title in ("Dnevni pregled najvažnijih događaja iz svijeta", "Dnevni pregled najvažnijih događaja iz svijeta broj{} {}"):
@@ -228,7 +242,32 @@ class State(unittest.TestCase):
         t = self.state([100, 105, 95, 100] * 7 + [500, 1200, 480, 510, 520, 490, 500])
         self.assertEqual(t["state"], "emerging", "a new level with one high day is still a new level")
 
+    def test_back_near_the_usual_day_is_measured_by_the_usual_day(self):
+        for usual, week in ((200, [100000, 30000, 10000, 6000, 4000, 3500, 3000]), (100, [5000, 4250, 3600, 3070, 2600, 2200, 1880]), (100, [5000, 4750, 4500, 4300, 4100, 3900, 3700])):
+            t = self.state([usual] * 28 + week)
+            with self.subTest(week):
+                self.assertEqual((t["state"], part(t, "growth")["value"]), ("not_enough_history", None))
+                self.assertIn("falling since", t["state_reason"])
+                self.assertIn(f"{week[-3]}, {week[-2]}, {week[-1]} on the last three days, {usual} on a usual day", t["state_reason"])
+        self.assertEqual(self.state([100] * 28 + [5000] + [1000] * 6)["state"], "emerging", "ten times the usual day, and staying there")
+        self.assertEqual(self.state([100] * 28 + [5000, 900, 300, 160, 140, 130, 150])["state"], "temporary_spike")
+
+    def test_what_comes_back_every_week_is_no_spike(self):
+        for shift in range(7):
+            days = [500 if (k + shift) % 7 == 0 else 100 for k in range(42)]
+            with self.subTest(shift):
+                self.assertEqual(self.state(days)["state"], "evergreen")
+
+    def test_a_spike_beside_a_fall_names_both(self):
+        i, k = item("Bukovača", **self.wiki), signal("falling", "wikipedia-hr", -0.4)
+        t = one([i], observations={i["id"]: history([100] * 32 + [5000, 100, 100, 100])}, signals={i["id"]: [k]})
+        self.assertEqual(t["state"], "temporary_spike")
+        self.assertIn("falling in wikipedia-hr", t["state_reason"])
+
     def test_a_jump_of_two_days_is_not_steady(self):
+        self.assertEqual(self.state([100] * 33 + [270, 280])["state"], "not_enough_history")
+        self.assertEqual(self.state([100] * 33 + [130, 280])["state"], "evergreen", "one day is no jump")
+        self.assertIn("a jump", self.state([100] * 30 + [4000, 5000])["state_reason"])
         for end in ([4000, 5000], [100, 5000]):
             t = self.state([100] * 33 + end)
             self.assertEqual((t["state"], part(t, "growth")["value"]), ("not_enough_history", None))

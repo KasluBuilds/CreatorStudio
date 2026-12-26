@@ -15,7 +15,7 @@ from itertools import combinations
 from typing import Iterable, Mapping, Sequence
 from urllib.parse import parse_qsl, unquote, urlencode, urlsplit
 
-from source_reading.statements import stems
+from source_reading.statements import _NEGATION, stems
 
 CLOSE = dt.timedelta(days=3)            # PROPOSED, like every number here: two reports of one event are published this close together
 FOLLOW_UP = dt.timedelta(days=1)
@@ -39,6 +39,7 @@ _ORDINAL = re.compile(r"(?<![\w.,])(\d{1,3})(?:\.|st|nd|rd|th)\s+([^\W\d_]{3,})"
 _NUMBERED = re.compile(r"(?<!\w)([A-Z][a-z]{2,}|[a-z]+[A-Z][A-Za-z]*|kolo|epizoda|sezona|round|episode|season|part|day|week|version)"
                        r"\s+(\d{1,3}(?:[.,]\d+)*)(?![\w%]|\.\d)")
 _MAGNITUDE = re.compile(r"(?<!\w)(?:magnitud\w*|jačin\w*|jakosti)\s+(?:of\s+|od\s+)?(\d+(?:[.,]\d+)?)|(\d+(?:[.,]\d+)?)[- ]magnitude", re.I)
+_LETTER = re.compile(r"(?<![\w'’])([^\W\d_]{2,})\s+([A-Z]|\d{1,2})(?![\w'’])(?![.,:]\d)")              # "hepatitis B", "Formula E", "Model 3"
 _AGE = re.compile(r"(?<![\w.,])(\d{1,3})(?:-year-old|[- ]godišnj\w*)", re.I)
 # Words of any news text. They never help to join two stories.
 _COMMON_TEXT = """objavio objavila objavljeno rekao rekla kaže kazao izjavio najavio nakon prije danas jučer sutra tijekom godine godina godinu dana dan
@@ -114,6 +115,7 @@ class Doc:
     summary: set[str] = field(default_factory=set)
     order: tuple[str, ...] = ()                           # the words of the title as they follow each other
     figures: set[str] = field(default_factory=set)        # everything with a digit in the title, years too: "4.2", "s26", "2026"
+    letters: dict[str, set[str]] = field(default_factory=dict)            # "hepatitis" -> {"B"}: single signs that name another thing
     plain: str = ""                                       # the whole title in small letters, without signs
 
     @property
@@ -175,10 +177,13 @@ def read(item: Mapping) -> Doc:
             numbered["magnitude"].add((m[1] or m[2]).replace(",", "."))
         for m in _AGE.finditer(text):
             numbered["age"].add(m[1])
+    letters = defaultdict(set)
+    for m in [] if title.isupper() else _LETTER.finditer(title):
+        letters[_stem(m[1]) or _fold(m[1]).lower()].add(m[2])
     lower = [_fold(m.group()).lower().replace(",", ".") for m in _TOKEN.finditer(title)]
     return Doc(item, clean_address(item.get("url") or ""), when(item.get("published")), found["title"], found["title"] | found["summary"], names,
                numbers, next_to, in_title or places, dict(numbered), found["summary"], order,
-               {t for t in lower if any(c.isdigit() for c in t)}, " ".join(lower))
+               {t for t in lower if any(c.isdigit() for c in t)}, dict(letters), " ".join(lower))
 
 
 def _share(a: set, b: set) -> float:
@@ -196,6 +201,9 @@ def apart(a: Doc, b: Doc) -> str:
     for word in sorted(a.numbered.keys() & b.numbered.keys()):
         if not a.numbered[word] & b.numbered[word]:
             return f"another number of the same thing ({word})"
+    for word in sorted(a.letters.keys() & b.letters.keys()):
+        if not a.letters[word] & b.letters[word]:
+            return f"another letter or number after the same word ({word})"
     return ""
 
 
@@ -223,8 +231,8 @@ def why_copy(a: Doc, b: Doc) -> str:
         return ""                                          # the horoscope of today and of yesterday
     if a.plain == b.plain and len(a.title) >= 4 and ((a.at and b.at) or (len(a.title) >= 6 and (not a.summary or not b.summary or alike > 0.5))):
         return "the same title"
-    if is_pattern(a, b):
-        return ""
+    if is_pattern(a, b) or bool(_NEGATION.search(a.item["title"])) != bool(_NEGATION.search(b.item["title"])):
+        return ""                                          # "izglasao" and "nije izglasao" are not one text
     one_in_other = a.title <= b.title or b.title <= a.title
     if min(len(a.title), len(b.title)) >= 5 and _share(a.title, b.title) >= COPY_TITLE and one_in_other and (not a.summary or not b.summary or alike > 0.5):
         return "nearly the same title" + (" and summary" if a.summary and b.summary else "")

@@ -20,6 +20,8 @@ BREAKING_HOURS, BREAKING_PUBLISHERS = 24, 3               # PROPOSED
 LONG_DAYS = 14                                            # PROPOSED: coverage over so many days is more than one news event
 PEAK = 3.0                                                # PROPOSED: a day with so many times the median day is a peak
 PEAK_DAYS = 14                                            # PROPOSED: a peak longer ago is history and no current spike
+NEAR = 1.5                                                # PROPOSED: at most so many times the usual day is "back near the usual day"
+STILL_FALLING = 0.8                                       # PROPOSED: when the median of three days is below this part of the three before, it still falls
 _FIELDS = {f.name for f in fields(Signal)}
 
 
@@ -75,19 +77,26 @@ def _course(s: Signal, today: dt.date) -> tuple[str, str]:
         return "", ""
     rate = [p.count / (p.out_of if whole else 1) for p in points]
     usual = median(rate[:-RECENT_DAYS]) or median(rate)
-    limit = PEAK * max(usual, 0 if whole else 1)
+    level = max(usual, 0 if whole else 1)
+    limit = PEAK * level
     top = max(range(len(rate)), key=lambda k: (rate[k], k))
-    last, week = rate[-3:], rate[-RECENT_DAYS:]
-    where = f"{s.source} ({s.subject})"
-    if rate[top] >= limit and rate[top] > 0:
-        said = f"{points[top].count} on {points[top].day}"
-        age = (today - dt.date.fromisoformat(points[top].day)).days
-        if max(last) < min(rate[top] / 2, usual + (rate[top] - usual) / 4) and sum(r >= limit for r in rate) <= RECENT_DAYS:
-            return ("spike", f"{where}: {said}, and the last three days are back near the usual day") if age <= PEAK_DAYS else ("", "")
-        if median(last) < median(week[:-3]) / 2:
-            return "fading", f"{where}: {said}, falling since, and not back at the usual day yet; how it settles is not known"
-        if s.state == STEADY and max(last) >= limit:
-            return "jump", f"{where}: a jump in the last days ({said}); too short to call it a trend, and not steady either"
+    last, before = rate[-3:], rate[-6:-3]
+    where, said = f"{s.source} ({s.subject})", f"{points[top].count} on {points[top].day}"
+    now = f"{', '.join(str(p.count) for p in points[-3:])} on the last three days" + ("" if whole else f", {usual:g} on a usual day")
+    high = [k for k, r in enumerate(rate) if r >= limit]
+    if high:
+        since = rate[top:]
+        falling = len(since) >= 4 and (median(last) < STILL_FALLING * median(before) or all(x > y for x, y in zip(since, since[1:])))
+        again = any(j - i > 3 for i, j in zip(high, high[1:]))              # high days with quiet ones between them: it comes back, like a weekly programme
+        if median(last) <= NEAR * level and max(last) < 2 * level:
+            old = (today - dt.date.fromisoformat(points[top].day)).days > PEAK_DAYS
+            return ("", "") if old or again or len(high) > RECENT_DAYS else ("spike", f"{where}: {said}, and now back near the usual day ({now})")
+        if falling:
+            return "fading", f"{where}: {said}, falling since, and not back at the usual day yet ({now}); how it settles is not known"
+        if s.state == STEADY and max(last) >= limit and not again:
+            return "jump", f"{where}: a jump in the last days ({now}); too short to call it a trend, and not steady either"
+    elif s.state == STEADY and min(rate[-2:]) >= 2 * max(usual, 0 if whole else 5):
+        return "jump", f"{where}: the last two days are at twice the usual day or more ({now}); too short to call it a trend, and not steady either"
     return "", ""
 
 
@@ -128,7 +137,7 @@ def state_of(docs: Sequence[Doc], copy_of: Mapping[str, str], signals: Sequence[
         return EMERGING, f"rising in {names(up)}, the last {RECENT_DAYS} days against the {BEFORE_DAYS} before" + \
             (f"; steady in {names(level)}" if level else "") + "".join(f"; {x}" for x in unsettled), 0
     if spikes:
-        return SPIKE, "; ".join(spikes + unsettled), 0
+        return SPIKE, "; ".join(spikes + unsettled) + (f"; falling in {names(down)}" if down else ""), 0
     if down and not unsettled:
         return ESTABLISHED, f"it was counted over {WANTED_DAYS} days and is falling in {names(down)}" + (f"; steady in {names(level)}" if level else ""), 0
     if level and not unsettled:
@@ -138,7 +147,7 @@ def state_of(docs: Sequence[Doc], copy_of: Mapping[str, str], signals: Sequence[
         return EVERGREEN, f"steady in {names(level)} without depending on a news event of these days ({covered})", 0
     have = max((sum((now.date() - dt.date.fromisoformat(p.day)).days < WANTED_DAYS + 5 for p in s.series) for s in signals), default=0)
     missing = max(WANTED_DAYS - have, 0)
-    need = (f"no direction: {have} day(s) with numbers of the {WANTED_DAYS} that are compared, {missing} missing" if missing else
+    need = (f"no direction: {have} day(s) with numbers of the {WANTED_DAYS} that are compared, {missing} missing" + "".join(f"; {x}" for x in unsettled) if missing else
             "no direction: " + "; ".join(sorted({s.reason for s in signals if s.state == TOO_LITTLE and s.reason})))
     timed = sorted(d.at for d in reports if d.at and len(str(d.item.get("published"))) > 10 and d.at <= now)
     all_dated = all(d.at for d in reports)
