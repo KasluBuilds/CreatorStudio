@@ -529,6 +529,15 @@ def _library_offers(ctx: Context) -> list[dict]:
     return [offer for *_, offer in sorted(out, key=lambda o: o[:2])[:MAX_OFFERS]]
 
 
+def _one_file(folder: str, asset_id: str):
+    from assets.library import AssetLibrary
+
+    class OneFile(AssetLibrary):
+        def all(self):
+            return [r for r in super().all() if r.asset_id == asset_id]
+    return OneFile(folder)
+
+
 def asset_acquisition(ctx: Context) -> StageResult:
     from asset_sources import resolve_needs
     from asset_sources.manifest import build_manifest
@@ -545,11 +554,17 @@ def asset_acquisition(ctx: Context) -> StageResult:
           "frame_rate": (tl["frame_rate"]["num"], tl["frame_rate"]["den"])}
 
     def resolve():
-        """The offers are looked up in the library alone and after the needs: nothing about them may leave this computer."""
+        """The offers come after the needs. Each is looked up in the library alone, where only its own file is shown: nothing about it
+        may leave this computer, and another file with the same words may not take its place."""
         first = resolve_needs(needs, providers=providers, attestations=c.asset_attestations, allow_external=c.external_assets, **kw)
-        used = {f"library-{a['asset_id']}" for a in first.manifest["assets"]}
-        more = [o for o in offers if o["need_id"] not in used]
-        return (first, resolve_needs(more, **kw)) if more else (first,)
+        parts, used = [first], {a["asset_id"] for a in first.manifest["assets"]}
+        for o in offers:
+            asset_id = o["need_id"].removeprefix("library-")
+            if asset_id not in used:
+                got = resolve_needs([o], **kw | {"library": _one_file(c.asset_library, asset_id)})
+                if [a["asset_id"] for a in got.manifest["assets"]] == [asset_id]:
+                    parts.append(got)
+        return parts
     parts = ctx.op("resolve-needs", f"find or make {len(needs)} asset(s)", resolve)
     outcomes, assets, had = [o for p in parts for o in p.to_dict()["outcomes"]], [], set()
     for a in (a for p in parts for a in p.manifest["assets"]):

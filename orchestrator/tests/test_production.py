@@ -4,6 +4,7 @@ import dataclasses
 import io
 import json
 import subprocess
+import shutil
 import sys
 import tempfile
 import unittest
@@ -615,7 +616,8 @@ class NewInputTests(RunnerCase):
         lib = AssetLibrary(self.root / "library")
         for name, tags in files.items():
             src = self.root / f"{name}.png"
-            src.write_bytes(name.encode())
+            if not src.exists():
+                src.write_bytes(name.encode())
             lib.add(AssetRecord(name, "A picture", Category.IMAGE, MediaType.IMAGE, tags=tags, source="site", creator="Bo", rights_basis=RightsBasis.CREATIVE_COMMONS, license_name="CC-BY-4.0",
                                 watermark_status=Watermark.CLEAR, attribution_text=f"{name} by Bo", evidence=[Evidence("license_page", "text", strength="document")]), src)
             if name != "waiting":
@@ -631,11 +633,26 @@ class NewInputTests(RunnerCase):
             self.assertEqual(stages._library_offers(self.ctx("asset_acquisition")), [])
             self.assertEqual(stages._library_offers(self.ctx("asset_acquisition", asset_library=str(self.root))), [])
 
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "needs ffmpeg")
+    def test_files_with_the_same_words_do_not_replace_each_other(self):
+        import subprocess
+        for n in ("a", "b", "c"):
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"color={ {'a': 'red', 'b': 'blue', 'c': 'green'}[n] }:s=64x36", "-frames:v", "1", str(self.root / f"sun-{n}.png")], check=True, timeout=60)
+        folder = self.library(**{f"sun-{n}": ["zalazak sunca", "nebo"] for n in "abc"})
+        ctx = self.ctx("asset_acquisition", asset_library=folder)
+        ctx.op = lambda name, what, fn: fn()
+        ctx.write_json(stages.NEEDS, [{"need_id": "n1", "kind": "b_roll", "description": "", "keywords": ["zalazak"], "duration_frames": 1}])
+        ctx.write_json(stages.DRAFT, {"timeline": {"width": 1920, "height": 1080, "frame_rate": {"num": 25, "den": 1}}})
+        with mock.patch("production.stages.M.segments", return_value=[{"text": "Zalazak sunca i nebo."}]):
+            result = stages.asset_acquisition(ctx)
+        self.assertEqual({a["asset_id"] for a in ctx.read_json(stages.MANIFEST)["assets"]}, {"sun-a", "sun-b", "sun-c"})
+        self.assertIn("1 of 1 asset needs met; 2 more", result.summary)
+
     def test_an_offer_never_asks_an_outside_source(self):
         asked = []
 
         def resolve(needs, **kw):
-            asked.append(([n["need_id"] for n in needs], kw.get("providers", ()), kw.get("allow_external", False)))
+            asked.append(([n["need_id"] for n in needs], [r.asset_id for r in kw["library"].all()] if not isinstance(kw["library"], str) else "all", kw.get("providers", ()), kw.get("allow_external", False)))
             ids = {"n1": "phrase", "library-two": "two"}
             return mock.Mock(manifest={"assets": [{"asset_id": ids[n["need_id"]], "attribution": n["need_id"]} for n in needs]}, to_dict=lambda: {"outcomes": [{"need_id": n["need_id"], "status": "satisfied"} for n in needs]})
         ctx = self.ctx("asset_acquisition", Services(asset_providers=("outside",)), asset_library=self.library(phrase=["zalazak sunca"], two=["stablo", "nebo"]), external_assets=True)
@@ -644,7 +661,7 @@ class NewInputTests(RunnerCase):
         ctx.write_json(stages.DRAFT, {"timeline": {"width": 1920, "height": 1080, "frame_rate": {"num": 25, "den": 1}}})
         with mock.patch("production.stages.M.segments", return_value=[{"text": "Zalazak sunca, stablo i nebo."}]), mock.patch("asset_sources.resolve_needs", side_effect=resolve):
             result = stages.asset_acquisition(ctx)
-        self.assertEqual(asked, [(["n1"], ("outside",), True), (["library-two"], (), False)])        # "phrase" already serves n1
+        self.assertEqual(asked, [(["n1"], "all", ("outside",), True), (["library-two"], ["two"], (), False)])        # "phrase" already serves n1
         self.assertIn("1 of 1 asset needs met; 1 more", result.summary)
         self.assertEqual([a["asset_id"] for a in ctx.read_json(stages.MANIFEST)["assets"]], ["phrase", "two"])
 
