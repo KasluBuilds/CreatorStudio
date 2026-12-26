@@ -50,3 +50,7 @@ At most three builders at once, each in its own worktree and paths. A review by 
 - 18:17 Part 2 of T-PRD-004 is on `task/t-prd-004-integration` without the files of `jobs/`, which come only from #306.
 - 18:20 `topic_sources` is built (#309). One live run: 13 of 14 sources answered with 505 items; NASA's answer was refused by the parser.
 - 18:22 #308 (tasks) merged. The owners of the three new packages follow with this record.
+- 18:30 #310 (owners, this record) merged. 18:36 #306 (dashboard, save-safety fix) merged after an approving review. 18:43 #309 (`topic_sources`) merged after a second review.
+- 18:36 First real topic through the whole chain. It showed that "How large is ..." got no quote with a number; fixed on `wip/t-rsr-005-numbers`, not merged.
+- About 18:49 The account's usage limit stopped all sessions until 23:10, past the end of the mission at 21:00. The checkpoints of 19:15 to 21:00 did not run.
+- 23:11 Nothing new started and nothing merged after the end. Work saved on pushed branches; see HANDOFF.md.

@@ -42,6 +42,7 @@ class ProductionConfig:
     research_forms: tuple[str, ...] = ()        # other wordings to search as they are, e.g. the English or scientific name
     research_also: tuple[str, ...] = ()         # "news" (GDELT), "community" (Hacker News, leads only)
     research_search: str | None = None          # https address of your own SearXNG web search
+    research_package: str | None = None         # folder of a finished research_package; its research is taken over, nothing is searched again
     outline: str | None = None                  # outline.json written before filming; compared with what was said
     preferences: str | None = None              # creator_preferences store: settings learned from earlier feedback (read only)
     dna_store: str | None = None                # Creator DNA store directory (read only)
