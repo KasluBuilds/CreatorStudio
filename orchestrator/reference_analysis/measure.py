@@ -19,6 +19,9 @@ from media_analysis.proxies import find_ffmpeg
 
 W, H, FPS = 160, 90, 4
 CUT, WEAK = 0.30, 0.08          # ffmpeg scene score: a cut; the least that is looked at for a change of frame size
+MAX_S = 20 * 60                 # longer videos are refused: everything is held in memory (about 0.5 GB at this length)
+MAX_PIXELS = 8192 * 4608
+TIMEOUT_S = 300                 # for one run of ffmpeg over the file
 STEP_S = 0.05                   # length of one sound window
 
 
@@ -35,10 +38,16 @@ def _np():
 
 
 def _run(args: list[str]) -> subprocess.CompletedProcess:
+    """ffmpeg over an untrusted file: what a file says about its length is not believed, so time, output and picture size are
+    limited here (`-t` before the output counts what is written, also when pictures are repeated to fill a gap)."""
     exe = find_ffmpeg()
     if not exe:
         raise MeasureError("ffmpeg is not available: nothing is measured")
-    p = subprocess.run([exe, "-hide_banner", "-nostdin", *args], capture_output=True)
+    args = [x for i, a in enumerate(args) for x in (("-max_pixels", str(MAX_PIXELS), a) if a == "-i" else (a,))]
+    try:
+        p = subprocess.run([exe, "-hide_banner", "-nostdin", *args[:-1], "-t", str(MAX_S), args[-1]], capture_output=True, timeout=TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        raise MeasureError(f"ffmpeg needed more than {TIMEOUT_S} s: the file is not measured") from None
     if p.returncode:
         raise MeasureError("ffmpeg: " + p.stderr.decode("utf-8", "replace").strip()[-300:])
     return p
@@ -48,14 +57,17 @@ def probe(path: Path) -> dict:
     exe = shutil.which("ffprobe")
     if not exe:
         raise MeasureError("ffprobe is not available")
-    p = subprocess.run([exe, "-v", "error", "-show_entries", "format=duration:stream=codec_type,width,height,avg_frame_rate", "-of", "json", str(path)], capture_output=True)
     try:
+        p = subprocess.run([exe, "-v", "error", "-show_entries", "format=duration:stream=codec_type,width,height,avg_frame_rate", "-of", "json", str(path)], capture_output=True, timeout=60)
         d = json.loads(p.stdout)
         v = next(s for s in d["streams"] if s["codec_type"] == "video")
         a, b = (int(x) for x in v["avg_frame_rate"].split("/"))
-        return {"duration_s": round(float(d["format"]["duration"]), 3), "width": v["width"], "height": v["height"], "fps": round(a / b, 3) if b else None,
+        length = float(d["format"]["duration"])
+        if not 0 < length <= MAX_S:
+            raise MeasureError(f"only videos of up to {MAX_S // 60} minutes are measured")
+        return {"duration_s": round(length, 3), "width": v["width"], "height": v["height"], "fps": round(a / b, 3) if b else None,
                 "sound": any(s["codec_type"] == "audio" for s in d["streams"])}
-    except (ValueError, KeyError, StopIteration):
+    except (ValueError, KeyError, TypeError, StopIteration, ZeroDivisionError, subprocess.TimeoutExpired):
         raise MeasureError("not a video file that can be read") from None
 
 
@@ -181,7 +193,7 @@ def loudness(path: Path) -> dict:
     return {"integrated_lufs": val("I"), "range_lu": val("LRA"), "true_peak_dbfs": val("Peak")}
 
 
-def sound(path: Path, cuts: list[dict]) -> dict:
+def sound(path: Path, cuts: list[dict]) -> dict | None:
     np = _np()
     rate = 16000
     x = np.frombuffer(_run(["-i", str(path), "-vn", "-ac", "1", "-ar", str(rate), "-f", "s16le", "-"]).stdout, np.int16).astype(np.float32) / 32768
@@ -191,6 +203,8 @@ def sound(path: Path, cuts: list[dict]) -> dict:
         raise MeasureError("too little sound to measure")
     db = 20 * np.log10(np.maximum(np.sqrt((x[: n * w].reshape(n, w) ** 2).mean(1)), 1e-5))
     loud, floor = float(np.percentile(db, 90)), float(np.percentile(db, 5))
+    if loud < -60:
+        return None                                                       # a silent sound track
     quiet, gaps, start = db < loud - 25, [], None
     for i, q in enumerate([*quiet, False]):
         if q and start is None:
@@ -235,8 +249,9 @@ def measure(path: Path) -> dict:
             raise MeasureError("too short to measure")
         grey = (rgb.astype(np.uint16) @ np.array([54, 183, 19], np.uint16) >> 8).astype(np.float32)
         d = cuts_and_moves(changes.result(), grey, info["duration_s"])
+        heard = sound(path, d["cuts"]) if info["sound"] else None
         return {"file": info, "pace": pace(d["cuts"], info["duration_s"]), "cut_list": d["cuts"], "zooms": d["zooms"], "still_share": d["still_share"],
-                "look": look(rgb), "loudness": loud.result() if loud else None, "sound": sound(path, d["cuts"]) if info["sound"] else None}
+                "look": look(rgb), "loudness": loud.result() if heard else None, "sound": heard}
 
 
 def contact_sheet(path: Path, out: Path, *, every_s: float, start_s: float = 0.0, columns: int = 6, rows: int = 6) -> Path:

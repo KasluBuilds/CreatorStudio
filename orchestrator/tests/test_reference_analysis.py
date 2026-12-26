@@ -76,13 +76,26 @@ class Sources(unittest.TestCase):
         self.assertEqual((f["height"], rec.check(r)), (360, []))
 
     def test_no_file_without_a_licence_or_against_the_creators_wish(self):
-        for over in ({"licence": {"id": None, "label": "Unknown"}}, {"licence": {"id": 4, "label": "Attribution - Non Commercial"}}, {"licence": {}}, {"downloadEnabled": False}, {"downloadEnabled": None}, {"files": []}):
+        for over in ({"licence": {"id": None, "label": "Unknown"}}, {"licence": {"id": 4, "label": "Attribution - Non Commercial"}}, {"licence": {}}, {"licence": {"id": 1, "label": "Attribution - Non Commercial"}}, {"licence": {"id": [1], "label": "Attribution"}}, {"downloadEnabled": False}, {"downloadEnabled": None}, {"files": []}):
             with self.subTest(over):
                 r, f = src.peertube_video(FakeWeb({API: video(**over)}), URL)
                 self.assertIsNone(f)
                 self.assertIn("Not measured", r["limits"][0])
         with self.assertRaises(src.SourceError):
             src.download(FakeWeb({}), src._peertube(video(licence={})), {"urls": ["https://tube.example.org/x"], "size": 1, "height": 1}, Path("nowhere"))
+
+    def test_answers_in_another_form_are_an_error_not_a_crash(self):
+        for body in ([], "x", {"url": URL}, video(channel="x", account=3, licence=[1], publishedAt=5, files={"a": 1}, streamingPlaylists=[1, {"files": 3}]), video(url=None),
+                     video(files=[{**video()["files"][1], "resolution": 360}, {**video()["files"][1], "fileDownloadUrl": "https://[bad"}])):
+            try:
+                self.assertIsNone(src.peertube_video(FakeWeb({API: body}), URL)[1])
+            except src.SourceError:
+                pass
+
+        class Any(FakeWeb):
+            def page(self, url, *, types=None):
+                return Page(url, url, "application/json", "utf-8", json.dumps({"data": [video(url="https://[x"), 5, video(name="ok\x1b[2J")]}).encode())
+        self.assertEqual([r["title"] for r in src.search_peertube(Any({}), "x")], ["ok [2J"])
 
     def test_missing_numbers_stay_missing(self):
         r = src._peertube(video(views=None, likes=True, duration="90"))
@@ -172,14 +185,30 @@ class Records(unittest.TestCase):
 
     def test_observations_and_assets_need_time_viewer_and_known_topics(self):
         r = reference()
-        for bad in (dict(topic="nonsense"), dict(at_s=[]), dict(at_s=[500]), dict(by=" "), dict(text="")):
+        for bad in (dict(topic="nonsense"), dict(at_s=[]), dict(at_s=[500]), dict(at_s=[float("nan")]), dict(by=" "), dict(text="")):
             with self.assertRaises(rec.RecordError):
                 rec.observe(r, **{**dict(section="visuals", topic="captions", at_s=[1], text="x", by="v"), **bad})
-        for bad in (dict(kind="film"), dict(words=[]), dict(by=""), dict(known_as="Song X")):
+        for bad in (dict(kind="film"), dict(words=[]), dict(at_s=500), dict(by=""), dict(known_as="Song X")):
             with self.assertRaises(rec.RecordError):
                 rec.identify_asset(r, **{**dict(kind="music", what="calm piano", at_s=1, words=["piano"], by="v"), **bad})
         rec.identify_asset(r, kind="music", what="calm piano", at_s=1, words=["piano"], by="v", known_as="Song X", known_basis="named in the credits")
         self.assertIs(r["identified_assets"][0]["reusable_from_reference"], False)
+
+    def test_reading_a_reference_again_loses_nothing(self):
+        first = reference()
+        rec.observe(first, section="visuals", topic="captions", at_s=[1], text="bar", by="viewer")
+        rec.identify_asset(first, kind="sfx", what="whoosh", at_s=2, words=["whoosh"], by="viewer")
+        first["topic"] = {"topic": "x"}
+        self.store.add(first)
+        again = src._peertube(video(views=1500, licence={"id": None, "label": "Unknown"}))
+        again.update(retrieved="2030-01-01T00:00:00+00:00", limits=["Not measured: the licence changed."])
+        for p in again["popularity"]:
+            p["retrieved"] = again["retrieved"]
+        got = self.store.load(self.store.add(again)["id"])
+        self.assertEqual((len(got["observations"]), len(got["identified_assets"]), got["topic"]), (1, 1, {"topic": "x"}))
+        self.assertEqual([p["value"] for p in got["popularity"] if p["metric"] == "views"], [1200, 1500])
+        self.assertEqual((got["findings"], got["licence"]["id"]), (first["findings"], "CC-BY"))
+        self.assertIn("under the licence stated then", got["limits"][-1])
 
     def test_store_keeps_good_records_and_names_damaged_ones(self):
         r = reference()
@@ -243,6 +272,25 @@ class Measuring(unittest.TestCase):
         self.assertAlmostEqual(s["pause_median_s"], 1.0, delta=0.1)
         self.assertAlmostEqual(s["quiet_share"], 0.24, delta=0.04)
         self.assertLess(self.got["loudness"]["integrated_lufs"], -5)
+
+    def test_a_file_that_would_grow_without_limit_is_refused(self):
+        two = self.d / "two.mp4"
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=s=64x36:r=1:d=2", "-vf", "setpts=N*3600/TB", "-fps_mode", "passthrough", str(two)], check=True)
+        with self.assertRaisesRegex(m.MeasureError, "minutes"):
+            m.measure(two)
+        self.assertLessEqual(len(m.frames(two)), m.MAX_S * m.FPS + 1)      # also when the length in the file is a lie
+        old, m.TIMEOUT_S = m.TIMEOUT_S, 0.001
+        try:
+            with self.assertRaisesRegex(m.MeasureError, "needed more"):
+                m.scene_changes(self.d / "v.mp4")
+        finally:
+            m.TIMEOUT_S = old
+
+    def test_a_silent_sound_track_gives_no_advice_about_sound(self):
+        quiet = self.d / "quiet.mp4"
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(self.d / "v.mp4"), "-t", "6", "-af", "volume=0", str(quiet)], check=True)
+        got = m.measure(quiet)
+        self.assertEqual((got["sound"], got["loudness"]), (None, None))
 
     def test_not_a_video(self):
         bad = self.d / "bad.mp4"

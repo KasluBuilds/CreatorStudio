@@ -65,7 +65,7 @@ def observe(r: dict, *, section: str, topic: str, at_s, text: str, by: str, prin
     if section not in SECTIONS or topic not in LOOK_FOR[section]:
         raise RecordError(f"topic must be one of {', '.join(LOOK_FOR.get(section, SECTIONS))}")
     times = [float(t) for t in at_s]
-    if not times or any(t < 0 or (r["duration_s"] and t > r["duration_s"] + 1) for t in times):
+    if not times or any(not 0 <= t < float("inf") or (r["duration_s"] and t > r["duration_s"] + 1) for t in times):
         raise RecordError("an observation needs at least one time inside the video")
     if not text.strip() or not by.strip():
         raise RecordError("an observation needs a text and a viewer")
@@ -80,10 +80,22 @@ def identify_asset(r: dict, *, kind: str, what: str, at_s: float, words: list[st
         raise RecordError(f"kind must be one of {', '.join(ASSET_KINDS)}")
     if not what.strip() or not words or not by.strip():
         raise RecordError("an asset needs a description, words to search for and a viewer")
+    if not 0 <= float(at_s) < float("inf") or (r["duration_s"] and at_s > r["duration_s"] + 1):
+        raise RecordError("the time is not inside the video")
     if known_as and not known_basis:
         raise RecordError("say how the exact work is known")
     r["identified_assets"].append({"id": f"asset-{len(r['identified_assets']) + 1}", "kind": kind, "what": " ".join(what.split())[:300], "at_s": float(at_s), "words": [w.strip()[:60] for w in words if w.strip()],
                                    "known_as": known_as, "known_basis": known_basis, "by": by.strip()[:80], "reusable_from_reference": False})
+    return r
+
+
+def renew(old: dict, new: dict) -> dict:
+    """A reference that is read again: the new facts, and everything that people or an earlier measurement added. Nothing is lost."""
+    r = {**new, "observations": old["observations"] + new["observations"], "identified_assets": old["identified_assets"] + new["identified_assets"], "topic": {**old["topic"], **new["topic"]}}
+    r["popularity"] = old["popularity"] + [p for p in new["popularity"] if p not in old["popularity"]]      # each with its date
+    if old["measured"] and not new["measured"]:
+        r.update({k: old[k] for k in ("measured", "findings", "licence", "duration_s")})
+        r["limits"] = [*new["limits"], f"The measurements are from {old['retrieved'][:10]}, under the licence stated then."]
     return r
 
 
@@ -158,7 +170,7 @@ def check(r) -> list[str]:
         bad.append("a statement of the wrong kind")
     if any(a.get("reusable_from_reference") is not False or a.get("kind") not in ASSET_KINDS for a in r.get("identified_assets", [])):
         bad.append("an identified asset may never be taken from the reference")
-    if "trending" in json.dumps(r.get("topic", {})).lower() and not any("chart" in p["metric"] for p in r.get("popularity", [])):
+    if "trending" in json.dumps([r.get("topic", {}), [o.get("note", "") for o in r.get("observations", [])]]).lower() and not any("chart" in p["metric"] for p in r.get("popularity", [])):
         bad.append("called trending without a chart that says so")
     return bad
 
@@ -168,6 +180,13 @@ class Store:
 
     def __init__(self, folder: Path) -> None:
         self.folder = Path(folder)
+
+    def add(self, r: dict) -> dict:
+        """Save a reference that was just read from its source; an earlier record of it is renewed, not replaced."""
+        if (self.folder / f"{r['id']}.json").exists():
+            r = renew(self.load(r["id"]), r)
+        self.save(r)
+        return r
 
     def save(self, r: dict) -> Path:
         if problems := check(r):

@@ -37,12 +37,12 @@ def _add(a, store: rec.Store) -> int:
         try:
             rec.add_measurements(r, m.measure(Path(got["path"])), got)
             if a.sheet:
-                m.contact_sheet(Path(got["path"]), store.folder / "sheets" / f"{r['id']}.png", every_s=max(1.0, r["duration_s"] / 36))
+                sheet = m.contact_sheet(Path(got["path"]), store.folder / "sheets" / f"{r['id']}.png", every_s=max(1.0, r["duration_s"] / 36))
+                print(f"Overview: {sheet}")
         finally:
             if not a.keep:
                 Path(got["path"]).unlink(missing_ok=True)
-    store.save(r)
-    print(_show(r))
+    print(_show(store.add(r)))
     return 0
 
 
@@ -96,7 +96,7 @@ def main(argv=None) -> int:
             for r in src.chart(web, "https://kworb.net/youtube/trending.html" if a.trending else "https://kworb.net/youtube/", count=a.count):
                 src.youtube_identity(web, r)
                 if a.save:
-                    store.save(r)
+                    store.add(r)
                 print(f"{r['id']}  {r['popularity'][0]['value']}. {r['title']} | {r['creator']} | {r['popularity'][1]['value']:,} {r['popularity'][1]['meaning']}")
         elif a.cmd == "add":
             return _add(a, store)

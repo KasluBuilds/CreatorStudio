@@ -33,11 +33,12 @@ Records are kept in `Research/references/` on this computer (git-ignored).
 ## Rules
 
 - A video is downloaded only if its uploader states CC BY, CC BY-SA or public domain **and** downloads are switched on, from
-  the addresses its own server gives, after robots.txt. It is measured and deleted (unless `--keep`).
+  the addresses its own server gives, after robots.txt. Videos longer than 20 minutes are refused. It is measured and deleted (unless `--keep`).
+- Reading a reference again renews its facts and keeps observations, assets, earlier numbers and measurements.
 - YouTube, TikTok and other platforms: identity and stated numbers only. No download, no way around their limits.
 - The licence of a video does not cover everything inside it. One public-domain video of the live run contains a clip of a
   known television series. Nothing is ever taken out of a reference.
-- "Trending" is refused in a record unless a chart says so. Popularity does not prove that a technique caused it.
+- The word "trending" in topic or observations is refused unless a chart says so. Popularity does not prove that a technique caused it.
 
 ## Accuracy
 
@@ -47,6 +48,8 @@ Records are kept in `Research/references/` on this computer (git-ignored).
 - Missed: jump cuts between nearly equal pictures, soft changes between moving pictures. Not recognised: speech, music, sound
   effects, captions, graphics. Whether a sound is music or room noise is not known.
 - `sudden_rises_at_cuts` is compared with chance because speech alone rises suddenly several times per second.
+
+robots.txt is asked under the name of the page reader; the file itself is loaded under the name of the asset client.
 
 ## Sources tried (2026-12-26)
 
