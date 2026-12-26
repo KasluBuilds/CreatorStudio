@@ -1,7 +1,24 @@
 # Handoff: research mission of 2026-12-25 and recovery mission of 2026-12-26
 
-**Canonical handoff.** Updated 2026-12-26, 12:15 (Europe/Zagreb). GitHub, `PROJECT_STATUS.json` and `ACTIVE_TASKS.json` win where they disagree with this file.
+**Canonical handoff.** Updated 2026-12-26, 21:10 (Europe/Zagreb). GitHub, `PROJECT_STATUS.json` and `ACTIVE_TASKS.json` win where they disagree with this file.
 The log of the running mission, with one entry for every review cycle, is `LOG-2026-12-26.md` in this folder.
+
+## The sprint of 2026-12-26, 16:33 to 23:55 (newest part; the sections after it are of 12:15)
+
+Assignment, the ten Orbit checks with their evidence, tasks and sources: `SPRINT-2026-12-26.md`. Every step: `LOG-2026-12-26.md`.
+
+- `main` was `2775ec2` at 21:05, with a complete suite on it (85 files, 4860 tests, 0 failing). Evidence `E-SPR-UNIT-2026-12-26`, which also names one unexplained failure in `test_shots` in an earlier run.
+- New packages: `reference_analysis` (records of how videos are edited) and `asset_hunt` (from something a reference shows to a licensed file in quarantine). `production` can use both by the settings `references=` and `asset_library=`.
+- Orbit: nine of its ten checks are tested or verified by program. Check 4 is partial: no live worker ran behind the view.
+- Only on this computer, ignored by Git: `Research/references` (15 records), `Research/digests/2026-12-26` (five topics for Croatian viewers), `Assets/library`, `Assets/hunts`, `Assets/generated`.
+
+Next, in this order:
+
+1. Lukas looks at the three files that wait for approval, listens to the music, and approves or rejects them with `asset_hunt` (its `README.md`). No program and no assistant may do this for him.
+2. Lukas watches one or two of the five registered YouTube videos and writes down what he sees with `reference_analysis observe`.
+3. The first real recording, by `AI_Creator_Studio_Documentation/REAL_FOOTAGE_TEST.md`.
+
+New decisions for Lukas: may programs use the search of Openverse although its robots.txt closes the search addresses (not used since that was noticed), and is the documented interface of Wikimedia Commons fine although its robots.txt closes it to crawlers (used)? A key for the YouTube Data API would give real view counts.
 
 ## The mission (REPORTED: from the text Lukas gave the session on 2026-12-26)
 
@@ -96,6 +113,10 @@ Left where it was. No worktree or branch was deleted or changed. A copy is in `.
 5. #34 (T-DNA-002): in a trial merge on `main` the code merges cleanly, only four registry files conflict, and 510 related tests pass. #31 merges without a conflict; nobody reviewed its content. Finish or close? The gate `G-FIRST-REAL-VIDEO` is `PENDING`.
 
 ## Known smaller defects
+
+- `test_shots`: one failure in one of two complete runs on 2026-12-26 (publishing a run folder after a failed attempt); not seen again in 123 repeats, cause not known.
+- `production`: a library file approved after the asset stage has finished is used only when that stage is opened again; two verb forms of one word can count as two words; words decide, not what a picture shows.
+- `asset_hunt`: a false licence statement at the source passes the program (a studio film marked CC0 was found). That is why a person approves every file.
 
 - #311: in projects finished before it, `set prices=` does not open `completion` again; the wording "at least less than 0.01".
 - `source_reading`: "about ninety years old" loses to sentences with a digit; a year at the start of a sentence counts as a number.
