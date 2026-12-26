@@ -153,6 +153,19 @@ def principles_of(r: dict) -> list[dict]:
 
 
 def check(r) -> list[str]:
+    """What is wrong with a record, also with one that somebody edited by hand into another shape."""
+    try:
+        problems = _check(r)
+        if not problems:
+            guide([r]), unknown(r), principles_of(r)    # what every reader of a record does with it
+            if any(not isinstance(x, str) for p in r.get("principles") or [] for x in [p["id"], p["text"], p["because"], *p["tags"]]):
+                raise TypeError("a principle")
+        return problems
+    except (KeyError, TypeError, AttributeError, ValueError, IndexError) as e:
+        return [f"the record has another shape than expected ({type(e).__name__})"]
+
+
+def _check(r) -> list[str]:
     """Everything wrong with a record; an empty list means it may be stored."""
     if not isinstance(r, dict) or r.get("schema") != "reference/1" or not _ID.fullmatch(str(r.get("id"))):
         return ["not a reference record"]
@@ -240,8 +253,10 @@ def guide(records: list[dict], *, tags=(), words: str = "", limit: int = 12) -> 
             g["references"].append(r["id"])
             g["match"] = max(g["match"], len(asked & about))
     ranked = sorted(groups.values(), key=lambda g: (-g["match"], -len(set(g["references"])), g["tags"]))[:limit]
-    for g in ranked:                                                      # the reference closest to the question speaks first
-        g["examples"].sort(key=lambda e: -e["match"])
+    pace = {r["id"]: next((f["value"] for f in r["findings"] if f["id"] == "editing.cuts_per_minute"), 0) for r in records}
+    for g in ranked:                                                      # the reference closest to the question speaks first, then the one of middle pace, not an extreme
+        middle = st.median(pace[e["reference"]] for e in g["examples"])
+        g["examples"].sort(key=lambda e: (-e["match"], abs(pace[e["reference"]] - middle), e["reference"]))
     ranges = {}
     for key, pick in (("cuts_per_minute", lambda v: v.get("editing.cuts_per_minute")), ("shot_median_s", lambda v: (v.get("editing.shot_length") or {}).get("shot_median_s")),
                       ("integrated_lufs", lambda v: (v.get("audio.loudness") or {}).get("integrated_lufs"))):
