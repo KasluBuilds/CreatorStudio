@@ -86,7 +86,15 @@ def _research_lines(ctx: Context, state: dict) -> list[str]:
         return []
     r = ctx.read_json("research/report.json")
     n = sum(len(q["quotes"]) for q in r["questions"])
-    return ["", "## Research", "", f"- {n} quote(s) from {len(r['sources'])} source(s): `research/report.md`. Nobody has checked them; {len(r['to_check'])} point(s) to check are listed there"]
+    return ["", "## Research", "", f"- {n} quote(s) from {len(r['sources'])} source(s): `research/report.md`. Nobody has checked them; {len(r['to_check'])} point(s) to check are listed there"] + (
+        _package_lines(ctx) if ctx.cfg.research_package else [])
+
+
+def _package_lines(ctx: Context) -> list[str]:
+    risks = [x["rule"] for x in ctx.read_json("research/package.json")["risks"]]
+    return ["- What to cover, and what is not known: `research/talking_points.md`, `research/package.md`" +
+            (f". Take care, words about these were found: {', '.join(risks)}" if risks else ""),
+            "- Sources to name in the description of the video: `research/sources.txt`"]
 
 
 def _cost_lines(ctx: Context) -> list[str]:

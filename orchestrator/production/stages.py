@@ -6,6 +6,7 @@ the same result after a crash or in a new session. Nothing here edits a transcri
 from __future__ import annotations
 
 import dataclasses
+import datetime as dt
 import hashlib
 import json
 import shutil
@@ -35,6 +36,7 @@ MOMENTS_WRITTEN = "analysis/moments-written.json"      # the checksum of the fil
 SIGNALS, SIGNALS_TEXT = "analysis/story_signals.json", "analysis/story_signals.md"
 PLATFORM_CHECKS = "platform_checks.json"
 FRAMING = "analysis/framing.json"
+PACKAGE, BRIEFING, POINTS, SOURCES_TEXT = "research/package.json", "research/package.md", "research/talking_points.md", "research/sources.txt"
 COSTS, COSTS_TEXT = "costs/summary.json", "costs/summary.txt"
 
 
@@ -241,7 +243,55 @@ def understand(ctx: Context) -> StageResult:
                        f"{len(segs) - raw} reviewed")
 
 
+TAKEN = {RESEARCH: "research/research_packet.json", READING: "research/reading.json", "research/report.json": "research/report.json", "research/report.md": "research/report.md",
+         PACKAGE: "package.json", BRIEFING: "package.md", POINTS: "talking_points.md", SOURCES_TEXT: "sources.txt"}
+
+
+def research_package(folder: Path) -> dict:
+    """The finished package in `folder`, checked against its own stored pages, or a question."""
+    from research_package import check
+    how = "build the package again (python -B -m research_package build), or continue without it: research_package=null"
+    try:
+        package = json.loads((folder / "package.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise NeedsInput("RESEARCH_PACKAGE_MISSING", f"there is no finished research package in {folder.name} ({type(exc).__name__})", how) from exc
+    problems = check(package, folder)
+    if problems:
+        raise NeedsInput("RESEARCH_PACKAGE_DAMAGED", "the research package does not agree with its own pages: " + "; ".join(f"{p.code} {p.where}: {p.message}" for p in problems[:5]), how)
+    gone = [there for there in TAKEN.values() if not (folder / there).is_file()]
+    if TAKEN[RESEARCH] in gone:
+        raise NeedsInput("RESEARCH_PACKAGE_EMPTY", "the search for this package found nothing, so there is no research to take over", how)
+    if gone:
+        raise NeedsInput("RESEARCH_PACKAGE_DAMAGED", f"files of the research package are missing: {', '.join(gone)}", how)
+    return package
+
+
+def _take_over(ctx: Context) -> StageResult:
+    """The research a person has already built, read and chosen from is copied; nothing is searched."""
+    folder = Path(ctx.cfg.research_package)
+    package = research_package(folder)
+    for rel, there in TAKEN.items():
+        shutil.copyfile(folder / there, ctx.path(rel))
+    shutil.copytree(folder / "research/pages", ctx.dir / "research/pages", dirs_exist_ok=True)
+    renew = package["freshness"]["renew_on"]
+    if renew < dt.date.today().isoformat():
+        ctx.warn(f"the research package was to be renewed on {renew}: what it says may be out of date")
+    if list(ctx.cfg.research_questions) != [q["text"] for q in package["questions"]]:
+        ctx.warn("research_questions differ from those of the research package; the package was taken over as it is and nothing was searched for the others")
+    for x in package["conflicts"]:
+        if x["close"]:
+            ctx.warn(f"sources differ: read both before saying either ({' / '.join(s['quote'][:80] for s in x['sides'])})")
+    answered = {q for c in package["claims"] for q in c["key_for"]}
+    for q in package["questions"]:
+        if q["id"] not in answered:
+            ctx.warn(f"no source that was read answers: {q['text']}")
+    return StageResult(tuple(rel for rel in TAKEN if (ctx.dir / rel).stat().st_size), f"research package of {package['choice']['chosen_by']} taken over: {len(package['claims'])} quote(s) from "
+                       f"{len({c['source'] for c in package['claims']})} source(s); nobody has checked them")
+
+
 def research(ctx: Context) -> StageResult:
+    if ctx.cfg.research_package:
+        return _take_over(ctx)
     if not ctx.cfg.research_topic:
         return StageResult(summary="no research topic was set for this project", skipped=True)
     from research_providers import InputRejected, build_packet
@@ -338,7 +388,7 @@ def creative_plan(ctx: Context) -> StageResult:
         if not Path(ctx.cfg.dna_store).is_dir():
             raise NeedsInput("DNA_STORE_MISSING", "dna_store is not a folder", "correct dna_store in production.json")
         dna = CreatorProfileView.from_export(DNAStore(ctx.cfg.dna_store).export())
-    packet = ResearchContext.from_packet(ctx.read_json(RESEARCH)) if (ctx.dir / RESEARCH).exists() and ctx.cfg.research_topic else None
+    packet = ResearchContext.from_packet(ctx.read_json(RESEARCH)) if (ctx.dir / RESEARCH).exists() and (ctx.cfg.research_topic or ctx.cfg.research_package) else None
     kw = {"mode": "both", "dna": dna, "research": packet, "brief_id": f"{ctx.dir.name}-brief"}
     try:
         brief = CreativeDirector().plan(_material(ctx), **kw)

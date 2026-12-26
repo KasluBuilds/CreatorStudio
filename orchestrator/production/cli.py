@@ -1,7 +1,8 @@
 """Command line for producing a video.
 
     python -B -m production start <footage folder> [--title T] [--set key=value ...]   check and catalogue footage, write settings, run
-          --quick: read only the headers instead of playing every recording through    --anyway: go on with a main recording that the check refuses
+          --quick: read only the headers instead of playing every recording through    --research <folder>: take over a finished research package and its settings
+          --anyway: go on with a main recording that the check refuses
     python -B -m production run <slug> [--until STAGE]                                 continue where the project stopped
     python -B -m production set <slug> key=value ...                                   change production.json
     python -B -m production attribute <slug> --all --by human:<name>                   state that the creator is speaking
@@ -47,6 +48,18 @@ def _settings(pairs: list[str], base: ProductionConfig) -> ProductionConfig:
             raise ConfigError(f"{p!r} is not key=value")
         data[key] = _value(text)
     return ProductionConfig.from_dict(data)
+
+
+def _from_package(folder: str) -> ProductionConfig:
+    """The settings a research package hands over: topic, questions, audience, outline and the package itself. The package is checked first."""
+    from .stages import research_package
+    f = Path(folder).resolve()
+    research_package(f)
+    try:
+        data = json.loads((f / "production_settings.json").read_text(encoding="utf-8"))
+        return ProductionConfig.from_dict(data | {"research_package": str(f), "outline": str(f / "outline.json")})
+    except (OSError, ValueError, TypeError) as exc:
+        raise ConfigError(f"--research: the settings of the research package in {f.name} cannot be used ({type(exc).__name__}: {exc})") from exc
 
 
 def attribute(project: Project, by: str, *, names=None, start_s=None, end_s=None, identity: str = "creator") -> tuple[list[str], list[str]]:
@@ -141,6 +154,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--project")
     p.add_argument("--title")
     p.add_argument("--set", nargs="*", default=[], metavar="KEY=VALUE")
+    p.add_argument("--research", metavar="FOLDER", help="a finished research package; --set still wins")
     p.add_argument("--quick", action="store_true", help="check only the headers of the recordings")
     p.add_argument("--anyway", action="store_true", help="go on although the check refuses a main recording")
     p.add_argument("--no-run", action="store_true", help="catalogue and configure only")
@@ -170,7 +184,7 @@ def main(argv=None, out=None, services=None) -> int:
     root = Path(a.root)
     try:
         if a.cmd == "start":
-            cfg = _settings(a.set, ProductionConfig())      # refuse a bad setting before anything is created
+            cfg = _settings(a.set, _from_package(a.research) if a.research else ProductionConfig())      # refuse a bad setting before anything is created
             checked, usable = check_footage(ingest.resolve_source(root, a.folder), a.quick, cfg, out)
             if not usable and not a.anyway:
                 print("needs input [FOOTAGE_REFUSED]\n  nothing was catalogued\n  next: correct the files named above, or add --anyway to go on with them", file=out)

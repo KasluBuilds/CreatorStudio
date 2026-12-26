@@ -42,6 +42,7 @@ Then it catalogues the footage in place. Originals are only read, and their cont
 | `SPEAKER_UNKNOWN` | Who speaks? Only a person may say so, and nothing counts as the creator's words before that. |
 | `STORY_NOT_PLANNABLE` | The planner found no moment to build on. Correct a copy of `analysis/moments-to-mark.json` and set `annotations=<file>`. Word rules (`story_signals`) have filled in the likely rows as suggestions (`model:` as annotator); a row counts as yours only with your name in `human:<name>`. Once you have changed the file it is never written over. The pipeline itself calls no language model. |
 | `RESEARCH_SETTINGS` | A research setting cannot be used: the topic, the language, a service name or the search address. |
+| `RESEARCH_PACKAGE_MISSING`, `_DAMAGED`, `_EMPTY` | The folder in `research_package` holds no finished package, the package no longer agrees with its stored pages or lacks a file, or its search found nothing. `start --research` checks this before anything is created. |
 | `PRICES_INVALID` | The price list cannot be read. |
 | `RESOLVE_UNCERTAIN` | A Resolve step may or may not have happened. Look, record the answer, then continue. It is never repeated blindly. |
 | `OUTPUT_CHANGED` and other audit codes | A finished result was changed or removed afterwards. |
@@ -74,6 +75,20 @@ Then it catalogues the footage in place. Originals are only read, and their cont
 - A line is left out when nobody has said who speaks, when statements name two speakers for it, or when the picture ends before it does. The report names each such line, and also every line of the creator that the story plan did not choose.
 - The edges of every recognised line are moved to where the measured sound begins and ends, so a pause that the recogniser counted to a sentence can be shortened. The saved transcript is not changed. A pause or a restart in the middle of a line is only suggested in `REPORT.md`, because there are no word times.
 - Words are never written or reordered inside a sentence. Captions quote the transcript, and the report says how many lines nobody has reviewed.
+
+## From a trend to a project
+
+```
+python -B -m topic_sources collect --store <store>                          # what public sources offer; daily, so that there is a history
+python -B -m topic_radar report --store <store> --interest "..." --out <folder>       # ranked topics with reasons
+python -B -m topic_radar choose --report <folder>/report.json --topic <id> --angle "..." --audience "..." --question "..." --by human:<name> --out choice.json
+python -B -m research_package build --choice choice.json --out <package>    # quotes, sources, outline, talking points
+python -B -m production start "<footage>" --research <package>              # the project takes all of it over
+```
+
+You choose the topic, the angle and the questions; no program does. `--research` sets the topic, questions, audience and outline of the package and takes its research over after checking it against its stored
+pages; nothing is searched a second time. `--set` still wins. Read the package before filming: nobody has checked its quotes. `REPORT.md` names the files to read and the
+sensitive points; a package whose day to renew has passed, and questions that were changed after it was built, are warnings. Outline and package are read where they are: do not move the folder.
 
 ## Before and after the video
 
