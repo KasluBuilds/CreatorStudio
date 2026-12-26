@@ -36,12 +36,12 @@ def stamp(t):
     return f"{ms // 3600000:02}:{ms // 60000 % 60:02}:{ms // 1000 % 60:02},{ms % 1000:03}"
 
 
-def make_footage(folder: Path) -> Path:
+def make_footage(folder: Path, lines=LINES, length=LENGTH) -> Path:
     folder.mkdir(parents=True)
-    speech = "+".join(f"between(t,{a},{b})" for a, b, _ in LINES)
+    speech = "+".join(f"between(t,{a},{b})" for a, b, _ in lines)
     video = folder / "synthetic talk.mp4"
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"testsrc2=s=320x180:r=25:d={LENGTH}",
-                    "-f", "lavfi", "-i", f"sine=f=220:r=48000:d={LENGTH}", "-af", f"volume='0.5*({speech})':eval=frame",
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"testsrc2=s=320x180:r=25:d={length}",
+                    "-f", "lavfi", "-i", f"sine=f=220:r=48000:d={length}", "-af", f"volume='0.5*({speech})':eval=frame",
                     "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-g", "25", "-c:a", "aac", "-ac", "2",
                     str(video)], check=True, timeout=120)
     return video
@@ -151,6 +151,59 @@ class EndToEndTests(unittest.TestCase):
         for a, b, line in LINES:
             self.assertEqual(sum(lo <= a + 0.05 and hi >= b - 0.05 for lo, hi in kept), 1, (line, kept))
         self.assertLess(sum(hi - lo for lo, hi in kept), LENGTH - 2)
+
+    def test_references_inform_and_only_an_approved_library_file_is_used(self):
+        import test_reference_analysis as R
+        from assets.library import AssetLibrary
+        from assets.models import AssetRecord, Category, Evidence, MediaType, RightsBasis, Watermark
+        from reference_analysis.record import Store
+        # long enough that the edit asks for a picture (after 30 s without a visual change)
+        more = ["Drugi dan provjerimo vlagu prstom.", "Ako je suho, poprskamo stijenke vodom?", "Svjetlost treba biti blaga, nikad izravno sunce.",
+                "Berba počinje kada se rubovi klobuka izravnaju.", "Vrećice s ostatkom idu u kompost.", "Hvala na gledanju i sretan uzgoj svima."]
+        lines = [*LINES, *((a + LENGTH, b + LENGTH, t) for (a, b, _), t in zip(LINES, more))]
+        longer = make_footage(self.root / "longer", lines, 2 * LENGTH)
+        words = self.root / "longer.srt"
+        words.write_text("\n".join(f"{n}\n{stamp(a)} --> {stamp(b)}\n{t}\n" for n, (a, b, t) in enumerate(lines, 1)).replace("koristiti opet.", "koristiti opet?"), encoding="utf-8")
+        self.assertEqual(self.cli("start", str(longer.parent), "--project", "notes", "--title", "Notes", "--no-run", "--set",
+                                  "shorts=false", "transcripts=" + json.dumps({longer.name: str(words)}))[0], 0)
+        self.cli("run", "notes")
+        self.assertEqual(self.cli("attribute", "notes", "--all", "--by", "human:tester")[0], 0)
+        code, text = self.cli("run", "notes", "--until", "creative_plan")
+        self.assertEqual(code, 0, text)
+        folder = self.root / "Projects/notes"
+        draft, notes = folder / "edit_plans/draft-plan.json", folder / "analysis/reference_notes.md"
+        before = json.loads(draft.read_text(encoding="utf-8"))
+        self.assertFalse(notes.exists())
+        # 1. the notes stand beside the draft and leave it as it was
+        store = Store(self.root / "references")
+        ref = R.reference()
+        store.save(ref)
+        self.assertEqual(self.cli("set", "notes", f"references={store.folder}")[0], 0)
+        code, text = self.cli("run", "notes", "--until", "creative_plan")
+        self.assertEqual(code, 0, text)
+        self.assertEqual(json.loads(draft.read_text(encoding="utf-8"))["segments"], before["segments"])
+        said = notes.read_text(encoding="utf-8")
+        for part in (ref["id"], ref["url"], "In 1 measured video(s) it is 10 to 10", "Nothing here was applied"):
+            self.assertIn(part, said)
+        # 2. two pictures with the words the edit looks for: the one nobody approved is not used
+        need = next(n for n in json.loads((folder / "edit_plans/asset_needs.json").read_text(encoding="utf-8")) if n["kind"] == "b_roll")
+        library = AssetLibrary(self.root / "library")
+        for name, colour in (("approved", "red"), ("waiting", "blue")):
+            picture = self.root / f"{name}.png"
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"color={colour}:s=640x360", "-frames:v", "1", str(picture)], check=True, timeout=60)
+            library.add(AssetRecord(name, "A picture", Category.IMAGE, MediaType.IMAGE, tags=list(need["keywords"]), source="site", creator="Bo", rights_basis=RightsBasis.CREATIVE_COMMONS,
+                                    license_name="CC-BY-4.0", watermark_status=Watermark.CLEAR, attribution_text=f"{name} by Bo, CC BY 4.0",
+                                    evidence=[Evidence("license_page", "text", strength="document")]), picture)
+        library.attest("approved", "Ana Kovač", "human_review", "checked")
+        self.assertEqual(self.cli("set", "notes", f"asset_library={library.root}")[0], 0)
+        code, text = self.cli("run", "notes")
+        self.assertEqual(code, 0, text)
+        plan = json.loads((folder / "edit_plans/plan-final.json").read_text(encoding="utf-8"))
+        used = {Path(s["path"]).name for s in plan["sources"]}
+        self.assertTrue({"approved.png"} <= used and "waiting.png" not in used, used)
+        self.assertTrue([s for s in plan["segments"] if s["purpose"] == "b_roll"])
+        self.assertIn("approved by Bo", json.loads((folder / "final_exports/delivery.json").read_text(encoding="utf-8"))["credits_for_the_description"])
+        self.assertIn("reference_notes.md", (folder / "REPORT.md").read_text(encoding="utf-8"))
 
     def test_suggestions_nobody_confirmed_never_drop_speech(self):
         """The prepared file, used as it is: a program's suggestions may help to order the story, but not to leave words out."""

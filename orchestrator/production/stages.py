@@ -37,6 +37,7 @@ SIGNALS, SIGNALS_TEXT = "analysis/story_signals.json", "analysis/story_signals.m
 PLATFORM_CHECKS = "platform_checks.json"
 FRAMING = "analysis/framing.json"
 PACKAGE, BRIEFING, POINTS, SOURCES_TEXT = "research/package.json", "research/package.md", "research/talking_points.md", "research/sources.txt"
+NOTES, NOTES_TEXT = "analysis/reference_notes.json", "analysis/reference_notes.md"
 COSTS, COSTS_TEXT = "costs/summary.json", "costs/summary.txt"
 
 
@@ -362,6 +363,51 @@ def _compare_outline(ctx: Context) -> None:
             ctx.warn(f"planned but not found in the recording: {r['question']}")
 
 
+def _pace(plan) -> dict:
+    """Changes of picture in a plan. Where a recording simply runs on across two segments, nobody sees a change."""
+    from edit_plan import frames
+    tl = frames.to_rate(plan.timeline.frame_rate)
+    rates = {s.source_id: frames.to_rate(s.frame_rate) for s in plan.sources}
+    shown = sorted((s for s in plan.segments if s.source_id and s.media != "audio"), key=lambda s: s.record_in)
+    spans = [(s, s.record_in, s.record_in + frames.timeline_duration(frames.source_length(s), rates[s.source_id], tl)) for s in shown]
+    if not spans:
+        return {"seconds": 0.0, "changes": 0, "per_minute": None}
+    begin, end = min(a for _, a, _ in spans), max(b for _, _, b in spans)
+    at = {x for _, a, b in spans for x in (a, b)} - {begin, end}
+    for s, _, b in spans:
+        for t, a, _ in spans:
+            if a == b and (t.track_id, t.source_id, t.transform) == (s.track_id, s.source_id, s.transform) and frames.half_open(t)[0] == frames.half_open(s)[1]:
+                at.discard(a)
+    seconds = float((end - begin) / tl.value)
+    return {"seconds": round(seconds, 2), "changes": len(at), "per_minute": round(len(at) * 60 / seconds, 2)}
+
+
+def _reference_notes(ctx: Context, plan) -> None:
+    """What measured reference videos suggest, beside the draft. It informs; it never changes the edit."""
+    if not ctx.cfg.references:
+        return
+    from reference_analysis.record import Store, guide
+    folder = Path(ctx.cfg.references)
+    if not folder.is_dir():
+        raise NeedsInput("REFERENCES_MISSING", "references is not a folder", "correct it, or set references=null")
+    records, damaged = Store(folder).all()
+    if damaged:
+        ctx.warn(f"{len(damaged)} reference record(s) cannot be read and were left out: {'; '.join(damaged)[:300]}")
+    g = guide(records, words=" ".join(filter(None, (ctx.cfg.research_topic, ctx.cfg.central_idea))))
+    if not g["principles"]:
+        ctx.warn("the folder in references holds no measured reference video, so there are no notes from it")
+    pace, seen = _pace(plan), g["measured_ranges"].get("cuts_per_minute")
+    ctx.write_json(NOTES, {"references_read": len(records), "damaged": damaged, "draft_pace": pace, **g})
+    lines = ["# What reference videos suggest", "", g["caution"], "Nothing here was applied to the edit.", ""]
+    if seen and pace["per_minute"] is not None:
+        lines += [f"The draft changes the picture {pace['per_minute']:g} times per minute. In {seen['references']} measured video(s) it is {seen['from']:g} to {seen['to']:g}, "
+                  f"the middle one {seen['median']:g}. The draft has no pictures from outside yet, and a faster cut is not a better one.", ""]
+    for p in g["principles"]:
+        e, n = p["examples"][0], len(set(p["references"]))
+        lines += [f"- **{', '.join(p['tags'])}**: {e['text']}", f"  Why: {e['because']} From {n} video(s), for example {e['reference']} <{e['url']}>."]
+    ctx.path(NOTES_TEXT).write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
 def _signals(ctx: Context) -> list[dict]:
     """What word rules notice in the transcript, and the file in which a person says which moments matter: the likely ones are filled in."""
     from story_signals import analyse, suggest_marks, to_markdown
@@ -433,6 +479,7 @@ def creative_plan(ctx: Context) -> StageResult:
     res = _build_edit(ctx, (), "draft")
     ctx.write_json(DRAFT, res.plan.to_dict())
     ctx.write_json(NEEDS, [n.to_dict() for n in res.asset_needs])
+    _reference_notes(ctx, res.plan)
     return StageResult((BRIEF, DRAFT, NEEDS, SIGNALS, SIGNALS_TEXT), f"story arc {brief.recommended_arc_id}, {len(res.plan.segments)} segments in the "
                                              f"draft, {len(brief.short_concepts)} short ideas, {len(res.asset_needs)} asset needs")
 

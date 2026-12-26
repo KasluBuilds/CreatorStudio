@@ -570,6 +570,38 @@ class NewInputTests(RunnerCase):
             with self.assertRaises(NeedsInput):
                 stages._compare_outline(ctx)
 
+    def test_reference_notes_say_what_is_missing_or_damaged(self):
+        import test_reference_analysis as R
+        from reference_analysis.record import Store
+        with mock.patch.object(stages, "_pace", return_value={"seconds": 60.0, "changes": 3, "per_minute": 3.0}):
+            stages._reference_notes(self.ctx("creative_plan"), None)
+            self.assertFalse((self.project.dir / stages.NOTES).exists())
+            with self.assertRaises(NeedsInput):
+                stages._reference_notes(self.ctx("creative_plan", references=str(self.root / "none")), None)
+            folder = self.root / "refs"
+            folder.mkdir()
+            ctx = self.ctx("creative_plan", references=str(folder))
+            stages._reference_notes(ctx, None)
+            self.assertIn("holds no measured reference video", ctx.notes[0])
+            Store(folder).save(R.reference())
+            (folder / "ref-0123456789ab.json").write_text("{", encoding="utf-8")
+            ctx = self.ctx("creative_plan", references=str(folder))
+            stages._reference_notes(ctx, None)
+        self.assertIn("1 reference record(s) cannot be read", ctx.notes[0])
+        notes = ctx.read_json(stages.NOTES)
+        self.assertEqual((notes["references_read"], notes["draft_pace"]["changes"]), (1, 3))
+        self.assertTrue(all(e["rests_on"] and e["url"] for p in notes["principles"] for e in p["examples"]))
+
+    def test_the_pace_counts_only_changes_that_are_seen(self):
+        from types import SimpleNamespace as N
+        rate = N(num=25, den=1)
+        seg = lambda at, a, b, src="s", track="V1", media="video_audio": N(source_id=src, media=media, record_in=at, source_in=a, source_out=b, range_convention="half_open", track_id=track, transform=None)  # noqa: E731
+        plan = lambda *s: N(timeline=N(frame_rate=rate), sources=[N(source_id=x, frame_rate=rate) for x in "sp"], segments=s)  # noqa: E731
+        self.assertIsNone(stages._pace(plan())["per_minute"])
+        self.assertEqual(stages._pace(plan(seg(0, 0, 750), seg(750, 750, 1500)))["changes"], 0)            # the recording runs on
+        self.assertEqual(stages._pace(plan(seg(0, 0, 750), seg(750, 800, 1550))), {"seconds": 60.0, "changes": 1, "per_minute": 1.0})
+        self.assertEqual(stages._pace(plan(seg(0, 0, 1500), seg(100, 0, 50, "p", "V2"), seg(0, 0, 900, "p", "A2", "audio")))["changes"], 2)
+
     def test_feedback_sets_what_the_project_leaves_open(self):
         from creator_preferences import Store
         folder = self.root / "prefs"

@@ -47,7 +47,7 @@ def _settings(pairs: list[str], base: ProductionConfig) -> ProductionConfig:
         if not eq:
             raise ConfigError(f"{p!r} is not key=value")
         data[key] = _value(text)
-        if key == "research_package" and isinstance(data[key], str):
+        if key in ("research_package", "references") and isinstance(data[key], str):
             data[key] = str(Path(data[key]).resolve())          # the next command may run in another folder
     return ProductionConfig.from_dict(data)
 
