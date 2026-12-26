@@ -52,4 +52,24 @@ function makeFixtureFetch(options) {
   return fetchFn;
 }
 
-module.exports = { makeFixtureFetch, pktLines, pkt };
+/** A second, small project made from the first one's files, so that a run without a network can show that the two stay apart. */
+const SECOND = Object.freeze({ repo: 'example-org/second-project', milestone: 'Milestone that only the second project has' });
+function secondProjectFiles(root) {
+  const status = JSON.parse(fs.readFileSync(path.join(root, 'PROJECT_STATUS.json'), 'utf8'));
+  const m = { ...status.milestones[0], title: SECOND.milestone, weight: 4, depends_on: [], verification: { ...status.milestones[0].verification, state: 'NOT_STARTED', level: 'NONE' } };
+  const done = m.implementation.state === 'IMPLEMENTED' ? 100 : 0;
+  const computed = { ...status.computed, implementation_percent: done, verification_percent: 0 };
+  return { 'PROJECT_STATUS.json': JSON.stringify({ ...status, milestones: [m], computed, user_action_gates: [] }) };
+}
+
+/** Answers for two repositories: the checkout, and the second project. Any other one does not exist. `waitMs` slows the second one down. */
+function makeTwoProjectFetch(root, waitMs = 0) {
+  const first = makeFixtureFetch({ root });
+  const second = makeFixtureFetch({ root: null, mainSha: 'b'.repeat(40), files: secondProjectFiles(root) });
+  return async (url) => {
+    if (url.includes(`/${SECOND.repo}/`)) { if (waitMs) await new Promise((r) => setTimeout(r, waitMs)); return second(url); }
+    return url.includes('/KasluBuilds/CreatorStudio/') ? first(url) : response(404, '');
+  };
+}
+
+module.exports = { SECOND, secondProjectFiles, makeTwoProjectFetch, makeFixtureFetch, pktLines, pkt };
