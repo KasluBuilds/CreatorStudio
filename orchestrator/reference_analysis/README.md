@@ -36,6 +36,8 @@ Records are kept in `Research/references/` on this computer (git-ignored).
   the addresses its own server gives, after robots.txt. Videos longer than 20 minutes are refused. It is measured and deleted (unless `--keep`).
 - Reading a reference again renews its facts and keeps observations, assets, earlier numbers and measurements.
 - YouTube, TikTok and other platforms: identity and stated numbers only. No download, no way around their limits.
+- A YouTube video of a creator you admire: `add <address>` (watch, shorts or youtu.be) stores its title and channel. Then watch it yourself and write down what you see with `observe`, with the time, your name and, in
+  `--principle`, the general rule. These rules stand in `guide` beside the measured ones, always with who saw them.
 - The licence of a video does not cover everything inside it. One public-domain video of the live run contains a clip of a
   known television series. Nothing is ever taken out of a reference.
 - The word "trending" in topic or observations is refused unless a chart says so. Popularity does not prove that a technique caused it.
