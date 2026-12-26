@@ -5966,7 +5966,7 @@
       "owner": "claude:repository-coordinator",
       "branch": "task/t-ovn-002-records",
       "worktree": "../CreatorStudio-worktrees/t-ovn-002-records",
-      "status": "ACTIVE",
+      "status": "COMPLETED",
       "depends_on": [],
       "exclusive_resources": [],
       "integration_agreements": [
@@ -5989,7 +5989,7 @@
         "cd orchestrator && python -B -m governance validate",
         "independent review of the exact diff"
       ],
-      "integration_notes": "Claimed 2026-12-25 under Lukas's mission of 2026-12-25 afternoon (coordination/mission-2026-12-25-pm/MISSION.md). Public sources and fixtures only; no real footage, no live Resolve, no paid service.",
+      "integration_notes": "Claimed 2026-12-25 under Lukas's mission of 2026-12-25 afternoon (coordination/mission-2026-12-25-pm/MISSION.md). Public sources and fixtures only; no real footage, no live Resolve, no paid service. Closed 2026-12-27: the records of the sprint of 2026-12-26 are the last part.",
       "lease": {
         "acquired": "2026-12-26T00:56:57+00:00",
         "expires": "2026-12-27T12:56:57+00:00"
@@ -6400,7 +6400,7 @@
       "owner": "claude:repository-coordinator",
       "branch": "task/t-orb-003-blocked-list",
       "worktree": "../CreatorStudio-worktrees/t-orb-003",
-      "status": "ACTIVE",
+      "status": "COMPLETED",
       "depends_on": [],
       "exclusive_resources": [],
       "integration_agreements": [
@@ -6418,7 +6418,7 @@
         "cd orchestrator && python -B -I -m unittest discover -s tests -p test_dev_orbit_view.py",
         "independent review of the exact diff"
       ],
-      "integration_notes": "Claimed 2026-12-26 under Lukas's sprint of 2026-12-26 (coordination/mission-2026-12-25-pm/SPRINT-2026-12-26.md). Public sources, openly licensed files and generated media only; no real footage of the creator, no live Resolve, no paid service.",
+      "integration_notes": "Claimed 2026-12-26 under Lukas's sprint of 2026-12-26 (coordination/mission-2026-12-25-pm/SPRINT-2026-12-26.md). Public sources, openly licensed files and generated media only; no real footage of the creator, no live Resolve, no paid service. Closed 2026-12-27: #343.",
       "lease": {
         "acquired": "2026-12-26T20:04:36+00:00",
         "expires": "2026-12-27T20:04:36+00:00"
@@ -6431,7 +6431,7 @@
       "owner": "claude:repository-coordinator",
       "branch": "task/t-ast-007-drawn-arrow",
       "worktree": "../CreatorStudio-worktrees/t-ast-007",
-      "status": "ACTIVE",
+      "status": "COMPLETED",
       "depends_on": [],
       "exclusive_resources": [],
       "integration_agreements": [
@@ -6453,7 +6453,7 @@
         "cd orchestrator && python -B -I -m unittest discover -s tests -p test_asset_sources.py",
         "independent review of the exact diff"
       ],
-      "integration_notes": "Claimed 2026-12-26 under Lukas's sprint of 2026-12-26 (coordination/mission-2026-12-25-pm/SPRINT-2026-12-26.md). Public sources, openly licensed files and generated media only; no real footage of the creator, no live Resolve, no paid service.",
+      "integration_notes": "Claimed 2026-12-26 under Lukas's sprint of 2026-12-26 (coordination/mission-2026-12-25-pm/SPRINT-2026-12-26.md). Public sources, openly licensed files and generated media only; no real footage of the creator, no live Resolve, no paid service. Closed 2026-12-27: #345.",
       "lease": {
         "acquired": "2026-12-26T20:08:19+00:00",
         "expires": "2026-12-27T20:08:19+00:00"

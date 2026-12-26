@@ -7,12 +7,12 @@ before `51fcd85`, so nothing earlier is listed here and nothing is reconstructed
 
 ## 2026-12-26 — sprint: Orbit, reference videos, asset hunt (`T-OVN-002` and tasks)
 
-- Orbit (#329, #342): project, branch, last merge, account usage and context window are shown; files belong to one project; a task with a running and a blocked worker says both. Ten checks with their evidence are in `coordination/mission-2026-12-25-pm/SPRINT-2026-12-26.md`.
+- Orbit (#329, #342, #343): project, branch, last merge, account usage and context window are shown; files belong to one project; a task with a running and a blocked worker says both. Ten checks with their evidence are in `coordination/mission-2026-12-25-pm/SPRINT-2026-12-26.md`.
 - `reference_analysis` (#330, #336, #341): records of how videos are edited, with measured, seen and concluded statements kept apart. Only openly licensed videos are loaded and measured; a YouTube video can be registered and described by a person who watched it.
-- `asset_hunt` (#332): from something a reference shows to a licensed file, always in quarantine until a named person approves it.
+- `asset_hunt` (#332, #345): from something a reference shows to a licensed file, always in quarantine until a named person approves it. A missing arrow, title bar or simple sound is made on this computer.
 - `topic_sources` (#331): Google Trends for the US, UK, Bosnia and Serbia beside Croatia. `topic_radar` (#337): the list of what people search for, with day and count.
 - `production` (#334, #338): notes from the reference records; approved library files whose words are said are offered to the editor, and nothing about them leaves the computer.
-- 85 files, 4860 tests, 6 skipped, 0 failing, 640 s. An earlier run on the same code had one failure in `test_shots` (publishing a run folder) that did not come back in 123 repeats; its cause is not known. Evidence: `E-SPR-UNIT-2026-12-26`.
+- 85 files, 4860 tests, 6 skipped, 0 failing, 640 s, on `2775ec2` (before #343 and #345). An earlier run on the same code had one failure in `test_shots` (publishing a run folder) that did not come back in 123 repeats; its cause is not known. Evidence: `E-SPR-UNIT-2026-12-26`.
 - No milestone changed its state. No real footage, no live Resolve, no live worker; no outside file has been approved by a person. Nothing is VERIFIED by a person.
 
 ## 2026-12-25 and 26 — Research Agent and recovery (`T-OVN-002` and tasks)
