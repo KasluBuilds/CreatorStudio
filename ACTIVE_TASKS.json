@@ -1383,6 +1383,18 @@
         "orchestrator/topic_sources/",
         "orchestrator/tests/test_topic_sources.py"
       ]
+    },
+    "AGR-PRD-005-01": {
+      "description": "Owner agreement for T-PRD-005: this task may edit only its owned paths.",
+      "task_ids": [
+        "T-PRD-005"
+      ],
+      "paths": [
+        "orchestrator/production/",
+        "orchestrator/tests/test_production.py",
+        "orchestrator/tests/test_production_e2e.py",
+        "AI_Creator_Studio_Documentation/PRODUCTION_PIPELINE.md"
+      ]
     }
   },
   "tasks": [
@@ -5979,7 +5991,7 @@
       "owner": "claude:repository-coordinator",
       "branch": "task/t-orb-001-orbit",
       "worktree": "../CreatorStudio-worktrees/t-orb-001-orbit",
-      "status": "ACTIVE",
+      "status": "COMPLETED",
       "depends_on": [],
       "exclusive_resources": [],
       "integration_agreements": [
@@ -6007,7 +6019,7 @@
         "cd orchestrator && python -B -I -m unittest discover -s tests -p test_dashboard_app.py",
         "independent review of the exact diff"
       ],
-      "integration_notes": "Claimed 2026-12-26 under Lukas's sprint of 2026-12-26 (coordination/mission-2026-12-25-pm/SPRINT-2026-12-26.md). Public sources, openly licensed files and generated media only; no real footage of the creator, no live Resolve, no paid service.",
+      "integration_notes": "Claimed 2026-12-26 under Lukas's sprint of 2026-12-26 (coordination/mission-2026-12-25-pm/SPRINT-2026-12-26.md). Public sources, openly licensed files and generated media only; no real footage of the creator, no live Resolve, no paid service. Closed 2026-12-26: #329 is merged.",
       "lease": {
         "acquired": "2026-12-26T15:45:00+00:00",
         "expires": "2026-12-27T15:45:00+00:00"
@@ -6020,7 +6032,7 @@
       "owner": "claude:repository-coordinator",
       "branch": "task/t-ref-001-reference-analysis",
       "worktree": "../CreatorStudio-worktrees/t-ref-001-reference-analysis",
-      "status": "ACTIVE",
+      "status": "COMPLETED",
       "depends_on": [],
       "exclusive_resources": [],
       "integration_agreements": [
@@ -6040,7 +6052,7 @@
         "cd orchestrator && python -B -I -m unittest discover -s tests -p test_reference_analysis.py",
         "independent review of the exact diff"
       ],
-      "integration_notes": "Claimed 2026-12-26 under Lukas's sprint of 2026-12-26 (coordination/mission-2026-12-25-pm/SPRINT-2026-12-26.md). Public sources, openly licensed files and generated media only; no real footage of the creator, no live Resolve, no paid service.",
+      "integration_notes": "Claimed 2026-12-26 under Lukas's sprint of 2026-12-26 (coordination/mission-2026-12-25-pm/SPRINT-2026-12-26.md). Public sources, openly licensed files and generated media only; no real footage of the creator, no live Resolve, no paid service. Closed 2026-12-26: #330 is merged.",
       "lease": {
         "acquired": "2026-12-26T15:45:00+00:00",
         "expires": "2026-12-27T15:45:00+00:00"
@@ -6109,6 +6121,42 @@
       "lease": {
         "acquired": "2026-12-26T15:45:00+00:00",
         "expires": "2026-12-27T15:45:00+00:00"
+      }
+    },
+    {
+      "id": "T-PRD-005",
+      "title": "Pipeline: principles of measured references beside the creative plan",
+      "description": "The creative plan can be given a folder of reference records: it stores the principles that fit the topic and compares the pace of the draft with the measured references. Advice only.",
+      "owner": "claude:repository-coordinator",
+      "branch": "task/t-prd-005-references",
+      "worktree": "../CreatorStudio-worktrees/t-prd-005-references",
+      "status": "ACTIVE",
+      "depends_on": [],
+      "exclusive_resources": [],
+      "integration_agreements": [
+        "AGR-PRD-005-01"
+      ],
+      "owned_paths": [
+        "orchestrator/production/",
+        "orchestrator/tests/test_production.py",
+        "orchestrator/tests/test_production_e2e.py",
+        "AI_Creator_Studio_Documentation/PRODUCTION_PIPELINE.md"
+      ],
+      "acceptance_criteria": [
+        "Without the setting a project gives the same result as before",
+        "The notes name the reference and the measurement behind every principle and never change the edit by themselves",
+        "A damaged or empty folder is said, not hidden",
+        "One run uses a file of the asset library that a person approved, and none that is not approved"
+      ],
+      "test_requirements": [
+        "cd orchestrator && python -B -I -m unittest discover -s tests -p test_production.py",
+        "cd orchestrator && python -B -I -m unittest discover -s tests -p test_production_e2e.py",
+        "independent review of the exact diff"
+      ],
+      "integration_notes": "Claimed 2026-12-26 under Lukas's sprint of 2026-12-26 (coordination/mission-2026-12-25-pm/SPRINT-2026-12-26.md). Public sources, openly licensed files and generated media only; no real footage of the creator, no live Resolve, no paid service.",
+      "lease": {
+        "acquired": "2026-12-26T16:21:36+00:00",
+        "expires": "2026-12-27T16:21:36+00:00"
       }
     }
   ]
