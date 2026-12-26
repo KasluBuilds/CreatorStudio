@@ -609,6 +609,45 @@ class NewInputTests(RunnerCase):
         self.assertEqual(stages._pace(plan(seg(0, 0, 750), seg(750, 800, 1550))), {"seconds": 60.0, "changes": 1, "per_minute": 1.0})
         self.assertEqual(stages._pace(plan(seg(0, 0, 1500), seg(100, 0, 50, "p", "V2"), seg(0, 0, 900, "p", "A2", "audio")))["changes"], 2)
 
+    def library(self, **files):
+        from assets.library import AssetLibrary
+        from assets.models import AssetRecord, Category, Evidence, MediaType, RightsBasis, Watermark
+        lib = AssetLibrary(self.root / "library")
+        for name, tags in files.items():
+            src = self.root / f"{name}.png"
+            src.write_bytes(name.encode())
+            lib.add(AssetRecord(name, "A picture", Category.IMAGE, MediaType.IMAGE, tags=tags, source="site", creator="Bo", rights_basis=RightsBasis.CREATIVE_COMMONS, license_name="CC-BY-4.0",
+                                watermark_status=Watermark.CLEAR, attribution_text=f"{name} by Bo", evidence=[Evidence("license_page", "text", strength="document")]), src)
+            if name != "waiting":
+                lib.attest(name, "Ana Kovač", "human_review", "checked")
+        return str(lib.root)
+
+    def test_only_approved_files_whose_words_are_said_are_offered(self):
+        folder = self.library(phrase=["zalazak sunca"], oneword=["stablo"], forms=["stablo", "stabla"], short=["i", "na"], two=["stablo", "nebo"], waiting=["zalazak sunca"], often=["zalazak sunca", "stablo", "nebo"])
+        said = [{"text": t} for t in ("Zalazak sunca i stablo na brdu.", "Stabla su crna, nebo je crveno.")]
+        with mock.patch("production.stages.M.segments", return_value=said):
+            offers = stages._library_offers(self.ctx("asset_acquisition", asset_library=folder))
+            self.assertEqual([o["need_id"] for o in offers], ["library-often", "library-two", "library-phrase"])
+            self.assertEqual(stages._library_offers(self.ctx("asset_acquisition")), [])
+            self.assertEqual(stages._library_offers(self.ctx("asset_acquisition", asset_library=str(self.root))), [])
+
+    def test_an_offer_never_asks_an_outside_source(self):
+        asked = []
+
+        def resolve(needs, **kw):
+            asked.append(([n["need_id"] for n in needs], kw.get("providers", ()), kw.get("allow_external", False)))
+            ids = {"n1": "phrase", "library-two": "two"}
+            return mock.Mock(manifest={"assets": [{"asset_id": ids[n["need_id"]], "attribution": n["need_id"]} for n in needs]}, to_dict=lambda: {"outcomes": [{"need_id": n["need_id"], "status": "satisfied"} for n in needs]})
+        ctx = self.ctx("asset_acquisition", Services(asset_providers=("outside",)), asset_library=self.library(phrase=["zalazak sunca"], two=["stablo", "nebo"]), external_assets=True)
+        ctx.op = lambda name, what, fn: fn()
+        ctx.write_json(stages.NEEDS, [{"need_id": "n1"}])
+        ctx.write_json(stages.DRAFT, {"timeline": {"width": 1920, "height": 1080, "frame_rate": {"num": 25, "den": 1}}})
+        with mock.patch("production.stages.M.segments", return_value=[{"text": "Zalazak sunca, stablo i nebo."}]), mock.patch("asset_sources.resolve_needs", side_effect=resolve):
+            result = stages.asset_acquisition(ctx)
+        self.assertEqual(asked, [(["n1"], ("outside",), True), (["library-two"], (), False)])        # "phrase" already serves n1
+        self.assertIn("1 of 1 asset needs met; 1 more", result.summary)
+        self.assertEqual([a["asset_id"] for a in ctx.read_json(stages.MANIFEST)["assets"]], ["phrase", "two"])
+
     def test_feedback_sets_what_the_project_leaves_open(self):
         from creator_preferences import Store
         folder = self.root / "prefs"
