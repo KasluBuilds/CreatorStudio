@@ -393,7 +393,8 @@ class CollectTests(Case):
         self.assertEqual({x["id"] for x in closed}, {"reddit", "youtube-channel-feeds", "youtube-data-api", "tiktok-creative-center"})
         run = self.run_with({}, *closed)
         self.assertEqual(self.net.calls, [])
-        self.assertEqual({k: v["state"] for k, v in run["sources"].items()}, {"reddit": "forbidden", "youtube-channel-feeds": "forbidden", "youtube-data-api": "not_configured"})
+        self.assertEqual({k: v["state"] for k, v in run["sources"].items()}, {"reddit": "forbidden", "youtube-channel-feeds": "forbidden", "youtube-data-api": "not_configured",
+                                                                                 "tiktok-creative-center": "not_configured"})
 
     def test_the_budget_ends_a_run_and_is_not_the_fault_of_a_source(self):
         pages = {f"https://{x}.example.org/feed": rss(entry(link=f"https://news.example.org/{x}")) for x in "abc"}
