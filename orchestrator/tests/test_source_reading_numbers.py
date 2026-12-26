@@ -100,6 +100,8 @@ class NumberTests(unittest.TestCase):
 
     def test_the_day_a_page_was_read_is_no_count(self):
         self.assertFalse(states_a_number("Citation: Mistletoe genome claims a record (2026, December 23) retrieved 25 December 2026 from a journal"))
+        for text in ("About 1800 from Croatia took part.", "On 25 December 1800 plants from Croatia were shown."):
+            self.assertTrue(states_a_number(text), text)
 
     def test_a_comparison_is_no_second_size(self):
         def read(site, sentence):
