@@ -15,7 +15,7 @@ from typing import Mapping
 
 from research.safety import md_code, md_escape as e, sanitize_text
 
-from .kinds import COMMENTARY, SOCIAL, UNKNOWN
+from .kinds import COMMENTARY, REFERENCE, SOCIAL, UNKNOWN
 from .reading import FETCHED, READ, Reading, load_page, page_problem, place
 from .statements import Statement, holds
 from .web import ReadError, check_url, site
@@ -160,7 +160,7 @@ def to_markdown(report: Mapping) -> str:
     """For a person. Text from outside is escaped, so a page cannot add headings or links."""
     def who(x):
         parts = [", ".join(x["authors"][:3]) + (" and others" if len(x["authors"]) > 3 else "") or "author not stated", x["publisher"] or "publisher not stated",
-                 " and ".join([f"published {x['published']}"] * bool(x["published"]) + [f"changed {x['modified']}"] * bool(x["modified"])) or "date not stated", f"read {x['retrieved_on']}"]
+                 " and ".join([f"{'created' if x['kind'] == REFERENCE else 'published'} {x['published']}"] * bool(x["published"]) + [f"changed {x['modified']}"] * bool(x["modified"])) or "date not stated", f"read {x['retrieved_on']}"]
         return "; ".join(e(p, 400) for p in parts)
     out = [f"# {e(report['topic']) or 'Research'}", "", f"> {report['note']}", ""]
     s = report["searches"]
