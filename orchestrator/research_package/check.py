@@ -135,7 +135,7 @@ def _again(p: Mapping, folder: Path, add) -> None:
             wrong = [n for n in names if x["id"] in before and x[n] != before[x["id"]][n]]
             if wrong:
                 add(code, x["id"], f"not what the stored files give: {', '.join(wrong)}")
-            elif part == "claims" and x["id"] in before and x != before[x["id"]]:
+            elif x["id"] in before and x != before[x["id"]]:
                 add("PART_DIFFERS", x["id"], "not what the stored files give")
     for part in (made.keys() | p.keys()) - {"schema", "made_at", "sources", "claims", "sha256", "settings", "settings_notes"}:
         if part not in made or made[part] != p.get(part):

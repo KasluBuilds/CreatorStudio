@@ -182,7 +182,7 @@ def _choose_key(claims: list[dict], questions: Sequence[str], topic: str, source
     claims.sort(key=lambda c: (not c["key_for"], c["questions"][0], order.get(c["id"], 0)))        # the best first
 
 
-_CITES = re.compile(r"\bet al\b|\([^()]*\b(?:19|20)\d\d[a-z]?\)|^\W*citation:|\bretrieved \d")
+_CITES = re.compile(r"\bet al\b|\([^()]*\b(?:19|20)\d\d[a-z]?\)|^\W*[Cc]itation:|\bretrieved \d{1,2} (?:[A-Z][a-z]+) 20\d\d")
 _ASKED = re.compile(rf"(?<!\w)(?:{'|'.join(ASKED.values())})(?!\w)", re.I)
 
 
@@ -191,15 +191,18 @@ def asked_amounts(question: str) -> set[str]:
     return found - {"number"} or found                   # "how long" asks for a time, not for any number
 
 
-_IN_WORDS = {False: re.compile(r"\b(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|(?:thir|four|fif|six|seven|eigh|nine)teen|(?:twen|thir|for|fif|six|seven|eigh|nine)ty|half|once|"
-                               r"(?:every|each|per|an?) (?:hour|day|week|month|year)|hourly|daily|weekly|monthly|yearly|annually)\b", re.I),
-             True: re.compile(r"\b(?:dva|dvije|tri|četiri|pet|šest|sedam|osam|devet|deset|(?:jeda|dva|tri|četr|pet|šes|sedam|osam|devet)naest|(?:dva|tri|četr|pe|šez|sedam|osam|deve)deset|sto|pola|jednom|"
-                              r"svak\w+ (?:sat|dan|tjedan|mjesec|godin)\w*|dnevno|tjedno|mjesečno|godišnje)\b", re.I)}
+_NUMBERS = {False: r"two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|(?:thir|four|fif|six|seven|eigh|nine)teen|(?:twen|thir|for|fif|six|seven|eigh|nine)ty",
+            True: r"dva|dvije|tri|četiri|pet|šest|sedam|osam|devet|deset|(?:jeda|dva|tri|četr|pet|šes|sedam|osam|devet)naest|(?:dva|tri|četr|pe|šez|sedam|osam|deve)deset|sto"}
+_OFTEN = {False: r"half|once|(?:every|each|per|an?) (?:hour|day|week|month|year)|hourly|daily|weekly|monthly|yearly|annually",
+          True: r"pola|jednom|svak\w+ (?:sat|dan|tjedan|mjesec|godin)\w*|dnevno|tjedno|mjesečno|godišnje"}
+_IN_WORDS = {hr: re.compile(rf"\b(?:{_NUMBERS[hr]}|{_OFTEN[hr]})\b", re.I) for hr in (False, True)}
+_TIME = re.compile(rf"\b(?:an?|one|half an?|a few|few|several|many|jedan|jednu|pola|nekoliko|par|{_NUMBERS[False]}|{_NUMBERS[True]})[\s-]+(?:(?:to|or|do|ili)[\s-]+\w+[\s-]+)?"
+                   r"(?:(?:full|whole|punih?|cijel\w+)\s+)?(?:minut\w*|hours?|days?|weeks?|months?|years?|sat[ai]?|dana?|tjed(?:an|na|ana)|mjesec[ai]?|godin[aeu])\b", re.I)
 
 
 def _stated(c: Mapping, size) -> set[str]:
-    kinds = {a.what for a in amounts(c["text"], c["language"])}
-    return kinds | ({"number"} if states_a_number(c["text"]) or _IN_WORDS[c["language"] == "hr"].search(c["text"]) or size and kinds & size[1] else set())
+    kinds = {a.what for a in amounts(c["text"], c["language"])} | ({"time"} if _TIME.search(c["text"]) else set())
+    return kinds | ({"number"} if states_a_number(c["text"]) or _IN_WORDS[c["language"].lower().startswith("hr")].search(c["text"]) or size and kinds & size[1] else set())
 
 
 def _fits(a: Mapping, b: Mapping) -> bool:
