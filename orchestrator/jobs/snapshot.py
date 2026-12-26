@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 import time
 from collections import Counter
 from datetime import datetime, timezone
@@ -47,10 +48,28 @@ def build_snapshot(root: Path, reader: Reader | None = None, now: datetime | Non
             "written_every_seconds": every, "commands_run_in": "orchestrator", "counts": {s: counts[s] for s in STATUSES}, "jobs": jobs, "notes": notes}
 
 
+def _ours(file: Path) -> bool:
+    """Whether there is nothing to lose: no file, or a snapshot of this program. A file that cannot be read is an OSError and is not replaced."""
+    for left in range(20, -1, -1):
+        try:
+            with open(file, "rb") as fh:
+                return re.match(rb'\s*\{[^{}\[\]]*"product"\s*:\s*"' + PRODUCT.encode() + b'"', fh.read(400)) is not None
+        except FileNotFoundError:
+            return True
+        except PermissionError:                 # a folder, or another program holds it for a moment
+            if file.is_dir():
+                return False
+            if not left:
+                raise
+            time.sleep(0.05)
+
+
 def write_snapshot(file: Path, snapshot: dict, root: Path) -> None:
     file = Path(file).resolve()
     if file.is_relative_to((Path(root) / "Projects").resolve()) or file.is_relative_to((Path(root) / "Incoming").resolve()):
         raise ValueError("the snapshot must not lie in Projects or Incoming")
+    if not _ours(file):
+        raise ValueError(f"{file.name} is there already and is not a snapshot of this program; it is not replaced")
     for left in range(20, -1, -1):
         try:
             return util.atomic_write_text(file, util.pretty_json(snapshot))
