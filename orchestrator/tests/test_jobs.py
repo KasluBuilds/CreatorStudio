@@ -272,6 +272,49 @@ class ContentTests(Base):
         self.assertTrue(any("SOURCE_MEDIA_MISSING" in w and "clip one.mp4" in w for w in j["warnings"]))
         self.assertTrue(any("not used" in w for w in j["warnings"]))
 
+    def test_names_of_users_and_curly_quotes(self):
+        from jobs.text import clean
+        p = Path("C:/x/Projects/film") if os.name == "nt" else Path("/x/Projects/film")
+        for text in (r"no access to C:\Users\ana", "no access to C:/Users/ana, try again", "no access to /home/ana"):
+            self.assertNotIn("ana", clean(text, p).replace("again", ""), text)
+        self.assertIn("clip.mp4", clean("/home/ana/clip.mp4 is damaged", p))
+        self.assertNotIn("ana", clean("/home/ana/clip.mp4 is damaged", p))
+        for text in ("cut „moje riječi“ here", "cut “my words” here", "cut «mes mots» here"):
+            self.assertEqual(clean(text, p), 'cut "(left out)" here')
+        for text in ('Rekao je „moje riječi" jutros', 'Rekao je «moje riječi', 'Rekao je “moje riječi i još'):
+            self.assertNotIn("riječi", clean(text, p), text)
+        self.assertEqual(clean('a 5" screen', p), 'a 5" screen')
+        self.assertIn("doesn't", clean("it doesn't fit, isn't it", p))
+
+    def test_only_a_snapshot_is_replaced(self):
+        out = self.root / "out.json"
+        for text in ("CreatorStudio jobs: my own notes", '{"notes": ["CreatorStudio jobs"]}', '{"title": "CreatorStudio jobs"}', ""):
+            write(out, text)
+            with self.subTest(text), self.assertRaises(ValueError):
+                write_snapshot(out, build_snapshot(self.root), self.root)
+            self.assertEqual(out.read_text(encoding="utf-8"), text)
+        out.unlink()
+        for _ in range(2):                      # new, then in place of an older one
+            write_snapshot(out, build_snapshot(self.root), self.root)
+        with mock.patch("jobs.snapshot.open", side_effect=PermissionError, create=True), mock.patch("jobs.snapshot.time.sleep"), self.assertRaises(PermissionError):
+            write_snapshot(out, build_snapshot(self.root), self.root)          # nobody can say what is in it
+
+    def test_a_user_name_with_a_space(self):
+        p = Path("D:/made/Projects/x")
+        for start in ("C:\\Users\\", "C:\\\\Users\\\\", "C:/Users/", "/Users/", "/home/"):
+            sep = "\\" if "\\" in start else "/"
+            with self.subTest(start):
+                self.assertEqual(clean(f"missing: {start}Ana Horvat{sep}Videos{sep}Family{sep}clip.mp4", p), "missing: …/clip.mp4")
+                self.assertEqual(clean(f"no access to {start}Ana Horvat", p), "no access to …")
+                self.assertEqual(clean(f"no access to {start}ana again", p), "no access to … again")
+        self.assertEqual(clean("C:\\Users\\ana\\a.mp4 and D:\\Film Two\\b.mp4", p), "…/a.mp4 and …/b.mp4")
+        for between in (", ", " ", ",", "; ", ";"):              # a list of paths, as the question about unknown recordings writes it
+            for second in ("C:\\Users\\ana\\Videos\\b.mp4", "D:/Users/Ana Horvat/b.mp4"):
+                with self.subTest(between + second):
+                    self.assertEqual(clean(f"C:\\Users\\ana\\a.mp4{between}{second}", p), f"…/a.mp4{between}…/b.mp4")
+        for name in ("C:\\Users\\Ana Özil", "\\\\nas\\Users\\ana", "/mnt/c/Users/ana"):
+            self.assertEqual(clean(f"no access to {name}", p), "no access to …")
+
     def test_paths_in_text(self):
         project = Path("C:/studio/Projects/film") if os.name == "nt" else Path("/studio/Projects/film")
         for text, want in ((r"open D:\My Films\a b\c.mov now", "open …/c.mov now"), (r"\\server\share\x\y.mov", "…/y.mov"), ("see /home/ana/My Films/x y.mov now", "see …/x y.mov now"),
@@ -384,7 +427,7 @@ class FileTests(Base):
                 asked.assert_called_once()
             left = write(p.dir / Project.LOCK_FILE, "pid=1")            # a crash long ago: nobody is writing
             os.utime(left, (time.time() - 500,) * 2)
-            self.assertEqual(self.job(p, reader=r)["status"], "not_started")
+            self.assertEqual(self.job(p, reader=r)["status"], "interrupted")            # also for a viewer that watched before
             self.assertEqual(self.job(p)["status"], "interrupted")
             self.assertTrue(left.exists())
 
@@ -403,6 +446,15 @@ class FileTests(Base):
             self.assertEqual(self.job(p, reader=r)["status"], "not_started")
         p.start_stage("ingest")
         self.assertEqual(self.job(p, reader=r)["status"], "interrupted")
+
+    def test_a_foreign_file_is_never_replaced(self):
+        mine = write(self.root.parent / "notes.json", '{"mine": true}')
+        with self.assertRaises(ValueError):
+            write_snapshot(mine, build_snapshot(self.root), self.root)
+        self.assertEqual(mine.read_text(encoding="utf-8"), '{"mine": true}')
+        out = self.root.parent / "jobs.json"
+        for _ in range(2):
+            write_snapshot(out, build_snapshot(self.root), self.root)
 
     def test_snapshot_must_not_lie_among_projects(self):
         with self.assertRaises(ValueError):
