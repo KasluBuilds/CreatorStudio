@@ -282,6 +282,19 @@ class Hunting(unittest.TestCase):
         self.assertEqual((r["looked_at"][0]["decision"], r["result"]["status"]), ("failed", "made here"))
         self.assertFalse(any(f["usable"] for f in catalogue.find(self.root, "whoosh") if not f["asset_id"].startswith("gen-")))
 
+    def test_an_arrow_or_a_title_bar_is_drawn_and_kept(self):
+        down = dict(down=("archive.org", "commons.wikimedia.org"))
+        for words, text, name in ((("arrow", "pointing left"), "", "arrow-left"), (("arrow",), "", "arrow-right"), (("arrow",), "Dva savjeta", "title-")):
+            first, again = (self.hunt(Net(**down), reference("graphic", words), text=text)["result"] for _ in range(2))
+            self.assertEqual((first["status"], first["sha256"]), ("made here", again["sha256"]))
+            self.assertTrue(Path(first["path"]).name.startswith(name), first["path"])
+        path = self.root / "generated" / "arrow-right.png"
+        path.write_bytes(b"mine")
+        r = self.hunt(Net(**down), reference("graphic", ("arrow",)))
+        self.assertNotEqual(r["result"]["status"], "made here")
+        self.assertTrue(any("OUTPUT_EXISTS" in p for p in r["problems"]))
+        self.assertEqual(path.read_bytes(), b"mine")
+
     def test_without_a_source_a_simple_original_is_made(self):
         r = self.hunt(Net(down=("archive.org", "commons.wikimedia.org")))
         self.assertEqual((len(r["problems"]), r["result"]["status"], r["result"]["path"]), (2, "made here", "generated/sound-whoosh.wav"))

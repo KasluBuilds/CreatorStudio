@@ -74,6 +74,8 @@ metrics of the installed font (Segoe UI, Arial or DejaVu Sans), libass draws, an
 must be there, no line may be wider than measured, the outer margin must be empty. Text that does not fit is refused.
 Contrast is checked (at least 4.5:1). `<name>.provenance.json` records generator, version, parameters and sha256.
 
+`arrow` draws one curved arrow (PNG with alpha; right, down, left or up). The resolver does not use it; `asset_hunt` does.
+
 Words come only from the need. Without `title`, a card or label shows the **description word for word**. A diagram needs
 `data`, or a description in one of these forms; otherwise the need is unmet (`DIAGRAM_NEEDS_DATA`), nothing is invented:
 
