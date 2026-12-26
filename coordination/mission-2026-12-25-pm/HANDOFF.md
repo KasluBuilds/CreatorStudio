@@ -1,6 +1,6 @@
 # Handoff: research mission of 2026-12-25 and recovery mission of 2026-12-26
 
-**Canonical handoff.** Updated 2026-12-26, 04:15 (Europe/Zagreb). GitHub, `PROJECT_STATUS.json` and `ACTIVE_TASKS.json` win where they disagree with this file.
+**Canonical handoff.** Updated 2026-12-26, 04:22 (Europe/Zagreb). GitHub, `PROJECT_STATUS.json` and `ACTIVE_TASKS.json` win where they disagree with this file.
 The log of the running mission, with one entry for every review cycle, is `LOG-2026-12-26.md` in this folder.
 
 ## The mission (REPORTED: from the text Lukas gave the session on 2026-12-26)
@@ -8,10 +8,10 @@ The log of the running mission, with one entry for every review cycle, is `LOG-2
 - Until 2026-12-27, 09:30 (Europe/Zagreb): recover the work that was cut off, finish the open pull requests, take over the WIP branches, make the Research Agent reliable with a daily collection, connect it to production, work off known defects, test the final state, and end with a report.
 - Limits: everything through task branches, CI and an independent review; no push to `main`, no force-push; no second Main or Supervisor; nothing deleted that is not committed; `Research/topics/store` and `Projects/` are user data and stay on this computer; no real footage and no change in Resolve; what needs a decision of Lukas waits for Lukas.
 
-## State (OBSERVED 2026-12-26, 04:12)
+## State (OBSERVED 2026-12-26, 04:20)
 
 - The Development Supervisor has been stopped since 2026-11-22: no authoritative Main, no lock. One interactive session acts as Main. The Supervisor was not started, because it would create a second Main.
-- `main` is `7b8aa43`.
+- `main` is `3a948c2`; the main folder is on the same commit.
 
 | PR | What | State |
 |---|---|---|
@@ -21,19 +21,25 @@ The log of the running mission, with one entry for every review cycle, is `LOG-2
 | #314 T-OPS-001 | dashboard, smaller findings | MERGED `ec9d55a` |
 | #312 T-RDR-001 | `topic_radar` | MERGED `c5cbdf2` |
 | #317 T-RSR-005 | questions for a size need a quote with a number | MERGED `7b8aa43` |
-| #318 T-TSR-001 | daily collection started by Windows | CI passed; second review running |
+| #318 T-TSR-001 | daily collection started by Windows | MERGED `3a948c2` |
 | #319 T-PRD-004 part 3 | `production start --research FOLDER` | CI passed; first review running; behind `main` |
-| #320 T-RPK-001 part 2 | number rule for key quotes, check of every part | CI passed; review running; goes in after #319 |
+| #320 T-RPK-001 part 2 | questions for a size, `check` compares the parts | first review asked for changes; repaired, second review running; goes in after #319 |
 | #316 T-OVN-002 | these records | first review asked for changes; they are in this version |
 | #321 T-STA-001 | `FileLock` of `creator_state` | draft, a proposal; only Lukas decides |
 | #34, #31 | Creator DNA core (conflicts with `main`), 10 lines of rules for ChatGPT | not of this mission; Lukas decides |
 
+## Daily collection (OBSERVED 2026-12-26, 04:15)
+
+Active. One entry in the Task Scheduler of Windows, "CreatorStudio topic collection", 12:00 and 20:00 local time, running the code of the main folder with the store `Research/topics/store`.
+It was started once through Windows after it was made: all 16 sources delivered, 1060 lines in `items.jsonl` instead of 505, and the old lines are unchanged. A start by the clock itself has not been seen yet.
+Check it from the main folder: `cd orchestrator; python -B -m topic_sources schedule status` (exit 1 = a problem). Turn it off: `schedule off`; the store stays.
+
 ## Next, in this order
 
-1. Merge #318, #319 and #320 when they are approved. After each merge the next branch takes over `main`, `dev_supervisor.testreq run --task <id>` runs again, and the check must pass.
-2. After #318: update the main folder to `origin/main`, then there `cd orchestrator; python -B -m topic_sources schedule on --store <main folder>/Research/topics/store`, start it once, and read `schedule status`. The daily collection is NOT active before that.
-3. Small follow-ups: `source_reading/README.md` and the creation date in `source_reading/report.py` (T-RSR-005); see "Known smaller defects".
-4. The whole orchestrator test suite on the final `main`.
+1. Merge #319, then #320, when they are approved. After each merge the next branch takes over `main`, `dev_supervisor.testreq run --task <id>` runs again, and the check must pass.
+2. Branch `task/t-rsr-005-report` (`9b7854b`, tests pass, no pull request yet): README of `source_reading`, "created" instead of "published" for reference works. It needs the owned paths of these records on `main`.
+3. The whole orchestrator test suite on the final `main`.
+4. After 12:00 and 20:00: read `schedule status` to see that the clock started it.
 
 `wip/t-rsr-005-numbers` and `wip/pm-integration` are taken over by #317, #319 and #320. `wip/t-prd-004-b` is superseded by #311. None is deleted.
 
@@ -88,4 +94,6 @@ Left where it was. No worktree or branch was deleted or changed. A copy is in `.
 - #311: in projects finished before it, `set prices=` does not open `completion` again; the wording "at least less than 0.01".
 - `source_reading` can still print a creation date as "published" in `research/report.md`.
 - `source_reading`: "about ninety years old" loses to sentences with a digit; a year at the start of a sentence counts as a number.
+- `topic_sources schedule status`: a source with a pause of more than 36 hours drops off the list of failures; a crash with result 1 is hidden by a later run by hand; an entry that Windows never started shows
+  no problem, only `last_start never`.
 - `jobs`: file names behind a folder called Home or Users can be hidden in an error text.

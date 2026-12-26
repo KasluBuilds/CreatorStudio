@@ -11,6 +11,7 @@ before `51fcd85`, so nothing earlier is listed here and nothing is reconstructed
 - `production` (#311, `T-PRD-004` part 2): calls story signals, platform checks, costs, subject detection and the research report. All optional.
 - `jobs` and Orbit (#306): a dashboard of productions from the recorded state; it reads under the project's own lock; very rarely that can make a save fail once (T-STA-001). Paths in error texts are shortened (#314).
 - `topic_radar` (#312): the same story once, explained trend states and scores. `source_reading` (#317): a question for a size, an age or a count needs a quote with a number.
+- `topic_sources schedule` (#318): one daily collection started by Windows, with a status that asks Windows and the store. tportal and Večernji list are on.
 - No milestone changed its state. Tests use generated media and made-up pages, plus one live run on 2026-12-25: a collection of public sources and research packages built from public pages. Nothing is VERIFIED.
 
 ## 2026-12-25 — overnight mission: checks, research, preferences, key moments, people, costs (`T-OVN-001` and tasks)
