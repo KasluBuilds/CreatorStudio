@@ -16,13 +16,14 @@ _HR = re.compile(r"[čćžšđ]|\b(?:koji|koja|koje|kako|koliko|gdje|kada|zbog|m
 
 
 # names of programs and companies; "human:Claude Dupont" stays a person
-_PROGRAM = re.compile(r"(?:\w*gpt|claude|codex|gemini|copilot|llama|mistral|grok|deepseek|qwen|"
-                      r"openai|anthropic|ai|llm|bot|robot|chatbot|assistant|agent|model|program|script|system|supervisor|worker|topic_\w+|research_\w+|production)(?:[\s._/-]*(?:v?\d[\w.]*|code|opus|sonnet|haiku|fable|pro|mini|ai|bot|assistant|agent|model))*", re.I)
+_NAMES = (r"codex|gemini|copilot|llama|mistral|grok|deepseek|qwen|claude|opus|sonnet|haiku|fable|openai|anthropic|ai|llm|bot|robot|chatbot|assistant|agent|model|program|script|system|"
+          r"supervisor|worker|production")
+_PROGRAM = re.compile(rf"(?:(?:topic|research)_\w+|(?:\w{{0,20}}gpt|(?:{_NAMES})+)(?:v?\d[\w.]*|code|pro|mini)*+(?:[\s._/-]+(?:v?\d[\w.]*|(?:{_NAMES}|gpt|code|pro|mini)+))*+)", re.I)
 
 
 def is_person(by: Any) -> bool:
     """"human:<name>" and not the name of a program. That the person is real cannot be checked."""
-    return isinstance(by, str) and bool(PERSON.fullmatch(by)) and not _PROGRAM.fullmatch(by.split(":", 1)[1].strip())
+    return isinstance(by, str) and bool(PERSON.fullmatch(by)) and not _PROGRAM.fullmatch(by.split(":", 1)[1].strip()[:MAX_TEXT])
 
 
 class ChoiceError(ValueError):

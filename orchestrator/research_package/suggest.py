@@ -61,16 +61,17 @@ TEXT = {
 }
 RISKS = {
     "health": r"health\w*|medic\w+|disease\w*|cancer|allerg\w+|dose|dosage|symptom\w*|infect\w+|therap\w+|spores?|"
-              r"doses|dosing|intake|daily|a day|supplement\w*|tincture\w*|"
+              r"doses|dosing|intake|daily|a day|supplement\w*|tincture\w*|psilocyb\w*|psilocib\w*|"
               r"zdravl\w+|lije[kč]\w*|bolest\w*|rak|alergi\w+|doz[aeu]|simptom\w*|spor[ea]|unos\w*|dnevn\w*|uzima\w*|tinktur\w*",
     "food": r"forag\w+|wild (?:mushrooms?|fungi|plants?|species|berries|food)|edible\w*|poisonous|toxic\w*|look-?alikes?|"
             r"eat|eats|eaten|eating|ate|drink\w*|drank|teas?|raw|swallow\w*|"
             r"otrovn\w+|jestiv\w*|samonik\w+|branj\w+|brati|beru|sakuplja\w*|"
             r"jesti|jede\w*|piti|pije\w*|čaj\w*|sirov\w*",
     "chemicals": r"chemical\w*|pesticid\w*|fungicid\w*|bleach|peroxide|formal\w+|lime|chlorin\w*|acid|poison\w*|hydroxide\w*|lye|caustic\w*|"
-                 r"ammonia|ethanol|methanol|alcohol\w*|solvent\w*|"
+                 r"ammonia|ethanol|methanol|alcohol\w*|solvent\w*|nitrogen|petrol|gasoline|sul(?:ph|f)ur\w*|arsenic\w*|mercury|cyanide\w*|"
                  r"kemikalij\w*|pesticid\w*|fungicid\w*|izbjeljiva\w+|peroksid\w*|vapn\w*|klor\w*|kiselin\w*|otrov\w*|"
-                 r"hidroksid\w*|lužin\w*|kaustičn\w*|sod[aeu]|amonijak\w*|etanol\w*|metanol\w*|alkohol\w*|otapal\w*",
+                 r"hidroksid\w*|lužin\w*|kaustičn\w*|sod[aeu]|amonijak\w*|etanol\w*|metanol\w*|alkohol\w*|otapal\w*|"
+                 r"dušik\w*|benzin\w*|sumpor\w*|arsen\w*|živ[aeu]|cijanid\w*",
     "safety": r"autoclav\w*|pressure|boil\w*|steam\w*|steril\w+|electric\w*|voltage|flam\w+|explos\w+|knife|saw|gas|burners?|"
               r"autoklav\w*|tlak\w*|kipu\w+|par[aeu]|struj\w+|napon\w*|zapaljiv\w*|eksploz\w+|nož\w*|pil[aeu]|plin\w*|plamen\w*",
     "law": r"law|laws|legal\w*|illegal\w*|permit\w*|licen[cs]e\w*|regulat\w+|banned|zakon\w*|dozvol\w+|propis\w*|zabran\w+|kazn\w+",
@@ -79,7 +80,7 @@ RISKS = {
               r"žrtv\w+|osumnjičen\w*|dijete|djeca|djec[ei]|maloljet\w+|pacijent\w*|susjed\w*",
 }
 _RISKS = {k: re.compile(rf"(?<!\w)(?:{v})(?!\w)", re.I) for k, v in RISKS.items()}
-HOT = 60                                # °C
+HOT, COLD = 60, -30                     # °C
 _BY_AMOUNT = {"temperature": "temperature", "time": "time", "mass": "graphic", "volume": "graphic", "share": "graphic",
               "parts": "graphic", "pH": "graphic", "length": "graphic", "light": "graphic"}
 _NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
@@ -134,9 +135,9 @@ def visuals(questions: Sequence[str], claims: Sequence[Mapping], conflicts: Sequ
     return out
 
 
-def risks(questions: Sequence[str], claims: Sequence[Mapping], angle: str, language: str) -> list[dict]:
+def risks(questions: Sequence[str], claims: Sequence[Mapping], choice: Mapping, language: str) -> list[dict]:
     """From lists of words. A hit is a reason to look, no hit is no clearance."""
-    places = [("angle", angle), *((f"q{i + 1}", q) for i, q in enumerate(questions)), *((c["id"], c["text"]) for c in claims)]
+    places = [("topic", choice["topic"]["title"]), ("angle", choice["angle"]), ("audience", choice["audience"]), *((f"q{i + 1}", q) for i, q in enumerate(questions)), *((c["id"], c["text"]) for c in claims)]
     out = []
     for kind, pattern in _RISKS.items():
         hits = [(where, [w.casefold() for w in pattern.findall(text)] + (_hot(text) if kind == "safety" else [])) for where, text in places]
@@ -147,13 +148,18 @@ def risks(questions: Sequence[str], claims: Sequence[Mapping], angle: str, langu
 
 
 def _hot(text: str) -> list[str]:
-    return [a.as_written for a in amounts(text) if a.what == "temperature" and a.high >= HOT]
+    return [a.as_written for a in amounts(text) if a.what == "temperature" and (a.high >= HOT or a.low <= COLD)]
 
 
-def unsupported(text: str, allowed: Iterable[str]) -> list[str]:
-    """Numbers and names in `text` that `allowed` (quotes, and what the person wrote) does not contain."""
+def contents(allowed: Iterable[str]) -> tuple[set[str], set[str]]:
+    """The numbers and words of all these texts. Made once, however many lines are compared with them."""
     allowed = " \n ".join(allowed)
-    numbers, words = set(_NUMBER.findall(allowed)), {w.casefold() for w in _NAME.findall(allowed)}
+    return set(_NUMBER.findall(allowed)), {w.casefold() for w in _NAME.findall(allowed)}
+
+
+def unsupported(text: str, allowed: Iterable[str] | tuple[set[str], set[str]]) -> list[str]:
+    """Numbers and names in `text` that `allowed` (quotes, and what the person wrote; or their `contents`) does not contain."""
+    numbers, words = allowed if isinstance(allowed, tuple) else contents(allowed)
     out = [n for n in _NUMBER.findall(text) if n not in numbers]
     for m in _NAME.finditer(text):
         w = m.group()

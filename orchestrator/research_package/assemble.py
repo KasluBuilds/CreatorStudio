@@ -11,7 +11,7 @@ from typing import Mapping, Sequence
 
 from research.safety import AUTHOR_MAX, sanitize_text
 from source_reading.kinds import ACADEMIC, COMMENTARY, PRIMARY, REFERENCE, SOCIAL, UNKNOWN
-from source_reading.statements import _meet, amounts, stems
+from source_reading.statements import HOW_MUCH, _asked_size, _meet, amounts, states_a_number, stems
 from source_reading.web import site
 
 from . import suggest
@@ -26,7 +26,7 @@ RENEW_AFTER_DAYS = {"breaking": 1, "temporary_spike": 3, "emerging": 7, "weak_si
 KEY_PER_QUESTION = 4                     # as many as a section of the outline takes
 ASKED = {"temperature": r"temperat\w*|how (?:hot|warm|cold)|stupnj\w*",
          "time": r"how long|how many (?:days|weeks|months|hours|minutes)|koliko (?:dugo|traje|dana|tjedana|mjeseci|sati|minuta)",
-         "pH": r"ph", "share": r"humidity|percentage|what share|vlag\w*|vlažnost\w*|post(?:o|ot\w*)"}
+         "pH": r"ph", "number": HOW_MUCH.pattern, "share": r"humidity|percentage|what share|vlag\w*|vlažnost\w*|post(?:o|ot\w*)"}
 OLD_NEWS_DAYS = 30                      # for a topic whose state is breaking, temporary_spike or emerging
 
 
@@ -60,7 +60,7 @@ def package(choice: Mapping, report: Mapping, reading: Mapping, language: str, n
         "unknowns": _unknowns(topic, report, claims, sources, questions, today),
         "directions": suggest.directions(questions, claims, disputes, language),
         "visuals": suggest.visuals(questions, claims, disputes, language),
-        "risks": suggest.risks(questions, claims, choice["angle"], language), "freshness": _freshness(topic, sources, quoted, today)}
+        "risks": suggest.risks(questions, claims, choice, language), "freshness": _freshness(topic, sources, quoted, today)}
 
 
 def mended(reading: Mapping, found: Mapping) -> dict:
@@ -71,18 +71,18 @@ def mended(reading: Mapping, found: Mapping) -> dict:
         origin = dict(s.get("came_from") or {})
         if origin.get("authors") == PDF_PROPERTIES and s["authors"]:
             listed = [sanitize_text(a, AUTHOR_MAX) for a in found.get(s["url"], {}).get("authors") or () if isinstance(a, str)]
-            note = f"according to the file's properties the author is {', '.join(s['authors'])}; not taken over, because nothing else names this author"
-            same = {a.casefold() for a in listed} == {a.casefold() for a in s["authors"]}
+            unknown = [a for a in s["authors"] if a.casefold() not in {x.casefold() for x in listed}]
+            note = f"according to the file's properties the author is {', '.join(unknown)}; not taken over, because nothing else names this author"
             origin.update(authors="the index that found it") if listed else origin.pop("authors")
-            s = {**s, "authors": listed, "came_from": origin, "notes": [*(s.get("notes") or ()), *([] if same else [note])]}
+            s = {**s, "authors": listed, "came_from": origin, "notes": [*(s.get("notes") or ()), *([note] if unknown else [])]}
         sources.append(s)
     return {**reading, "sources": sources}
 
 
 def _date(kind: str, published: str | None, modified: str | None) -> str:
     """The date with its name. What an encyclopaedia states as published is the day the article was created."""
-    if modified and modified[:10] > (published or ""):
-        return f"changed {modified[:10]}"
+    if modified and modified[:10] >= (published or "") and (kind == REFERENCE or modified[:10] != published):
+        return f"changed {modified[:10]}" if kind == REFERENCE or not published else f"published {published}, changed {modified[:10]}"
     if not published:
         return "no date"
     return f"created {published}, last change not stated" if kind == REFERENCE else f"published {published}"
@@ -135,8 +135,8 @@ def _conflicts(report: Mapping, claims: Mapping[str, dict], same: Mapping[str, s
         wa, wb = stems(a["text"]), stems(b["text"])
         close = len(wa & wb) >= 3 and len(wa & wb) >= 0.5 * min(len(wa), len(wb))
         if close:
-            a["differs_from"].append(b["id"])
-            b["differs_from"].append(a["id"])
+            for x, y in ((a, b), (b, a)):
+                x["differs_from"] += [y["id"]] * (y["id"] not in x["differs_from"])          # they may differ in two things
         out.append(analysis(f"The sources differ about: {d['what']}. " +
                             (d["note"] if close else "They share few words, so they probably speak of different things."), close=close,
                             claims=[a["id"], b["id"]],
@@ -154,7 +154,7 @@ def _choose_key(claims: list[dict], questions: Sequence[str], topic: str, source
     for c in claims:
         c["key_for"], c["not_mentioned"] = [], []
     for i, q in enumerate(questions, 1):
-        wanted, left, taken = asked_amounts(q), [], []
+        wanted, size, left, taken = asked_amounts(q), _asked_size(q), [], []
         for c in claims:
             if f"q{i}" not in c["questions"]:
                 continue
@@ -165,10 +165,13 @@ def _choose_key(claims: list[dict], questions: Sequence[str], topic: str, source
             if wanted:                                   # a temperature, but of what?
                 rest = re.findall(r"[^\W\d_]{4,}", _ASKED.sub(" ", q))
                 c["not_mentioned"] = [w for w in rest if stems(w) and not stems(w) & (stems(c["text"]) | about)]
-            if not wanted or wanted & {a.what for a in amounts(c["text"], c["language"])}:
+            if not wanted or wanted & _stated(c, size):
                 words, title = stems(c["text"]), stems(sources[c["source"]]["title"])
-                left.append((2 * len(words & (stems(q) - about)) + min(1, len(words & about)) + min(2, len(title & about)) + (c["kind"] in (PRIMARY, ACADEMIC))
-                             + any(a.what != "year" for a in amounts(c["text"], c["language"])) - 2 * bool(_CITES.search(c["text"])), c))
+                named = 2 * len(words & (stems(q) - about)) + min(1, len(words & about))
+                if "number" in wanted:                       # the size word is no subject; the size that was asked for goes before any other number
+                    named = len(words & stems(HOW_MUCH.sub(" ", q))) + (3 * bool(size[0].search(c["text"])) if size else 0)
+                left.append((named + min(2, len(title & about)) + (c["kind"] in (PRIMARY, ACADEMIC))
+                             + ("number" not in wanted and any(a.what != "year" for a in amounts(c["text"], c["language"]))) - 2 * bool(_CITES.search(c["text"])), c))
         while left and len(taken) < KEY_PER_QUESTION:
             best = max(left, key=lambda x: x[0] - 2 * sum(site(t["url"]) == site(x[1]["url"]) for t in taken))
             left.remove(best)
@@ -182,7 +185,13 @@ _ASKED = re.compile(rf"(?<!\w)(?:{'|'.join(ASKED.values())})(?!\w)", re.I)
 
 
 def asked_amounts(question: str) -> set[str]:
-    return {what for what, words in ASKED.items() if re.search(rf"(?<!\w)(?:{words})(?!\w)", question, re.I)}
+    found = {what for what, words in ASKED.items() if re.search(rf"(?<!\w)(?:{words})(?!\w)", question, re.I)}
+    return found - {"number"} or found                   # "how long" asks for a time, not for any number
+
+
+def _stated(c: Mapping, size) -> set[str]:
+    kinds = {a.what for a in amounts(c["text"], c["language"])}
+    return kinds | ({"number"} if states_a_number(c["text"]) or size and kinds & size[1] else set())
 
 
 def _fits(a: Mapping, b: Mapping) -> bool:
@@ -279,7 +288,7 @@ def _unknowns(topic: Mapping, report: Mapping, claims: Sequence[Mapping],
                                 f"{', '.join(key[0]['not_mentioned'])}. It is probably no answer to: {q}",
                                 code="PERHAPS_NO_ANSWER", question=f"q{i}"))
         if len({site(c["url"]) for c in key}) == 1:
-            out.append(analysis(f"Only one site speaks about: {q}", code="ONE_VOICE", question=f"q{i}"))
+            out.append(analysis(f"Only one site has a key quote for: {q}", code="ONE_VOICE", question=f"q{i}"))
     news = topic.get("state") in ("breaking", "temporary_spike", "emerging")
     for s in sources:
         if s["id"] not in {c["source"] for c in claims if c["key_for"]}:
