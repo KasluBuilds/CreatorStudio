@@ -82,7 +82,7 @@ topic_sources -> topic_radar -> choice (a person) -> research_package -> outline
 | choice | a named person picks one topic and writes the angle, the audience and the questions. Names of known programs are refused; the name is a statement by whoever wrote the file | the file is read by `research_package` (unit-tested) |
 | `research_package` | searches, reads, joins exact quotes with typed analysis and suggestions, checks every quote against the stored page | implemented, unit-tested; live only as described in its README |
 | outline and talking points | what to cover, with which evidence, and what only the creator can add; never a line to speak | implemented, unit-tested |
-| `production` | `start --research <package>` takes over the settings, the research and the outline after checking the package; nothing is searched again | implemented, tested on made-up pages and generated footage; a real run is NOT TESTED |
+| `production` | takes `production_settings.json` as the project's `production.json`; it searches and reads again by itself | the settings load (unit-tested); a real run with them is NOT TESTED |
 
 Sources in use, all free and without a key: Wikipedia (hr, en), Crossref, Europe PMC, arXiv; on request GDELT (news), Hacker News (discussions, leads only) and a SearXNG web search whose address the user sets. PDFs are read when the optional module `pymupdf` is installed.
 
@@ -93,3 +93,4 @@ Sources in use, all free and without a key: Wikipedia (hr, en), Crossref, Europe
 - How should Croatian-language sources and English-language source adaptation be balanced?
 - What research budget/time limit should apply per video? Today per run: 25 requests and 180 s for the search, 40 requests and 180 s for reading at most 12 sources. Whether that is enough for a real video is not known.
 - When must a package be made again? Today a rule by the state of the topic (1 to 180 days), not measured.
+- Should `production` take over the packet of `research_package` instead of searching again?
