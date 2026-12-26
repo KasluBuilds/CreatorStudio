@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -28,7 +29,7 @@ def _show(r: dict) -> str:
 
 def _add(a, store: rec.Store) -> int:
     web = Web(max_requests=8)
-    r, file = src.peertube_video(web, a.url)
+    r, file = (src.youtube_video(web, a.url), None) if re.search(r"youtube\.com/|youtu\.be/", a.url) else src.peertube_video(web, a.url)
     r["topic"] = {k: v for k, v in (("topic", a.topic), ("why interesting (interpreted)", a.why), ("audience (interpreted)", a.audience)) if v}
     if file:
         folder = store.folder / "files"
@@ -58,7 +59,7 @@ def main(argv=None) -> int:
     p.add_argument("--count", type=int, default=5)
     p.add_argument("--trending", action="store_true")
     p.add_argument("--save", action="store_true")
-    p = sub.add_parser("add", help="measure one PeerTube video and store the record")
+    p = sub.add_parser("add", help="measure one PeerTube video, or register a YouTube video that you want to describe (observe)")
     p.add_argument("url")
     for name in ("topic", "why", "audience"):
         p.add_argument(f"--{name}", default="")

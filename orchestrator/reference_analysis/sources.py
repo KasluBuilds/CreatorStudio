@@ -218,6 +218,17 @@ def chart(web: Web, url: str = "https://kworb.net/youtube/", *, count: int = 10)
     return out
 
 
+def youtube_video(web: Web, url: str) -> dict:
+    """A YouTube video that a person wants to describe. Only its title and channel are read; it is never downloaded or measured."""
+    m = re.fullmatch(r"https://(?:www\.|m\.)?(?:youtube\.com/(?:watch\?(?:[^#\s]*&)?v=|shorts/)|youtu\.be/)([A-Za-z0-9_-]{11})(?:[?&#]\S*)?", url.strip())
+    if not m:
+        raise SourceError("not the address of a YouTube video")
+    r = _base(f"https://www.youtube.com/watch?v={m[1]}", "YouTube")
+    youtube_identity(web, r)
+    r["limits"].append("Not measured: YouTube videos may not be downloaded. Views and date are not known here; YouTube states them to programs only with a key.")
+    return r
+
+
 def youtube_identity(web: Web, reference: dict) -> dict:
     """Title and channel as YouTube itself states them."""
     video = reference["url"].rsplit("=", 1)[-1]

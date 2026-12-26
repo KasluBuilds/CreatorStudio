@@ -105,16 +105,7 @@ def unknown(r: dict) -> list[str]:
     return out if r["measured"] else ["everything about the edit: the file was not measured", *out]
 
 
-def principles_of(r: dict) -> list[dict]:
-    """General rules of craft that the numbers suggest. No name, wording, melody or picture of the reference goes into them."""
-    v = {f["id"]: f["value"] for f in r["findings"]}
-    if "editing.cuts_per_minute" not in v:
-        return []
-    out = []
-
-    def say(tags, text, why, *support):
-        out.append({"id": f"{r['id']}.p{len(out) + 1}", "reference": r["id"], "basis": "interpreted", "tags": tags, "text": text, "because": why, "rests_on": list(support)})
-
+def _from_numbers(r: dict, v: dict, say) -> None:
     rate, first, shot = v["editing.cuts_per_minute"], v["editing.cuts_per_minute_first_30_s"], v["editing.shot_length"]
     if rate >= 1:
         say(["pacing", "cuts"], f"Change the picture about every {shot['shot_median_s']:g} s; keep most shots between {shot['shot_p10_s']:g} and {shot['shot_p90_s']:g} s.",
@@ -146,6 +137,19 @@ def principles_of(r: dict) -> list[dict]:
     loud = v.get("audio.loudness")
     if loud and loud["integrated_lufs"] is not None:
         say(["audio", "mix"], f"Mix the programme to about {loud['integrated_lufs']:g} LUFS with a loudness range near {loud['range_lu']:g} LU.", "Loudness of the published file.", "audio.loudness")
+
+
+def principles_of(r: dict) -> list[dict]:
+    """General rules of craft that the numbers suggest. No name, wording, melody or picture of the reference goes into them.
+    A video that may not be measured gives only what a named viewer concluded."""
+    v = {f["id"]: f["value"] for f in r["findings"]}
+    out = []
+
+    def say(tags, text, why, *support):
+        out.append({"id": f"{r['id']}.p{len(out) + 1}", "reference": r["id"], "basis": "interpreted", "tags": tags, "text": text, "because": why, "rests_on": list(support)})
+
+    if "editing.cuts_per_minute" in v:
+        _from_numbers(r, v, say)
     for o in r["observations"]:
         if o.get("principle"):
             say([o["topic"], o["section"]], o["principle"], f"Seen at {', '.join(f'{t:g} s' for t in o['at_s'][:5])}.", o["id"])
