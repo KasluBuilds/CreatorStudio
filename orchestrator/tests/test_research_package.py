@@ -23,7 +23,7 @@ from outline import check as check_outline
 from production.config import ProductionConfig
 from research_package import ChoiceError, PackageError, add_paraphrase, build, check
 from research_package.__main__ import main
-from research_package.assemble import PDF_PROPERTIES, _date, _fits, asked_amounts, mended
+from research_package.assemble import _TIME, PDF_PROPERTIES, _date, _fits, asked_amounts, mended
 from research_package.build import _to_open
 from research_package.check import fingerprint
 from research_package.choice import is_person
@@ -329,8 +329,16 @@ class SourceTests(Case):
             with self.subTest(answer):
                 p = self.make({A: html(answer, lang=lang, title=title)}, folder=self.dir.with_name(f"t{n}"), questions=[ask], topic={"title": title})
                 self.assertEqual([c["text"] for c in p["claims"] if c["key_for"]], [answer])
-        p = self.make({A: html("Incubation is done in the dark, and many growers use a cellar.")}, folder=self.dir.with_name("t9"), questions=["How long does incubation take?"])
-        self.assertEqual([c["key_for"] for c in p["claims"]], [[]] * len(p["claims"]))
+        for n, text in enumerate(("Incubation would take place in the dark, and many growers use a cellar.", "Many years ago incubation would take place in caves near Paris.",
+                                  "One day incubation would take place in a cellar near the house.")):
+            with self.subTest(text):
+                p = self.make({A: html(text)}, folder=self.dir.with_name(f"n{n}"), questions=["How long does incubation take?"])
+                self.assertEqual([c["key_for"] for c in p["claims"]], [[]] * len(p["claims"]))
+                self.assertIn("NOT_STATED", {u.get("code") for u in p["unknowns"]})
+        yes = ("ten days", "a couple of weeks", "two and a half weeks", "mjesec dana", "sat vremena", "desetak dana", "dva puna tjedna", "overnight", "nekoliko godina")
+        no = ("five years ago", "three weeks later", "a minute fraction", "a nice day out", "prije tri godine", "One day it rained.")
+        self.assertEqual(([x for x in yes if not _TIME.search(x)], [x for x in no if _TIME.search(x)]), ([], []))
+        self.assertEqual((asked_amounts("How long is the bridge?"), asked_amounts("How long does it take?")), ({"length", "time"}, {"time"}))
 
     def test_names_of_programs_and_of_people(self):
         for name in ("GPT 5.2 Codex", "Opus 5.6", "Sonnet", "claude-code", "Claude 3 Opus", "topic_radar", "ClaudeBot", "ChatGPT", "GPT-5.2-Codex-Max", "Gemini Flash", "DeepSeek R1", "Claude Code session"):

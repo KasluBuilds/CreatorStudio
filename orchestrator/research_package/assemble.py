@@ -25,6 +25,7 @@ PDF_PROPERTIES = "properties of the PDF file"          # as source_reading.extra
 RENEW_AFTER_DAYS = {"breaking": 1, "temporary_spike": 3, "emerging": 7, "weak_signal": 14, "not_enough_history": 14, "established": 60, "evergreen": 180}
 KEY_PER_QUESTION = 4                     # as many as a section of the outline takes
 ASKED = {"temperature": r"temperat\w*|how (?:hot|warm|cold)|stupnj\w*",
+         "length": r"how long (?:is|are|was|were)|koliko (?:je|su) (?:dug|dulj)\w*",
          "time": r"how long|how many (?:days|weeks|months|hours|minutes)|koliko (?:dugo|traje|dana|tjedana|mjeseci|sati|minuta)",
          "pH": r"ph", "number": HOW_MUCH.pattern, "share": r"humidity|percentage|what share|vlag\w*|vlažnost\w*|post(?:o|ot\w*)"}
 OLD_NEWS_DAYS = 30                      # for a topic whose state is breaking, temporary_spike or emerging
@@ -182,7 +183,7 @@ def _choose_key(claims: list[dict], questions: Sequence[str], topic: str, source
     claims.sort(key=lambda c: (not c["key_for"], c["questions"][0], order.get(c["id"], 0)))        # the best first
 
 
-_CITES = re.compile(r"\bet al\b|\([^()]*\b(?:19|20)\d\d[a-z]?\)|^\W*[Cc]itation:|\bretrieved \d{1,2} (?:[A-Z][a-z]+) 20\d\d")
+_CITES = re.compile(r"\bet al\b|\([^()]*\b(?:19|20)\d\d[a-z]?\)|^\W*[Cc]itation:|\b[Rr]etrieved (?:\d{1,2} [A-Z][a-z]+|[A-Z][a-z]+ \d{1,2},) 20\d\d")
 _ASKED = re.compile(rf"(?<!\w)(?:{'|'.join(ASKED.values())})(?!\w)", re.I)
 
 
@@ -196,8 +197,11 @@ _NUMBERS = {False: r"two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|
 _OFTEN = {False: r"half|once|(?:every|each|per|an?) (?:hour|day|week|month|year)|hourly|daily|weekly|monthly|yearly|annually",
           True: r"pola|jednom|svak\w+ (?:sat|dan|tjedan|mjesec|godin)\w*|dnevno|tjedno|mjesečno|godišnje"}
 _IN_WORDS = {hr: re.compile(rf"\b(?:{_NUMBERS[hr]}|{_OFTEN[hr]})\b", re.I) for hr in (False, True)}
-_TIME = re.compile(rf"\b(?:an?|one|half an?|a few|few|several|many|jedan|jednu|pola|nekoliko|par|{_NUMBERS[False]}|{_NUMBERS[True]})[\s-]+(?:(?:to|or|do|ili)[\s-]+\w+[\s-]+)?"
-                   r"(?:(?:full|whole|punih?|cijel\w+)\s+)?(?:minut\w*|hours?|days?|weeks?|months?|years?|sat[ai]?|dana?|tjed(?:an|na|ana)|mjesec[ai]?|godin[aeu])\b", re.I)
+_UNIT_OF_TIME = r"(?:minut(?:es?|[aeu])?|hours?|days?|weeks?|months?|years?|sat[ai]?|dana?|tjed(?:an|na|ana)|mjesec[ai]?|godin[aeu])"
+# how long something takes; not when it was ("many years ago", "prije tri godine", "one day the bag was empty")
+_TIME = re.compile(rf"(?<!\bprije )\b(?:(?!one day\b)(?:an?|one|half an?|(?:a )?few|several|many|a couple of|jedan|jednu|pola|nekoliko|par|desetak|petnaestak|dvadesetak|{_NUMBERS[False]}|{_NUMBERS[True]})"
+                   r"(?:[\s-]+(?:to|or|do|ili)[\s-]+\w+)?(?:[\s-]+(?:and a half|i pol|full|whole|pun[aeiu]h?|cijel\w+))?[\s-]+" + _UNIT_OF_TIME +
+                   r"|(?:mjesec|tjedan|godinu) dana|sat vremena|overnight|preko noći)\b(?! (?:ago|later|earlier|before|kasnije|ranije|fraction|out)\b)", re.I)
 
 
 def _stated(c: Mapping, size) -> set[str]:
