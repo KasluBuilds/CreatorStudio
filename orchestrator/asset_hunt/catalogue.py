@@ -5,6 +5,7 @@ import hashlib
 import json
 from pathlib import Path
 
+from asset_sources.resolver import name_problem
 from assets.library import AssetLibrary
 from assets.models import State
 from assets.rights import UseContext
@@ -30,8 +31,8 @@ def find(root: Path, words: str = "", kind: str = "", usable_only: bool = False)
     root = Path(root)
     library, asked, out = AssetLibrary(root / "library"), _words(words), []
     known = {a.asset_id: a for a in library.all()}
-    for h in hunts(root)[0]:
-        r, a = h["result"], h["asset"]
+    for h, r in ((h, r) for h in hunts(root)[0] for r in [h["result"], *h.get("earlier", [])]):
+        a = h["asset"]
         if not r.get("asset_id") or (kind and a["kind"] != kind):
             continue
         rec = known.get(r["asset_id"])
@@ -69,8 +70,26 @@ def reject(root: Path, asset_id: str, by: str, why: str, *, watermark: bool = Fa
     return library.reject(asset_id, f"{why.strip()[:300]} [{by.strip()[:80]}]").state.value
 
 
+def add_words(root: Path, asset_id: str, words: list[str]) -> list[str]:
+    """Words under which the Editor should find the file. Its search words come from the speech, so a file with an English title is
+    only found in a Croatian video after Croatian words were added. The rights facts and an approval stay as they are."""
+    new = [w for x in words if (w := " ".join(x.split())[:60])]
+    library = AssetLibrary(Path(root) / "library")
+    if not new or asset_id not in {a.asset_id for a in library.all()}:
+        raise HuntError("no words given" if not new else "no such asset in the library")
+    rec = library._must(asset_id)
+    rec.tags = list(dict.fromkeys([*rec.tags, *new]))
+    library._log(rec, "words_added", words=new)
+    library._save()
+    return rec.tags
+
+
 def approve(root: Path, asset_id: str, person: str, note: str, *, watermark_checked: bool) -> str:
     """A named person confirms that the source page gives this licence and that the file has no watermark. Programs never call this."""
+    if problem := name_problem(person):
+        raise HuntError(problem)
+    if not note.strip():
+        raise HuntError("say what you checked")
     if not watermark_checked:
         raise HuntError("look at or listen to the file first: it must not carry a watermark or a spoken mark")
     library = AssetLibrary(Path(root) / "library")

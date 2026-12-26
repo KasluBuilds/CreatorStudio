@@ -30,6 +30,9 @@ def main(argv=None) -> int:
     p.add_argument("--kind", default="")
     p.add_argument("--usable", action="store_true", help="only files that may be used now")
     p.add_argument("--json", action="store_true")
+    p = sub.add_parser("words", help="add words, e.g. Croatian ones, under which the Editor finds the file")
+    p.add_argument("asset_id")
+    p.add_argument("words", nargs="+")
     p = sub.add_parser("reject", help="a file shows a mark, is not what was wanted, or its licence is doubtful")
     p.add_argument("asset_id")
     p.add_argument("--by", required=True, help="who looked")
@@ -63,6 +66,8 @@ def main(argv=None) -> int:
                 print(f"{len(got)} found, {sum(x['usable'] for x in got)} may be used now")
             for name in catalogue.hunts(a.assets)[1]:
                 print(f"UNUSABLE RECORD {name}", file=sys.stderr)
+        elif a.cmd == "words":
+            print(a.asset_id, ", ".join(catalogue.add_words(a.assets, a.asset_id, a.words)))
         elif a.cmd == "reject":
             print(a.asset_id, catalogue.reject(a.assets, a.asset_id, a.by, a.why, watermark=a.watermark))
         else:

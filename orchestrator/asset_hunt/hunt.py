@@ -24,7 +24,7 @@ from assets.models import State
 from assets.providers import AssetCandidate, ProviderError, sanitize_candidate
 
 from . import originals
-from .providers import CATEGORY, MAX_BYTES, MEDIA, ArchiveProvider, CommonsCategoryProvider
+from .providers import CATEGORY, MALFORMED, MAX_BYTES, MEDIA, ArchiveProvider, CommonsCategoryProvider
 
 SCHEMA = "asset-hunt/1"
 GOOD = 0.6                       # part of the words of one phrase that title and tags must hold
@@ -56,8 +56,10 @@ def _write(path: Path, data: dict) -> None:
 
 
 def _is_reference(c: AssetCandidate, reference: dict) -> bool:
-    same = _words(c.title) == _words(reference["title"]) and _words(c.creator) == _words(reference["creator"])
-    return c.source_url.rstrip("/") == reference["url"].rstrip("/") or (same and bool(reference["title"]))
+    """Its address, or its maker and its title, also with words added or left out ("Ten tips (HD)")."""
+    a, b = _words(c.title), _words(reference["title"])
+    same = bool(a and b) and (a <= b or b <= a) and _words(c.creator) == _words(reference["creator"])
+    return c.source_url.rstrip("/") == reference["url"].rstrip("/") or same
 
 
 def hunt(reference: dict, asset_id: str, root: Path, transport, *, providers=None, today: str = "", tries: int = 3, text: str = "") -> dict:
@@ -85,8 +87,10 @@ def hunt(reference: dict, asset_id: str, root: Path, transport, *, providers=Non
         for p in providers:
             try:
                 cands += p.search(AssetRequest(description="", keywords=phrases), 8)
-            except ProviderError as e:
-                rec["problems"].append(f"{p.name}: {e}")
+            except (ProviderError, *MALFORMED) as e:
+                rec["problems"].append(f"{p.name}: {e if isinstance(e, ProviderError) else 'an answer that cannot be read'}")
+            rec["problems"] += [f"{p.name}: {x}" for x in getattr(p, "problems", [])]
+            p.problems = []
         seen = []
         for c in map(sanitize_candidate, cands):
             s = max(score(c, phrases), 1.0 if what == "exact work" and _words(exact) <= _words(c.title + " " + c.creator) else 0.0)
@@ -116,8 +120,22 @@ def hunt(reference: dict, asset_id: str, root: Path, transport, *, providers=Non
             break
     if not done:
         _make(wish, kind, root, rec, text)
-    _write(root / "hunts" / f"{rec['id']}.json", rec)
+    path = root / "hunts" / f"{rec['id']}.json"
+    rec["earlier"] = _earlier(path, rec["result"].get("asset_id"))
+    _write(path, rec)
     return rec
+
+
+def _earlier(path: Path, now: str | None) -> list[dict]:
+    """The files that earlier hunts for the same asset brought. They stay in the index; a record that cannot be read is set aside."""
+    if not path.exists():
+        return []
+    try:
+        old = json.loads(path.read_text(encoding="utf-8"))
+        return [r for r in [old["result"], *old.get("earlier", [])] if r.get("asset_id") and r["asset_id"] != now]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        os.replace(path, path.with_suffix(".damaged"))
+        return []
 
 
 def _take(c, row, rec, library, transport, context, what, wish, kind) -> bool:

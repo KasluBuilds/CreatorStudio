@@ -26,7 +26,13 @@ _ENDINGS = {"image": (".jpg", ".jpeg", ".png", ".webp"), "graphic": (".png", ".j
             "sfx": (".wav", ".flac", ".mp3", ".ogg"), "music": (".flac", ".mp3", ".ogg", ".wav")}
 _MIMES = {k: ({"image/gif"} if k == "gif" else DEFAULT_CONTENT_TYPES[m] - {"image/gif"}) for k, m in MEDIA.items()}
 _LICENCES = ("licenses/by/3.0", "licenses/by/4.0", "publicdomain/zero/1.0")
-_NODE = re.compile(r"[a-z]{2}\d{3,8}\.(?:us|eu)\.archive\.org")
+_NODE = re.compile(r"[a-z]{2}\d{3,8}\.[a-z]{2}\.archive\.org")
+_STATEMENTS = ("rights", "copyright", "possible-copyright-status", "licensetype", "license", "usage", "accessrights", "description")
+_AGAINST = re.compile(r"all\s+rights\s+reserved|sva\s+prava\s+(?:pridržana|zadržana)|(?<!not_)(?<!not )(?<!no )\bin[ _]copyright|under\s+copyright|copyrighted\s+(?:material|work)|"
+                      r"non-?\s?commercial|\bby-n[cd]\b|no\s?-?deriv|personal\s+use\s+only|not\s+for\s+commercial", re.I)
+
+
+MALFORMED = (TypeError, KeyError, AttributeError, ValueError, IndexError)     # an answer of a shape nobody foresaw
 
 
 class Transport(HttpsTransport):
@@ -58,6 +64,10 @@ def _one(v: Any) -> str:
     return commons.html_text(v[0] if isinstance(v, list) and v else v, 300)
 
 
+def _every(v: Any) -> list[str]:
+    return [commons.html_text(x, 5000) for x in (v if isinstance(v, list) else [v]) if x]
+
+
 def _plain(phrase: str) -> str:
     return " ".join(re.sub(r"[^\w\s-]|_", " ", phrase).split())[:80]
 
@@ -84,8 +94,8 @@ class ArchiveProvider:
             if isinstance(d, dict) and re.fullmatch(r"[A-Za-z0-9._-]{1,100}", str(d.get("identifier"))):
                 try:
                     out.append(self._item(d["identifier"]))
-                except ProviderError as e:
-                    self.problems.append(f"{d['identifier']}: {e}")
+                except (ProviderError, *MALFORMED) as e:
+                    self.problems.append(f"{d['identifier']}: {type(e).__name__}: {e}"[:200])
         return [c for c in out if c]
 
     def _item(self, ident: str) -> AssetCandidate | None:
@@ -93,9 +103,13 @@ class ArchiveProvider:
         m = d.get("metadata") if isinstance(d.get("metadata"), dict) else {}
         title, maker = _one(m.get("title")) or ident, _one(m.get("creator"))
         page = f"https://archive.org/details/{ident}"
-        lic = commons._from_url(_one(m.get("licenseurl")))
-        why = ""
-        if ident.startswith("youtube-") or "youtube" in _one(m.get("originalurl")).lower():
+        named = {commons._from_url(x) for x in _every(m.get("licenseurl"))}
+        lic = named.pop() if len(named) == 1 else ""
+        against = next((hit[0] for k in _STATEMENTS for x in _every(m.get(k)) if (hit := _AGAINST.search(x))), "")
+        why = "several licences are named" if named and not lic else f'the page also says "{commons.html_text(against, 60)}"' if against else ""
+        if why:
+            pass
+        elif ident.startswith("youtube-") or any(re.search(r"youtu\.?be", x, re.I) for k in ("originalurl", "source") for x in _every(m.get(k))):
             why = "a copy from YouTube: the licence was set by the person who copied it"
         elif not maker or commons._NO_AUTHOR.search(maker):
             why = "no maker is named, so nobody can have given the licence"

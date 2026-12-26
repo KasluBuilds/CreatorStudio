@@ -106,6 +106,19 @@ class Searching(unittest.TestCase):
             self.assertEqual(c.claimed_license_name, "", it)
             self.assertIn(why, c.notes)
 
+    def test_contradictory_rights_give_no_licence(self):
+        for extra in ({"rights": "All rights reserved"}, {"licenseurl": [CC0, "http://creativecommons.org/licenses/by-nc/4.0/"]}, {"licenseurl": [CC0, BY4]},
+                      {"possible-copyright-status": "In copyright"}, {"possible-copyright-status": "IN_COPYRIGHT"}, {"description": ["Nice.", "For non-commercial use"]}, {"source": "https://youtu.be/abc"}):
+            it = item("a")
+            it["metadata"].update(extra)
+            c = self.one(it)[0]
+            self.assertEqual(c.claimed_license_name, "", extra)
+            self.assertTrue(c.notes, extra)
+        for extra in ({"possible-copyright-status": "NOT_IN_COPYRIGHT"}, {"licenseurl": [CC0, CC0]}, {"rights": "No rights reserved"}):
+            it = item("a")
+            it["metadata"].update(extra)
+            self.assertEqual(self.one(it)[0].claimed_license_name, "CC0-1.0", extra)
+
     def test_a_server_that_is_not_the_archives_is_never_used(self):
         for over in ({"d1": "evil.example.org"}, {"d1": "archive.org.evil.com"}, {"dir": "/../x"}, {"files": "x"}, {"files": [{"name": "a.wav", "size": "99999999999", "source": "original"}]}):
             c, net = self.one(item("w1", **over))
@@ -151,12 +164,12 @@ class Hunting(unittest.TestCase):
     def test_only_a_named_person_makes_it_usable_and_a_changed_file_stops_it(self):
         got = self.hunt(Net([item("good", licence=BY4)]))["result"]
         with self.assertRaises(HuntError):
-            catalogue.approve(self.root, got["asset_id"], "Test Person", "looked", watermark_checked=False)
+            catalogue.approve(self.root, got["asset_id"], "Ana Kovač", "looked", watermark_checked=False)
         with self.assertRaises(ValueError):
             catalogue.approve(self.root, got["asset_id"], " ", "looked", watermark_checked=True)
         with self.assertRaises(HuntError):
-            catalogue.approve(self.root, "nothing", "Test Person", "looked", watermark_checked=True)
-        self.assertEqual(catalogue.approve(self.root, got["asset_id"], "Test Person", "read the source page", watermark_checked=True), "approved")
+            catalogue.approve(self.root, "nothing", "Ana Kovač", "looked", watermark_checked=True)
+        self.assertEqual(catalogue.approve(self.root, got["asset_id"], "Ana Kovač", "read the source page", watermark_checked=True), "approved")
         f = catalogue.find(self.root, "whoosh", "sfx", usable_only=True)[0]
         self.assertIn("by Maker, CC-BY-4.0", f["credit"])
         Path(f["path"]).write_bytes(b"changed")
@@ -175,13 +188,58 @@ class Hunting(unittest.TestCase):
         self.assertIn("a name in the corner", r["looked_at"][0]["why"])
         self.assertNotEqual(r["result"]["asset_id"], first)
 
+    def test_a_second_hunt_keeps_the_file_of_the_first_in_the_index(self):
+        first = self.hunt(Net([item("good")]))["result"]["asset_id"]
+        catalogue.approve(self.root, first, "Ana Kovač", "read the source page", watermark_checked=True)
+        for _ in range(2):
+            self.hunt(Net(down=("archive.org", "commons.wikimedia.org")))
+        found = {f["asset_id"]: (f["usable"], f["found_for"]["reference"]) for f in catalogue.find(self.root, "whoosh")}
+        self.assertEqual(found, {first: (True, "ref-0123456789ab"), "gen-sound-whoosh": (True, "ref-0123456789ab")})
+        path = next((self.root / "hunts").glob("*.json"))
+        path.write_text("{", encoding="utf-8")
+        self.hunt(Net([item("good")]))
+        self.assertEqual(path.with_suffix(".damaged").read_text(encoding="utf-8"), "{")
+
+    def test_a_contradiction_is_never_downloaded(self):
+        it = item("good")
+        it["metadata"]["rights"] = "All rights reserved"
+        net = Net([it])
+        r = self.hunt(net)
+        self.assertIn("All rights reserved", r["looked_at"][0]["why"])
+        self.assertFalse([u for u in net.asked if ".us.archive.org" in u])
+
+    def test_approval_needs_a_person_and_changes_nothing_without_one(self):
+        got = self.hunt(Net([item("good")]))["result"]["asset_id"]
+        for name, note in (("", "x"), ("Claude", "x"), ("review agent", "x"), ("Ana Kovač", " ")):
+            with self.assertRaises(HuntError):
+                catalogue.approve(self.root, got, name, note, watermark_checked=True)
+        self.assertEqual(AssetLibrary(self.root / "library").get(got).watermark_status.value, "unchecked")
+
+    def test_croatian_words_make_a_file_findable_and_keep_the_approval(self):
+        from asset_sources.resolver import resolve_needs
+        got = self.hunt(Net([item("good")]))["result"]["asset_id"]
+        catalogue.approve(self.root, got, "Ana Kovač", "read the source page", watermark_checked=True)
+        need = {"need_id": "n1", "kind": "sfx", "description": "", "keywords": ["fijuk"], "duration_frames": 1}
+        ask = lambda n: resolve_needs([need], workdir=self.root / n, library=self.root / "library", today="2026-12-26").outcomes[0].status  # noqa: E731
+        self.assertNotEqual(ask("w1"), "satisfied")
+        catalogue.add_words(self.root, got, ["fijuk", " brzi  prijelaz "])
+        self.assertEqual(ask("w2"), "satisfied")
+        self.assertEqual([f["usable"] for f in catalogue.find(self.root, "prijelaz")], [True])
+
+    def test_an_answer_of_a_strange_shape_is_a_problem_not_a_crash(self):
+        for it in ({**item("a"), "metadata": {"identifier": "a", "title": {"x": 1}, "creator": 5, "licenseurl": [[1]]}}, {**item("a"), "files": [5, {"name": 3}]}):
+            self.assertIn(self.hunt(Net([it]))["result"]["status"], ("made here",))
+        net = Net(categories={"Whoosh": [5, {"pageid": 1, "imageinfo": 7}]})
+        net._send = lambda body, kind="application/json": Net._send({"query": {"allcategories": 5, "pages": 5}} if "query" in body else body, kind)
+        self.assertEqual(self.hunt(net)["result"]["status"], "made here")
+
     def test_the_existing_resolver_uses_an_approved_file_and_no_other(self):
         from asset_sources.resolver import resolve_needs
         got = self.hunt(Net([item("good")]))["result"]
         need = {"need_id": "n1", "kind": "sfx", "description": "whoosh sound", "keywords": ["whoosh", "sound"], "duration_frames": 1}
         ask = lambda n: resolve_needs([need], workdir=self.root / n, library=self.root / "library", today="2026-12-26").outcomes[0]  # noqa: E731
         self.assertNotEqual(ask("w1").status, "satisfied")
-        catalogue.approve(self.root, got["asset_id"], "Test Person", "read the source page", watermark_checked=True)
+        catalogue.approve(self.root, got["asset_id"], "Ana Kovač", "read the source page", watermark_checked=True)
         done = ask("w2")
         self.assertEqual((done.status, done.asset_id), ("satisfied", got["asset_id"]), done)
 
@@ -201,6 +259,8 @@ class Hunting(unittest.TestCase):
         r = self.hunt(Net([item("copy", title="Ten tips", creator="Someone")]), ref)
         self.assertEqual((r["looked_at"][0]["decision"], r["looked_at"][0]["why"]), ("refused", "this is the reference video itself"))
         self.assertEqual(AssetLibrary(self.root / "library").all(), [])
+        near = self.hunt(Net([item("copy", title="Ten tips (HD)", creator="Someone")]), ref)
+        self.assertEqual(near["looked_at"][0]["why"], "this is the reference video itself")
         c = ArchiveProvider(Net([item("q")]), "sfx", set()).search(AssetRequest(keywords=["x"]))[0]
         self.assertTrue(_is_reference(c, {**ref, "url": "https://archive.org/details/q/"}))
         ref["identified_assets"][0]["reusable_from_reference"] = True
