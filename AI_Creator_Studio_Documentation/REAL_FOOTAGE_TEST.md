@@ -1,6 +1,6 @@
 # First controlled test on real footage
 
-**Status: NOT RUN.** The production pipeline has only run on generated media; the commands of part 3 were rehearsed that way on 2026-12-26, with a transcript file and with Whisper on an English computer voice (no Croatian speech). (Ingestion and shot detection ran once on one
+**Status: NOT RUN.** The production pipeline has only run on generated media; the commands of part 3 were rehearsed that way on 2026-12-26, with an English and a Croatian transcript file and with Whisper on an English computer voice (no Croatian speech). (Ingestion and shot detection ran once on one
 real file in November 2026; that result has not been reviewed.) This is a small step before `FIRST_REAL_VIDEO_CHECKLIST.md` and does not
 replace it. It needs one recording made for this test and Lukas's clear permission for exactly that file. Older recordings
 (`MVI_0879.MOV`, `MVI_0890.MOV`) are not used.

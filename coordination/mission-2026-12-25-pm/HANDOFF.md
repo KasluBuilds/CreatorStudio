@@ -83,6 +83,7 @@ Left where it was. No worktree or branch was deleted or changed. A copy is in `.
 - TESTED on 2026-12-26: the commands of `REAL_FOOTAGE_TEST.md` on the code of `d1161e1`, with a generated recording of 64 s and a transcript file, in a scratch worktree: a checked `long_form.mp4` in 63 s, the original unchanged, no short (its one idea was rejected).
   The recipe of its part 1 was rehearsed with an English computer voice and Whisper `small` (without the hands, on a test picture): 59 s became a checked video of 38.8 s in about 90 s of computing, the pause of 4 s was shortened,
   the sentence started twice was kept and suggested. With a sentence at 43 characters per second, faster than people talk, quality control stopped the run (`QC_FAIL`, captions unreadable) and Whisper changed its words.
+  A Croatian transcript with a recording and a transcript file whose names have Croatian letters: checked video, captions with the right letters (three pictures looked at).
 - NOT TESTED: history over days (growth, spike, evergreen on real data), a live research package from Croatian sources (two Croatian pages were read live), real footage, live Resolve, the real people-detection model inside the pipeline, the Electron window.
 - TESTED: the complete suite on the code of `main` `d1161e1` (the same tree, run on `8624e6a`): 82 files, 4795 tests, 6 skipped, 0 failing, 656 s. Evidence `E-RSR-UNIT-2026-12-26`.
 
