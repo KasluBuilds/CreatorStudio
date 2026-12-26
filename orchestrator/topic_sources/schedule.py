@@ -25,20 +25,24 @@ TIMES = ("12:00", "20:00")                  # two chances a day: one missed or f
 OLD_AFTER_H = 36
 LOG = "last_scheduled_run.txt"              # what the last started run printed; it lies in the store
 HERE = Path(__file__).resolve().parents[1]
-NEVER_RUN, RUNNING = 267011, 267009          # results of the Task Scheduler that are no exit code
+NEVER_RUN = 267011                          # a result of the Task Scheduler that is no exit code
+FINISHED = (0, 1, 3)                        # exit codes of a `collect` that came to its end
 _NS = {"t": "http://schemas.microsoft.com/windows/2004/02/mit/task"}
 _QUERY = """$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[Text.Encoding]::UTF8
 $t = Get-ScheduledTask -TaskPath '\\' | Where-Object TaskName -eq '{name}'
 if (-not $t) {{ 'null'; exit 0 }}
 $i = $t | Get-ScheduledTaskInfo
-$when = {{ param($d) if ($d) {{ $d.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ') }} }}
+$when = {{ param($d) if ($d) {{ $d.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ', [Globalization.CultureInfo]::InvariantCulture) }} }}
 @{{ xml = ($t | Export-ScheduledTask); state = "$($t.State)"; last = (& $when $i.LastRunTime); next = (& $when $i.NextRunTime); result = [long]$i.LastTaskResult }} | ConvertTo-Json"""
 
 
 def _windows(command: Sequence[str]) -> subprocess.CompletedProcess:
     if os.name != "nt":
         raise RegistryError("the daily collection uses the Task Scheduler of Windows; elsewhere start `collect` with cron")
-    return subprocess.run(command, capture_output=True, encoding="utf-8", errors="replace", timeout=60, creationflags=0x08000000)       # no window
+    try:
+        return subprocess.run(command, capture_output=True, encoding="utf-8", errors="replace", timeout=60, creationflags=0x08000000)       # no window
+    except subprocess.TimeoutExpired as exc:
+        raise RegistryError("Windows did not answer within 60 seconds") from exc
 
 
 def read(run: Callable = _windows) -> dict | None:
@@ -91,6 +95,8 @@ def turn_on(store: Path, times: Sequence[str] = TIMES, *, run: Callable = _windo
     if before and not _is_ours(before):
         raise RegistryError(f"another program has a scheduled task named {NAME!r}; it is not replaced")
     store = Path(store).resolve()
+    if any("%" in str(x) for x in (store, folder, program)):
+        raise RegistryError("a path with % cannot be used: Windows would replace it")
     store.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
         file = Path(tmp) / "task.xml"
@@ -116,11 +122,15 @@ def turn_off(run: Callable = _windows) -> bool:
 
 
 def last_runs(store: Store) -> dict:
-    """The last run that was finished, and the last one in which a source delivered something."""
+    """The last run that was finished, the last one in which a source delivered something, and `failed`: the sources whose newest
+    answer was a failure. A source is not asked again before its pause is over, so its answer can be from an earlier run."""
     from .health import WORKED
     done = [r for r in store.runs() if r["finished_at"]]
     good = [r for r in done if any(x["asked"] and x["items"] and x["state"] in WORKED for x in r["sources"].values())]
-    return {"last_finished": done[-1] if done else None, "last_success": good[-1]["finished_at"] if good else None}
+    since = moment(done[-1]["finished_at"]) - dt.timedelta(hours=OLD_AFTER_H) if done else None
+    newest = {i: x["state"] for r in done for i, x in r["sources"].items() if x["asked"] and moment(x["at"]) >= since}        # older: no longer asked
+    failed = sorted(i for i, state in newest.items() if state not in WORKED)
+    return {"last_finished": done[-1] if done else None, "last_success": good[-1]["finished_at"] if good else None, "failed": failed, "none_answered": bool(failed) and len(failed) == len(newest)}
 
 
 def status(run: Callable = _windows, now: dt.datetime | None = None) -> dict:
@@ -135,18 +145,18 @@ def status(run: Callable = _windows, now: dt.datetime | None = None) -> dict:
         if not Path(found[what]).exists():
             problems.append(f"the {what} of the scheduled task is gone: {found[what]}; turn the collection on again")
     started = found["last"] if found["result"] != NEVER_RUN and found["last"] and moment(found["last"]).year > 2000 else None
-    seen = last_runs(Store(found["store"])) if found["store"] and Path(found["store"]).is_dir() else {"last_finished": None, "last_success": None}
-    done = seen["last_finished"]
-    busy = found["state"] == "Running" or found["result"] == RUNNING
-    if started and not busy and (not done or moment(done["finished_at"]) < moment(started)):
-        problems.append(f"the start of {started} left no finished run (result {found['result']}); see {LOG} in the store")
-    if done:
-        asked = [x for x in done["sources"].values() if x["asked"]]
-        failed = sorted(i for i, x in done["sources"].items() if x["asked"] and x["state"] in ("unavailable", "rate_limited", "forbidden"))
-        if asked and len(failed) == len(asked):
-            problems.append("no source answered in the last run")
-        seen["failed"] = failed
-    if started and (not seen["last_success"] or now - moment(seen["last_success"]) > dt.timedelta(hours=OLD_AFTER_H)):
+    if not found["store"] or not Path(found["store"]).is_dir():
+        problems.append(f"the store is gone: {found['store']}")
+    store = Store(found["store"] or "")
+    seen, busy = last_runs(store), found["state"] == "Running"
+    done, good = seen["last_finished"], seen["last_success"]
+    if started and not busy and (found["result"] not in FINISHED or not done or moment(done["finished_at"]) < moment(started)):
+        problems.append(f"the start of {started} did not finish its run (result {found['result']}); see {LOG} in the store")
+    if seen["none_answered"]:
+        problems.append("no source answered when it was last asked")
+    if good and now - moment(good) > dt.timedelta(hours=OLD_AFTER_H):
         problems.append(f"no source has delivered anything for more than {OLD_AFTER_H} hours")
+    elif not good and started and not busy:
+        problems.append("no source has delivered anything yet")
     return {"active": found["state"] != "Disabled", "next_start": found["next"], "last_start": started, "running": busy, "store": found["store"],
-            "last_finished": done and done["finished_at"], "last_success": seen["last_success"], "failed_sources": seen.get("failed", []), "problems": problems, "checked_at": iso(now)}
+            "last_finished": done and done["finished_at"], "last_success": good, "failed_sources": seen["failed"], "unreadable_lines": store.broken_lines, "problems": problems, "checked_at": iso(now)}

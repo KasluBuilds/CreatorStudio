@@ -12,13 +12,14 @@ import argparse
 import contextlib
 import json
 import sys
+import traceback
 from pathlib import Path
 
-from .collect import collect
+from .collect import collect, utc_now
 from .health import WORKED, health
 from . import schedule
 from .registry import RegistryError, load_sources
-from .store import Store
+from .store import Store, iso
 
 
 def main(argv=None, **given) -> int:
@@ -38,10 +39,17 @@ def main(argv=None, **given) -> int:
         x.add_argument("--json", action="store_true")
     args = p.parse_args(argv)
     if getattr(args, "log", None):
+        if Path(args.log).suffix.casefold() == ".jsonl":
+            p.error("--log would overwrite a file of the store")
         try:
             Path(args.log).parent.mkdir(parents=True, exist_ok=True)
             with open(args.log, "w", encoding="utf-8") as fh, contextlib.redirect_stdout(fh), contextlib.redirect_stderr(fh):
-                return _run(args, given)
+                print(f"started {iso(utc_now())}", flush=True)
+                try:
+                    return _run(args, given)
+                except Exception:  # noqa: BLE001 - without a window this file is the only place that can tell it
+                    traceback.print_exc()
+                    return 2
         except OSError:                          # nowhere to say it; the exit code is what is left
             return 2
     return _run(args, given)
@@ -61,7 +69,7 @@ def _schedule(args) -> int:
     if args.json:
         print(json.dumps(s, ensure_ascii=False, indent=2))
     else:
-        for k in ("active", "next_start", "last_start", "last_finished", "last_success", "failed_sources"):
+        for k in ("active", "next_start", "last_start", "last_finished", "last_success", "failed_sources", "unreadable_lines"):
             if k in s:
                 print(f"{k:<15} {', '.join(s[k]) or 'none' if isinstance(s[k], list) else 'never' if s[k] is None else s[k]}")
         for x in s["problems"]:

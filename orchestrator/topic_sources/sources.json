@@ -108,7 +108,7 @@
  "limits": "only the newest entries of the feed; no number of readers",
  "on_failure": "this source is left out of the run and its state says why; the others go on",
  "enabled": true,
- "why": "on: the one general Croatian list, so that a large event at home is seen",
+ "why": "on: the largest of the three general Croatian lists, so that a large event at home is seen",
  "tested": {
   "on": "2026-12-25",
   "result": "one live run: 150 items, all with a date"

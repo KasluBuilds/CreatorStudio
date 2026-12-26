@@ -460,7 +460,12 @@ class RegistryAndCliTests(Case):
         code, out, err = self.cli("collect", "--store", str(self.dir / "s"), "--feeds", self.own(), "--only", "mine", "--log", str(log),
                                   web=Web(FakeNet({}), sleep=lambda s: None, pdf=False))
         self.assertEqual((code, out, err), (3, "", ""))
-        self.assertIn("mine", log.read_text(encoding="utf-8"))
+        self.assertRegex(log.read_text(encoding="utf-8"), r"^started 20[\s\S]*mine")
+        with mock.patch("topic_sources.__main__.collect", side_effect=RuntimeError("broken")):
+            self.assertEqual(self.cli("collect", "--store", str(self.dir / "s"), "--log", str(log))[0], 2)
+        self.assertIn("RuntimeError: broken", log.read_text(encoding="utf-8"))
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            self.cli("collect", "--store", str(self.dir / "s"), "--log", str(self.dir / "s" / "runs.jsonl"))
         self.assertIn("last run that brought something never", self.cli("health", "--store", str(self.dir / "s"), "--feeds", self.own())[1])
 
 
@@ -521,6 +526,9 @@ class ScheduleTests(Case):
                 self.on(FakeWindows(), times=times)
         with self.assertRaises(RegistryError):
             self.on(FakeWindows(takes=False))
+        self.store = self.dir / "100%OS%"
+        with self.assertRaisesRegex(RegistryError, "with %"):
+            self.on(FakeWindows())
         (self.home.parent / ".git").rmdir()
         (self.home.parent / ".git").write_text("gitdir: elsewhere", encoding="utf-8")
         with self.assertRaisesRegex(RegistryError, "worktree"):
@@ -535,21 +543,35 @@ class ScheduleTests(Case):
         self.on(w)
         self.assertEqual((status(w)["problems"], status(w)["last_start"], status(w)["last_success"]), ([], None, None))         # not started yet
         w.result, w.last = 1, "2026-12-25T11:00:00Z"
-        self.assertRegex(" ".join(status(w)["problems"]), "left no finished run")
-        w.result = schedule.RUNNING
-        self.assertNotRegex(" ".join(status(w)["problems"]), "left no finished run")
-        w.result, w.last = 0, (self.now - dt.timedelta(seconds=30)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        self.assertRegex(" ".join(status(w)["problems"]), "did not finish its run.*yet")
+        w.state = "Running"
+        self.assertEqual(status(w)["problems"], [])
+        w.state, w.result, w.last = "Ready", 0, (self.now - dt.timedelta(seconds=30)).strftime("%Y-%m-%dT%H:%M:%SZ")
         self.run_with({"https://mine.example.org/feed": rss(entry())}, source("mine"), store=Store(self.store))
         self.assertEqual((status(w)["problems"], status(w)["last_success"]), ([], status(w)["last_finished"]))
-        first = status(w)["last_success"]
+        w.result = 267014                                                  # stopped by Windows, and a run by hand finished later
+        self.assertRegex(" ".join(status(w)["problems"]), "did not finish its run .result 267014")
+        w.result, first = 0, status(w)["last_success"]
         self.later(40 * 3600)
         w.last = (self.now - dt.timedelta(seconds=30)).strftime("%Y-%m-%dT%H:%M:%SZ")
         self.run_with({}, source("mine"), store=Store(self.store))
         s = status(w)
         self.assertEqual((s["failed_sources"], s["last_success"]), (["mine"], first))
         self.assertRegex(" ".join(s["problems"]), "no source answered.*more than 36 hours")
+        self.later(600)
+        self.run_with({}, source("mine"), store=Store(self.store))          # nothing is due: the failure is still the newest answer
+        s = status(w)
+        self.assertEqual((s["failed_sources"], s["last_finished"] > w.last), (["mine"], True))
+        self.assertRegex(" ".join(s["problems"]), "no source answered.*more than 36 hours")
+        w.last, w.result = None, schedule.NEVER_RUN                         # turned on again, with an old store
+        self.assertRegex(" ".join(status(w)["problems"]), "more than 36 hours")
         w.state = "Disabled"
         self.assertRegex(" ".join(status(w)["problems"]), "switched off")
+        with (self.store / "runs.jsonl").open("a", encoding="utf-8") as fh:
+            fh.write('{"record":"result","run_id":"r-1","at":"2026-12-25T11:00:00Z"}\n')
+        self.assertEqual(status(w)["unreadable_lines"], 1)
+        self.store.rename(self.store.with_name("moved"))
+        self.assertRegex(" ".join(status(w)["problems"]), "the store is gone")
         (self.dir / "pythonw.exe").unlink()
         self.assertRegex(" ".join(status(w)["problems"]), "program of the scheduled task is gone")
 
