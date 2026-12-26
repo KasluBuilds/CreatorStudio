@@ -18,7 +18,8 @@ python -B -m topic_radar choose --report FILE --topic ID --angle TEXT --audience
 ```
 
 Exit codes: 0 written, 1 nothing to rank (the report is still written), 2 bad input or a refused choice. Nothing is ever overwritten. `report` writes
-`report.json` (`topic_radar.report/1`, at most 200 topics; `health.items` says how many were not listed) and `report.md` (the first 30). It reads the store through
+`report.json` (`topic_radar.report/1`, at most 200 topics, and beyond them every topic with an audience count; `audience` lists those by search or view count, the asked region first, because the
+score averages what is known and so lets an article without any count stand above a search with a small one; `health.items` says how many were not listed) and `report.md` (the first 30). It reads the store through
 the package `topic_sources`. The network is used only with `--measure N`: `trends.look` is asked about at most N of the first 30 topics, only when they have
 a searched phrase, an article name or two names in the title.
 

@@ -388,6 +388,20 @@ class Score(unittest.TestCase):
         t = one([phrase])
         self.assertEqual((part(t, "corroboration")["value"], t["independent_publishers"]), (0, 0))
 
+    def test_what_people_were_counted_doing_is_never_cut_off(self):
+        search = lambda title, n, region: item(title, "Google Trends", kind="search_trend", region=region, language="", summary="Why it is [searched](x)", signals=[{"name": "search_traffic", "value": n, "at_least": True, "unit": "searches", "counted_by": "Google Trends"}])  # noqa: E731
+        points = item("A discussion", "Forum", kind="discussion", signals=[{"name": "points", "value": 900, "unit": "points"}])
+        items = [item("Vijest o poplavi"), search("svećenik", 2000, "HR"), search("mraz", 200, "HR"), search("quarterback", 500000, "US"), points]
+        r = make_report(items, now=NOW, region="HR", limit=1)
+        self.assertEqual([(a["asked"], a["count"], a["region"]) for a in r["audience"]], [("svećenik", 2000, "HR"), ("mraz", 200, "HR"), ("quarterback", 500000, "US")])
+        self.assertTrue({a["id"] for a in r["audience"]} <= {t["id"] for t in r["topics"]})
+        self.assertEqual((len(r["topics"]), r["health"]["items"]["topics_not_listed"]), (4, 1))
+        self.assertEqual([a["asked"] for a in make_report(items, now=NOW)["audience"]][0], "quarterback")
+        text = to_markdown(r)
+        self.assertIn("svećenik: at least 2,000 searches in HR, counted by Google Trends, 2026-12-25", text)
+        self.assertNotIn("[searched](x)", text)
+        self.assertEqual(make_report([item("Vijest")], now=NOW)["audience"], [])
+
     def test_missing_parts_lower_confidence_and_can_leave_no_score(self):
         t = one([item("Neobična vijest o jednom vrtu", published=None)])
         self.assertEqual((t["score"], t["confidence"]), (None, "low"))
