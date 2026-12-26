@@ -6,6 +6,7 @@ from typing import Mapping
 from research.safety import md_code, md_escape as e
 
 
+MOST = 20                               # differences
 SHOWN = 5                               # weaker matches per question; package.json has all
 
 
@@ -31,7 +32,7 @@ def to_markdown(p: Mapping) -> str:
     out += [f"- Made on {fresh['made_on']}, renew on {fresh['renew_on']}. {e(fresh['text'], 300)}"]
     for name in ("newest", "oldest"):
         x = fresh[f"{name}_source"]
-        out += [f"- {name.capitalize()} quoted source: {x['dated']}, {e(sources[x['source']]['title'])}"] if x else []
+        out += [f"- {name.capitalize()} quoted source: {sources[x['source']]['dated']}, {e(sources[x['source']]['title'])}"] if x else []
     out += ["", "## Why now", ""]
     out += [f"- {e(x['text'], 700)} (ANALYSIS by {e(x['by'])}{'; ' + x['age'] if x.get('age') else ''})" for x in p["why_now"]]
     out += ["", "## What the sources say", ""]
@@ -51,9 +52,10 @@ def to_markdown(p: Mapping) -> str:
         out += ([f"- {len(rest) - SHOWN} more in research/report.md"] if len(rest) > SHOWN else []) + [""]
     if p["conflicts"]:
         out += ["## Where the sources differ", ""]
-        for d in p["conflicts"]:
+        for d in p["conflicts"][:MOST]:
             out.append(f"- {e(d['text'], 500)} (ANALYSIS)")
             out += [f"  - {x['claim']}, {e(sources[x['source']]['title'])}, {x['dated']}: \"{e(x['quote'], 1200)}\"" for x in d["sides"]]
+        out += [f"- {len(p['conflicts']) - MOST} more in package.json"] if len(p["conflicts"]) > MOST else []
         out.append("")
     for title, part in (("Not known", "unknowns"), ("Context", "context")):
         out += [f"## {title}", "", *(f"- {e(x['text'], 700)} (ANALYSIS)" for x in p[part]), ""]

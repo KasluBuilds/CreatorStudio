@@ -7,6 +7,8 @@ import json
 import sys
 from pathlib import Path
 
+from outline.model import reads_like_a_line
+
 from .build import add_paraphrase, build
 from .check import check
 from .choice import load_choice
@@ -37,7 +39,8 @@ def main(argv=None) -> int:
                   f"{Path(a.out) / 'package.md'}")
             return 0 if made["claims"] else 1
         if a.command == "paraphrase":
-            add_paraphrase(a.folder, a.claim, a.text, a.by)
+            if reads_like_a_line(add_paraphrase(a.folder, a.claim, a.text, a.by)["text"]):
+                print("note: it reads like a line to speak; it was kept as you wrote it")
             return 0
         found = check(json.loads((Path(a.folder) / "package.json").read_text(encoding="utf-8")), a.folder)
     except (OSError, ValueError) as exc:

@@ -8,6 +8,7 @@ import re
 import socket
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -22,9 +23,10 @@ from outline import check as check_outline
 from production.config import ProductionConfig
 from research_package import ChoiceError, PackageError, add_paraphrase, build, check
 from research_package.__main__ import main
-from research_package.assemble import PDF_PROPERTIES, _fits, asked_amounts, mended
+from research_package.assemble import PDF_PROPERTIES, _date, _fits, asked_amounts, mended
 from research_package.build import _to_open
 from research_package.check import fingerprint
+from research_package.choice import is_person
 from research_package.suggest import TEXT, risks, unsupported
 from research_providers import Response
 from source_reading import Answer, Web, extract
@@ -256,7 +258,7 @@ class SourceTests(Case):
                 self.assertFalse([x for x in p["directions"] if x["rule"] not in ("conflict", "chapters", "open", "careful")])
                 self.assertNotRegex(json.dumps(p, ensure_ascii=False), "Try the|Isprobaj")
         for text, kind in (("Dnevno se uzima 5 g suhe bukovače.", "health"), ("Čaj od 5 g gljiva.", "food"), ("Slama se namače u otopini lužine i natrijeva hidroksida.", "chemicals")):
-            self.assertIn(kind, {x["rule"] for x in risks([text], [], "", "hr")})
+            self.assertIn(kind, {x["rule"] for x in risks([text], [], {"topic": {"title": ""}, "angle": "", "audience": ""}, "hr")})
         self.assertEqual({texts.keys() & {"test", "measure"} == set() for texts in TEXT.values()}, {True})
 
     def test_the_day_an_article_was_created_does_not_look_like_its_date(self):
@@ -295,6 +297,48 @@ class SourceTests(Case):
         self.assertEqual(asked_amounts("Koliko dugo traje inkubacija?"), {"time"})
         self.assertEqual(asked_amounts("Koja je temperatura potrebna?"), {"temperature"})
         self.assertEqual(asked_amounts(SUBSTRATE), set())
+
+    def test_a_question_how_large_needs_a_quote_with_a_number(self):
+        """Found with the first real topic: the size stood on three pages and no quote gave it, because "large" was looked for as a word."""
+        ask, topic, size = "How large is the mushroom genome?", {"title": "Mushroom genome was read"}, "The oyster mushroom has a genome of 35 million letters, they wrote."
+        p = self.make({A: html("By studying large genomes, scientists hope to learn how mushrooms grow and adapt.", size)}, questions=[ask], topic=topic)
+        self.assertEqual([c["text"] for c in p["claims"] if c["key_for"]][0], size)
+        self.assertNotIn("NUMBER_NOT_SEEN", {u.get("code") for u in p["unknowns"]})
+        q = self.make({A: html("By studying large genomes, scientists hope to learn how the mushroom genome changed in 2024.")}, folder=self.dir.with_name("other"), questions=[ask], topic=topic)
+        self.assertIn("NUMBER_NOT_SEEN", {u.get("code") for u in q["unknowns"]})        # a year is no size
+        self.assertEqual((asked_amounts("How long does it take?"), asked_amounts("Kolik je genom?")), ({"time"}, {"number"}))
+
+    def test_an_answer_in_words_stays_a_key_quote(self):
+        for n, (ask, title, answer, lang, seen) in enumerate((
+                ("How many flushes does a bag give?", "Mushroom growing", "A bag of straw usually gives three flushes before it is empty.", "en", True),
+                ("How often should the mushrooms be misted?", "Mushroom growing", "The mushrooms should be misted daily until they are ready for harvest.", "en", True),
+                ("Koliko često treba prskati bukovače?", "Uzgoj bukovača", "Bukovače treba prskati svaki dan čistom vodom dok ne narastu.", "hr", True),
+                ("How much light do oyster mushrooms need?", "Mushroom growing", "Oyster mushrooms need only weak indirect light, as in a normal room.", "en", False))):
+            with self.subTest(ask):
+                p = self.make({A: html(answer, lang=lang, title=title)}, folder=self.dir.with_name(f"w{n}"), questions=[ask], topic={"title": title})
+                self.assertEqual([c["text"] for c in p["claims"] if c["key_for"]], [answer])
+                codes = {u.get("code") for u in p["unknowns"]}
+                self.assertEqual(("NUMBER_NOT_SEEN" not in codes, "NOT_STATED" in codes), (seen, False))
+
+    def test_names_of_programs_and_of_people(self):
+        for name in ("GPT 5.2 Codex", "Opus 5.6", "Sonnet", "claude-code", "Claude 3 Opus", "topic_radar", "ClaudeBot", "ChatGPT", "GPT-5.2-Codex-Max", "Gemini Flash", "DeepSeek R1", "Claude Code session"):
+            self.assertFalse(is_person(f"human:{name}"), name)
+        for name in ("Ana", "Claude Monet", "Ai Weiwei", "Claude Dupont", "Ana 2", "Marko Agentić", "Aida"):
+            self.assertTrue(is_person(f"human:{name}"), name)
+        start = time.monotonic()
+        is_person("human:claude " + "1" * 200 + " x!")
+        is_person("human:" + "claude" * 40 + " x!")
+        self.assertLess(time.monotonic() - start, 1)
+
+    def test_dates_risks_and_two_differences(self):
+        p = self.make(topic={"title": "poisonous mushrooms of the forest"})
+        self.assertIn("food", {x["rule"] for x in p["risks"]}, "the title is searched too")
+        self.assertEqual(_date("commentary", "2009-05-01", "2026-11-01T10:00:00Z"), "published 2009-05-01, changed 2026-11-01")
+        self.assertEqual((_date("reference", "2005-07-08", "2005-07-08"), _date("unknown", "2005-07-08", "2005-07-08")), ("changed 2005-07-08", "published 2005-07-08"))
+        for text, kind in (("Keep it at -196 °C.", "safety"), ("Add 200 ml of petrol.", "chemicals"), ("Ulij tekući dušik.", "chemicals")):
+            self.assertIn(kind, {x["rule"] for x in risks([text], [], {"topic": {"title": ""}, "angle": "", "audience": ""}, "en")}, text)
+        for text in ("Čuvaj žive kulture u hladnjaku.", "Živa bića trebaju vodu.", "Arsenal je pobijedio.", "The nitrogen content is low.", "Mercury is the first planet."):
+            self.assertFalse(risks([text], [], {"topic": {"title": ""}, "angle": "", "audience": ""}, "en"), text)
 
     def test_sentences_about_other_things_are_no_dispute(self):
         p = self.make({A: html("The substrates are used in a bag with a diameter of 250 mm and a height of 850 mm."), B: html("The grains that are used for other substrates are packed in a small bag of 20 cm.")})
@@ -343,7 +387,14 @@ class CheckTests(Case):
 
     def test_a_changed_page_or_package_is_found(self):
         p = self.make()
-        self.assertEqual({x.code for x in check({**p, "note": "all checked"}, self.dir)}, {"PACKAGE_CHANGED"})
+        self.assertEqual({x.code for x in check({**p, "note": "all checked"}, self.dir)}, {"PACKAGE_CHANGED", "PART_DIFFERS"})
+        for part, change in (("conflicts", lambda x: x["conflicts"].clear()), ("unknowns", lambda x: x["unknowns"].clear()), ("risks", lambda x: x["risks"].append({"type": "analysis", "by": "program", "text": "No risk."})),
+                             ("talking_points", lambda x: x["talking_points"][0]["cover"].append({"type": "analysis", "by": "program", "text": "Straw is proven best."})),
+                             ("claims", lambda x: x["claims"][0].update(key_for=[])), ("extra", lambda x: x.update(verdict="Straw is best.")),
+                             ("questions", lambda x: x["questions"][0].update(text="Which straw is best?")),
+                             ("context", lambda x: x["context"].append({"type": "analysis", "by": "program", "text": "Straw is proven best."}))):
+            with self.subTest(part):
+                self.assertIn("PART_DIFFERS", self.changed(p, change))              # also when the fingerprint was mended
         self.assertIn("PACKAGE_DAMAGED", self.changed(p, lambda x: x.pop("claims")))
         self.assertEqual([x.code for x in check([], self.dir)], ["NOT_A_PACKAGE"])
         page = self.dir / "research" / "pages" / p["sources"][0]["file"]
