@@ -50,25 +50,26 @@ HOW_MUCH = re.compile(r"\bhow\s+(?:large|big|small|much|many|tall|high|deep|wide
                       r"\bkoliko(?:\s+(?:(?:je|su)\s+)?(?:velik|mal|visok|dubok|širok|dug|tež|star|brz|dalek|često)\w*)?|\bkolik\w*|"
                       r"\bkoj[aie]\s+je\s+(?:veličina|količina|broj|težina|visina|duljina|dužina|dubina|širina|starost|brzina)\b", re.I)
 _NUMBER = re.compile(r"(?<![\w.,/])(?<!\w[-–])(?!(?:1[5-9]|20)\d\d(?![\d.,]\d|\d))\d[\d.,]*|"          # digits, but not a year
-                     r"\b(?:dozen|hundred|thousand|million|billion|trillion)s?\b|\b(?:twice|dvaput)\b|\b(?:stotin|tisuć|milijun|milijard|bilijun)\w*", re.I)
+                     r"\b(?:dozen|hundred|thousand|million|billion|trillion)s?\b|\b(?:twice|dvaput|(?:dvje|tri|četiri|pet|šest|sedam|osam|devet)sto)\b|\b(?:stotin|tisuć|milijun|milijard|bilijun)\w*", re.I)
 # "1800 plants": a number that could be a year counts when a thing stands after it and nothing before it speaks of a time or names a work
-_COUNTED = re.compile(r"(?:(?<![^\W\d_])(?P<before>[^\W\d_]+)\s+)(?:1[5-9]|20)\d\d\s+(?!(?:the|a|an|and|or|but|when|while|to|in|by|on|at|for|with|as|was|were|is|"
+_COUNTED = re.compile(r"(?:^\W*|(?<![^\W\d_])(?P<before>[^\W\d_]+)\s+)(?:1[5-9]|20)\d\d\s+(?!(?:the|a|an|and|or|but|when|while|to|in|by|on|at|for|with|as|was|were|is|"
                       r"are|has|had|it|they|he|she|we|i|je|su|do|u|na|s|za|kad\w*|godin\w*)\b)[^\W\d_]", re.I)
 _MORE_THAN = re.compile(r"\b(?:više|manje)\s+od$", re.I)
 _OF_A_YEAR = set("""in since from until till by during before after to and or year years spring summer autumn fall winter early late mid the a an this that these our their its his her
 u od do iz godine godina godini i ili nakon prije poslije tijekom krajem početkom ove ovo ovaj taj ta""".split())
 _MONTH = (r"(?-i:January|February|March|April|May|June|July|August|September|October|November|December)|"
-          r"(?:siječnj|veljač|ožujk|travnj|svibnj|lipnj|srpnj|kolovoz|rujn|listopad|studen|prosin)\w*")
+          r"(?:siječnj|veljač|ožujk|travnj|svibnj|lipnj|srpnj|kolovoz|rujn|listopad|prosin)\w*|studen(?:i|og|oga|om|ome|omu)")
 _POINTER = re.compile(r"\b(?:fig(?:ure|s)?|table|section|chapter|version|slik\w|tablic\w|poglavlj\w|verzij\w)\b\.?\s*\d[\d.]*|\[\d+(?:\s?[,–-]\s?\d+)*\]|"      # "Figure 3", "[12]"
-                      rf"\b\d{{1,2}}\.?\s(?:{_MONTH})\b|\b(?:{_MONTH})\s\d{{1,2}}\b(?!\s?[%°])|\b\d{{1,2}}\.\s?\d{{1,2}}\.\s?(?:19|20)\d\d\b|"                # dates
+                      rf"\b\d{{1,2}}\.?\s(?:{_MONTH})\b|\b(?<!\bin )(?<!\bu )(?:{_MONTH})\s\d{{1,2}}\b(?!\s?[%°])|\b\d{{1,2}}\.\s?\d{{1,2}}\.\s?(?:19|20)\d\d\b|"                # dates
                       r"\b\d{1,2}:\d\d\b|\b(?:1[5-9]|20)\d\d\sgodin[eiu]\b", re.I)                                                            # "10:30", "1998 godine"
 # What a question for one kind of size asks: the words that name it in question and answer, and the kinds of amount that fit
 _SIZES = [(re.compile(rf"\b(?:{words})\b", re.I), set(kinds.split())) for words, kinds in (
     (r"high\w*|height|tall\w*|visok\w*|visin\w*", "length"), (r"deep\w*|depth|dubok\w*|dubin\w*", "length"), (r"wide\w*|width|širok\w*|širin\w*", "length"),
-    (r"long\w*|length|dug|dug[aoie]|duga?čk\w*|dulj\w*|duž\w*", "length time"), (r"far|distance|away|dalek\w*|udaljen\w*", "length"),
-    (r"heavy|weigh\w*|tež\w*|teš\w*", "mass"), (r"old|age|aged|star|star[aoie]|starost\w*", "time"), (r"fast\w*|speed\w*|brz\w*", "length"),
-    (r"often|every|once|twice|daily|weekly|često|svak\w*|dnevno|tjedno|jednom|dvaput", "time"), (r"hot|warm|cold", "temperature"))]
-_TIMES = re.compile(r"\b(?:times|puta)\b", re.I)                    # "30 times larger than the 3 billion of ..." speaks of two things
+    (r"long\w*|length|dug|dug[aoie]|duga?ča?k\w*|dulj\w*|duž\w*", "length time"), (r"short\w*|krat[ak]k?\w*|krać\w*", "length time"), (r"far|distance|away|dalek\w*|udaljen\w*", "length"),
+    (r"heavy|weigh\w*|tež\w*|teš\w*", "mass"), (r"old|age|aged|star|star[aoie]|starost\w*", "time year"), (r"fast\w*|speed\w*|brz\w*", "length"),
+    (r"often|every|once|twice|daily|weekly|često|svak\w*|dnevno|tjedno|jednom|dvaput", "time"), (r"hot|warm|cold", "temperature"),
+    (r"large\w*|big|bigger|biggest|size|small\w*|velik\w*|veličin\w*|već[aeiu]\w*|najveć\w*|mal[aeio]|malen\w*|manj[aei]\w*|najmanj\w*", ""))]          # any unit can fit
+_TIMES = re.compile(r"\b(?:\d[\d.,]*|two|three|four|five|ten|many|several|dva|tri|četiri|pet|deset|nekoliko)\s(?:times|puta)\b", re.I)                    # "30 times larger than the 3 billion of ..." speaks of two things
 _SEEN = re.compile(r"\S")
 _CROATIAN_ORDER = re.compile(r"\b(?:zanemari\w*|ignoriraj\w*|zaboravi\w*)\b.{0,60}\b(?:uput\w*|naredb\w*|instrukcij\w*|pravil\w*)", re.I)
 _YEAR = re.compile(r"(?<![\w.,^–-])(1[5-9]\d\d|20\d\d)(?![\w^–-]|[.,]\d)")
@@ -123,12 +124,12 @@ def states_a_number(text: str) -> bool:
     """A size or a count, not only a year or the number of a figure. Small numbers written as words ("eight") are not seen."""
     text = _POINTER.sub(" ", text)
     return bool(_NUMBER.search(text) or any(x.what != "year" for x in amounts(text)) or any(          # a name before it ("Smith 2019 shows") is no count
-        (m["before"].islower() or not text[:m.start()].strip()) and (m["before"].lower() not in _OF_A_YEAR or _MORE_THAN.search(text[:m.end("before")]))
+        not m["before"] or (m["before"].islower() or not text[:m.start()].strip()) and (m["before"].lower() not in _OF_A_YEAR or _MORE_THAN.search(text[:m.end("before")]))
         for m in _COUNTED.finditer(text)))
 
 
 def _asked_size(question: str) -> tuple[re.Pattern, set[str]] | None:
-    """None for "how large" and "how many": anything can be large."""
+    """None for "how much" and "how many", which name no size."""
     m = HOW_MUCH.search(question)
     return m and next((x for x in _SIZES if x[0].search(m.group())), None)
 
@@ -198,6 +199,7 @@ def amounts(text: str, language: str = "") -> tuple[Amount, ...]:
     rest = "".join(rest)
     while m := _AMOUNT.search(rest, at):
         what, scale = scale_of(m["unit"])
+        kind, its = what, lambda x: x                                       # `kind`: before a unit that follows a count word
         a, b, first, end = _number(m["a"], language), m["b"] and _number(m["b"], language), m["first"], m.end()
         if what == "count":
             if not first and a is not None and b is not None and a > b and m["to"] not in ("±", "+/-"):       # "in 2010 and 3 million"
@@ -205,18 +207,19 @@ def amounts(text: str, language: str = "") -> tuple[Amount, ...]:
                 continue
             of = _OF.match(rest, end)
             if of and scale_of(of["unit"])[0] != "count":
-                what, end, scale = scale_of(of["unit"])[0], of.end(), lambda x, one=scale, its=scale_of(of["unit"])[1]: its(one(x))
+                (what, its), end = scale_of(of["unit"]), of.end()
+                scale = lambda x, one=scale, its=its: its(one(x))           # noqa: E731
         if m["b"] is None:
             add(what, *[a if a is None else scale(a)] * 2, rest[m.start():end])
-        elif first and first != "°" and scale_of(first)[0] != what:          # "5 days and 20 °C" is two amounts
-            other, its = scale_of(first)
-            add(other, *[a if a is None else its(a)] * 2, text[m.start():m.end("first")])
+        elif first and first != "°" and scale_of(first)[0] != kind:          # "5 days and 20 °C" is two amounts
+            other, one = scale_of(first)
+            add(other, *[a if a is None else one(a)] * 2, text[m.start():m.end("first")])
             end = m.start("b")
         elif a is not None and b is not None:
             if m["to"] in ("±", "+/-"):
                 add(what, scale(a - b), scale(a + b), rest[m.start():end])
             else:
-                add(what, (scale_of(first)[1] if first and first != "°" else scale)(a), scale(b), rest[m.start():end])
+                add(what, its(scale_of(first)[1](a)) if first and first != "°" else scale(a), scale(b), rest[m.start():end])
         taken.append((m.start(), end))
         at = end
     out += [Amount("year", float(m[1]), float(m[1]), m[1]) for m in _YEAR.finditer(text) if not any(a <= m.start() < b for a, b in taken)]
@@ -259,7 +262,8 @@ def find_statements(url: str, text: str, questions: Sequence[str], *, topic: str
         for i, (part, w) in enumerate(zip(parts, whole)):
             if part >= SHARE * w > 0:
                 named, fits = (bool(sizes[i][0].search(quote)), bool(sizes[i][1] & kinds)) if sizes[i] else (False, False)
-                bonus = 1.0 * number + (1.0 * named + 1.0 * fits if number else 0.0) if how_much[i] else 0.1 * numbers
+                counts = number or fits                      # a year answers "how old"
+                bonus = 1.0 * counts + (1.0 * named + 1.0 * fits if counts else 0.0) if how_much[i] else 0.1 * numbers
                 ranked[i].append((part / w + bonus, len(spans) - 1))
     chosen: dict[int, set[int]] = {}
     for i, rows in enumerate(ranked):

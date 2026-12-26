@@ -44,7 +44,7 @@ class NumberTests(unittest.TestCase):
                           ("više od 2000 ljudi", True), ("od 1998 uzgajaju gljive", False), ("milijun ljudi", True),
                           ("There are 1600 species of it", True), ("is 2000 years old", True), ("weighs 1700 kg", True), ("star je 2000 godina", True), ("od 1998 godine rastu", False),
                           ("on 12 May 2024 it grew", False), ("at 10:30 it opened", False), ("version 3.5 is out", False), ("12. svibnja 2024. počinje", False), ("In 2019 plants grew", False),
-                          ("Smith and Jones 2019 show it", False), ("5 mlrd eura", True), ("twice a day", True)):
+                          ("Smith and Jones 2019 show it", False), ("1600 species live in the lake", True), ("Fakultet ima 50 studenata", True), ("In May 20 plants flowered", True), ("stara je osamsto godina", True), ("5 mlrd eura", True), ("twice a day", True)):
             self.assertEqual(states_a_number(text), yes, text)
 
     def test_the_same_question_in_other_words(self):
@@ -67,6 +67,15 @@ class NumberTests(unittest.TestCase):
         for ask, answer in (("How deep is Lake Baikal?", lake[6]), ("What is the depth of Lake Baikal?", lake[6]), ("How old is Lake Baikal?", lake[7]), ("How long is Lake Baikal?", lake[4])):
             with self.subTest(ask):
                 self.assertEqual([s.quote for s in find_statements("https://a.example.org", "\n".join(lake), [ask], language="en", per_question=1)[0]], [answer])
+        noise = ["Lake Baikal has 330 rivers that feed it all year.", "Lake Baikal is home to 1,000 species of plants.", "Lake Baikal sees 5 storms in a usual month.",
+                 "Lake Baikal has 80 settlements on its shore today.", "Lake Baikal has 27 islands and most are empty."]
+        for ask, answer in (("How large is Lake Baikal?", "Lake Baikal is as large as Belgium, with a surface of 31,722 square kilometres."), ("How old is Lake Baikal?", "Lake Baikal is old, it was formed long before 1650 or any map.")):
+            with self.subTest(ask):
+                self.assertEqual([s.quote for s in find_statements("https://a.example.org", "\n".join([*noise, answer]), [ask], language="en", per_question=1)[0]], [answer])
+        for ask, page in (("Koliko je velik park prirode Učka?", ["Park prirode Učka ima 12 staza za šetnju.", "Park prirode Učka velik je 160 četvornih kilometara."]),
+                          ("Koliko je dugačak Pelješki most?", ["Pelješki most ima 6 pilona i 4 trake.", "Pelješki most dugačak je 2404 m."])):
+            with self.subTest(ask):
+                self.assertEqual([s.quote for s in find_statements("https://a.example.org", "\n".join(page), [ask], language="hr", per_question=1)[0]], [page[1]])
         hill = ["Na planini Dinara živi 12 vrsta šišmiša, kažu biolozi.", "Planinarska kuća na planini Dinara ima 30 ležajeva za goste.", "Dinara je visoka 1831 m i najviša je planina Hrvatske."]
         for ask in ("Koliko je visoka Dinara?", "Koja je visina planine Dinara?"):
             with self.subTest(ask):
@@ -84,7 +93,7 @@ class NumberTests(unittest.TestCase):
     def test_a_count_keeps_its_words(self):
         self.assertEqual([(a.what, a.low, a.high, a.as_written) for a in amounts("between 5 and 10 million letters", "en")], [("count", 5e6, 1e7, "5 and 10 million")])
         self.assertEqual([(a.what, a.low) for a in amounts("ima 94 milijarde slova", "hr")], [("count", 9.4e10)])
-        for text, language, what, low in (("150 million km away", "en", "length", 1.5e11), ("25 million years old", "en", "time", 25e6 * 365.25), ("5 mil. eura", "hr", "count", 5e6),
+        for text, language, what, low in (("150 million km away", "en", "length", 1.5e11), ("25 million years old", "en", "time", 25e6 * 365.25), ("5 mil. eura", "hr", "count", 5e6), ("between 5 million and 10 million years ago", "en", "time", 5e6 * 365.25),
                                           ("between 2010 and 3 million people", "en", "count", 3e6)):
             self.assertEqual([(a.what, a.low) for a in amounts(text, language) if a.what != "year"], [(what, low)], text)
 
