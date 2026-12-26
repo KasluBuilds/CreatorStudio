@@ -6491,7 +6491,6 @@
         "orchestrator/tests/test_production.py",
         "orchestrator/tests/test_production_e2e.py",
         "AI_Creator_Studio_Documentation/PRODUCTION_PIPELINE.md",
-        "AI_Creator_Studio_Documentation/REAL_FOOTAGE_TEST.md",
         "orchestrator/tests/test_dev_claim.py"
       ],
       "acceptance_criteria": [
