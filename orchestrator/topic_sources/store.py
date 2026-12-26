@@ -99,7 +99,11 @@ class Store:
                     self._seen[r["id"]].append(r)
             except (KeyError, TypeError, AttributeError):
                 self._items._broken += 1
-        self._log.extend(self._runs.news())
+        for r in self._runs.news():
+            if {"record", "run_id", "at"} <= r.keys() and (r["record"] != "result" or {"source", "state", "reason", "items", "new_items", "asked"} <= r.keys()):
+                self._log.append(r)
+            else:
+                self._runs._broken += 1
 
     def items(self, since=None, until=None) -> list[dict]:
         """Every item as it was last seen, with `first_seen` and `last_seen`. `until`: as things stood then; `since`: only what was
