@@ -28,7 +28,8 @@ Open, and only for Lukas: #321 (draft: `FileLock` of `creator_state`), #34 (Crea
 ## Daily collection (OBSERVED 2026-12-26, 05:14)
 
 Active. One entry in the Task Scheduler of Windows, "CreatorStudio topic collection", 12:00 and 20:00 local time, running the code of the main folder with the store `Research/topics/store`.
-It was started twice through Windows by hand, at 04:14 and, with the code of #325, at 05:13. All 16 sources delivered, `items.jsonl` grew from 505 to 1060 to 1363 lines, and the older lines are unchanged each time.
+It was started twice through Windows by hand, at 04:14 and, with the code of #325, at 05:13. The first start asked all 16 sources and all delivered. The second asked the 6 that were due, and all 6 delivered; the other 10 kept their result. `items.jsonl` grew from 505 to 1060 to 1363 lines, and the older lines are unchanged each time.
+The code of #325 has not been seen with all 16 sources yet.
 **A start by the clock itself has not been seen yet.**
 Check it from the main folder: `cd orchestrator; python -B -m topic_sources schedule status` (exit 1 = a problem). Turn it off: `schedule off`; the store stays.
 
@@ -74,12 +75,12 @@ Left where it was. No worktree or branch was deleted or changed. A copy is in `.
 
 ## Evidence
 
-- TESTED offline: every package by its own tests; the whole chain in `test_production_e2e.FromSourcesToTheProject` (14 tests, on #319 with #312 merged in).
+- TESTED offline: every package by its own tests; the whole chain in `test_production_e2e.FromSourcesToTheProject` (2 of the 14 tests of that file, on #319 with #312 merged in).
 - OBSERVED live once: 13 of 14 sources gave 505 items; the radar made 487 topics and put a story of three publishers first for matching interests; a package on it was built (invented chooser) and taken over
   into a project with generated footage, which ended with a checked video in 45 s.
 - A review compared all 55 quotes of two live packages with their stored pages: word for word right.
-- OBSERVED live on 2026-12-26 (code of #324, no package made): `source_reading read` opened eight public pages for a Croatian and an English topic; "unimaginable five years ago" is no longer an answer to "how long", and a question without an answer is named.
-- NOT TESTED: history over days (growth, spike, evergreen on real data), Croatian research sources live, real footage, live Resolve, the real people-detection model inside the pipeline, the Electron window.
+- OBSERVED live on 2026-12-26 (code of #324, no package made): `source_reading read` opened eight public pages for a Croatian and an English topic and named the question that had no answer. It still quotes "unimaginable five years ago" for "How long does it take to sequence a genome?"; the rule of `research_package`, tried by hand on these quotes, does not count it as a time. The rule was not seen in a live package.
+- NOT TESTED: history over days (growth, spike, evergreen on real data), a live research package from Croatian sources (two Croatian pages were read live), real footage, live Resolve, the real people-detection model inside the pipeline, the Electron window.
 - TESTED: the complete suite on the code of `main` `d1161e1` (the same tree, run on `8624e6a`): 82 files, 4795 tests, 6 skipped, 0 failing, 656 s. Evidence `E-RSR-UNIT-2026-12-26`.
 
 ## Decisions for Lukas
@@ -88,7 +89,7 @@ Left where it was. No worktree or branch was deleted or changed. A copy is in `.
 2. People detection: install `onnxruntime`, `numpy` and the YuNet model file (230 KB, MIT)? Without them the framing follows movement.
 3. YouTube Data API or Reddit API: both need a key or login. Their feeds are forbidden by robots.txt and are not read.
 4. `FileLock` in `creator_state` does not catch a rare PermissionError on Windows (23 in 12376 tries of three processes at once; none in 16958 with the change). The package has no owner. The change with tests is ready as draft #321 (T-STA-001): merge it or name an owner?
-5. #34 (T-DNA-002): in a trial merge on `main` the code merges cleanly, only four registry files conflict, and 510 related tests pass. #31 can be merged as it is. Finish or close? The gate `G-FIRST-REAL-VIDEO` is `PENDING`.
+5. #34 (T-DNA-002): in a trial merge on `main` the code merges cleanly, only four registry files conflict, and 510 related tests pass. #31 merges without a conflict; nobody reviewed its content. Finish or close? The gate `G-FIRST-REAL-VIDEO` is `PENDING`.
 
 ## Known smaller defects
 
