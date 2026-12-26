@@ -320,6 +320,18 @@ class SourceTests(Case):
                 codes = {u.get("code") for u in p["unknowns"]}
                 self.assertEqual(("NUMBER_NOT_SEEN" not in codes, "NOT_STATED" in codes), (seen, False))
 
+    def test_a_time_in_words_answers_how_long(self):
+        for n, (ask, title, answer, lang) in enumerate((
+                ("How long does incubation take?", "Mushroom growing", "Incubation takes two to three weeks in a dark room.", "en"),
+                ("How long does incubation take?", "Mushroom growing", "Incubation takes about a month when it is cool.", "en"),
+                ("Koliko dugo traje inkubacija?", "Uzgoj bukovača", "Inkubacija traje dva do tri tjedna u mraku.", "hr-HR"),
+                ("Koliko traje inkubacija?", "Uzgoj bukovača", "Inkubacija traje nekoliko dana u toplom prostoru.", "hr"))):
+            with self.subTest(answer):
+                p = self.make({A: html(answer, lang=lang, title=title)}, folder=self.dir.with_name(f"t{n}"), questions=[ask], topic={"title": title})
+                self.assertEqual([c["text"] for c in p["claims"] if c["key_for"]], [answer])
+        p = self.make({A: html("Incubation is done in the dark, and many growers use a cellar.")}, folder=self.dir.with_name("t9"), questions=["How long does incubation take?"])
+        self.assertEqual([c["key_for"] for c in p["claims"]], [[]] * len(p["claims"]))
+
     def test_names_of_programs_and_of_people(self):
         for name in ("GPT 5.2 Codex", "Opus 5.6", "Sonnet", "claude-code", "Claude 3 Opus", "topic_radar", "ClaudeBot", "ChatGPT", "GPT-5.2-Codex-Max", "Gemini Flash", "DeepSeek R1", "Claude Code session"):
             self.assertFalse(is_person(f"human:{name}"), name)
@@ -390,7 +402,7 @@ class CheckTests(Case):
         self.assertEqual({x.code for x in check({**p, "note": "all checked"}, self.dir)}, {"PACKAGE_CHANGED", "PART_DIFFERS"})
         for part, change in (("conflicts", lambda x: x["conflicts"].clear()), ("unknowns", lambda x: x["unknowns"].clear()), ("risks", lambda x: x["risks"].append({"type": "analysis", "by": "program", "text": "No risk."})),
                              ("talking_points", lambda x: x["talking_points"][0]["cover"].append({"type": "analysis", "by": "program", "text": "Straw is proven best."})),
-                             ("claims", lambda x: x["claims"][0].update(key_for=[])), ("extra", lambda x: x.update(verdict="Straw is best.")),
+                             ("claims", lambda x: x["claims"][0].update(key_for=[])), ("sources", lambda x: x["sources"][0].update(kind_reason="peer reviewed")), ("extra", lambda x: x.update(verdict="Straw is best.")),
                              ("questions", lambda x: x["questions"][0].update(text="Which straw is best?")),
                              ("context", lambda x: x["context"].append({"type": "analysis", "by": "program", "text": "Straw is proven best."}))):
             with self.subTest(part):
