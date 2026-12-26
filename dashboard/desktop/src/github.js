@@ -140,7 +140,7 @@ async function fetchOpenPulls(fetchFn, limit = MAX_PULLS, repo = REPO) {
     const list = await res.json();
     if (!Array.isArray(list)) return null;
     const own = list.filter((p) => p && Number.isInteger(p.number) && p.head && /^[0-9a-f]{40}$/.test(p.head.sha || '')
-      && p.head.repo && p.head.repo.full_name === `${repo.owner}/${repo.name}`)
+      && p.head.repo && String(p.head.repo.full_name).toLowerCase() === `${repo.owner}/${repo.name}`.toLowerCase())
       .map((p) => ({ number: p.number, title: String(p.title || ''), url: `${urlOf(repo)}/pull/${p.number}`, sha: p.head.sha }));
     return { list: own, more: list.length >= limit };
   } catch (err) {

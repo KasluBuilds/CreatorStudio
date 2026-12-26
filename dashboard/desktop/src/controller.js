@@ -9,12 +9,13 @@ const { REPO } = require('./github');
 const AUTO_REFRESH_MS = 10 * 60 * 1000;
 
 class Controller {
-  constructor({ fetchFn, dir, repo = REPO, now = () => new Date(), notify = () => {}, onChange = () => {} }) {
+  constructor({ fetchFn, dir, repo = REPO, now = () => new Date(), notify = () => {}, projectName = 'Creator Studio', onChange = () => {} }) {
     this.fetchFn = fetchFn;
     this.dir = dir;
     this.repo = repo;
     this.now = now;
     this.notify = notify;
+    this.projectName = projectName;
     this.onChange = onChange;
     this.snapshot = null;
     this.connection = { state: 'never', message: 'Not synchronized yet', lastAttemptAt: null, lastSuccessAt: null, lastError: null };
@@ -83,7 +84,7 @@ class Controller {
     let changed = false;
     for (const g of model.gates) {
       if (g.display === 'ready' && !notified[g.id]) {
-        try { this.notify({ title: 'Creator Studio: time to film real videos', body: `${g.title}. Open the dashboard for the checklist.`, gateId: g.id }); } catch (e) { /* a failed toast must not break a refresh */ }
+        try { this.notify({ title: `${this.projectName}: time to film real videos`, body: `${g.title}. Open the dashboard for the checklist.`, gateId: g.id }); } catch (e) { /* a failed toast must not break a refresh */ }
         notified[g.id] = this.now().toISOString();
         changed = true;
       } else if (g.display !== 'ready' && notified[g.id]) {

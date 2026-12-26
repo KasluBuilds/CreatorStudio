@@ -11,9 +11,11 @@ const { explain } = require('./explain');
 const DEFAULT_REPO = 'KasluBuilds/CreatorStudio';
 let REPO_URL = `https://github.com/${DEFAULT_REPO}`;          // the project of the snapshot being built; set at the start of buildModel, which never waits
 let REPO_LINK = null;
-function useRepo(repo) {
+let FILE_URL = '';                 // where a file of the shown branch is read
+function useRepo(repo, branch) {
   const r = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/.test(repo || '') ? repo : DEFAULT_REPO;
   REPO_URL = `https://github.com/${r}`;
+  FILE_URL = `${REPO_URL}/blob/${encodeURI(branch || 'main')}`;
   REPO_LINK = new RegExp(`^https://(github\\.com|raw\\.githubusercontent\\.com)/${r.replace(/\./g, '\\.')}(/|$)`);
 }
 useRepo(DEFAULT_REPO);
@@ -301,7 +303,7 @@ function buildGate(status, byId, checklistText, milestonesById) {
         evidence: byId.has(t) ? byId.get(t).evidence : [] })),
       criteria, steps: arr(g.steps).filter((s) => typeof s === 'string'), checklistPath: str(g.checklist),
       checklistText: typeof checklistText === 'string' ? checklistText : null,
-      checklistUrl: g.checklist ? `${REPO_URL}/blob/main/${str(g.checklist)}` : null,
+      checklistUrl: g.checklist ? `${FILE_URL}/${str(g.checklist)}` : null,
       acknowledgedBy: str(g.acknowledged_by), acknowledgedDate: str(g.acknowledged_date),
       readyKey: `${str(g.id)}:${fired ? 'fired' : 'pending'}:${recorded}`,
     };
@@ -310,7 +312,7 @@ function buildGate(status, byId, checklistText, milestonesById) {
 
 // ---------------------------------------------------------------- main entry
 function buildModel(snapshot, opts = {}) {
-  useRepo(snapshot && snapshot.source && snapshot.source.repo);
+  useRepo(snapshot && snapshot.source && snapshot.source.repo, snapshot && snapshot.source && snapshot.source.branch);
   const now = opts.now ? opts.now() : new Date();
   const problems = [];
   const files = (snapshot && snapshot.files) || {};
@@ -378,7 +380,7 @@ function buildModel(snapshot, opts = {}) {
     const laneTotal = aLanes.reduce((n, l) => n + l.criteria.length, 0);
     return {
       id: a.id, name: a.name, role: a.role, chat: a.chat, registered: a.registered, streams: a.streams, notes: a.notes,
-      docs: a.docs.map((d) => ({ path: d, url: `${REPO_URL}/blob/main/${d}` })), milestones: ms.map((m) => m.id), stats,
+      docs: a.docs.map((d) => ({ path: d, url: `${FILE_URL}/${d}` })), milestones: ms.map((m) => m.id), stats,
       tracked: ms.length > 0, current, next: next ? { id: next.id, title: next.title, state: next.state } : null,
       tasks: aTasks, lanes: aLanes, criteria: { done: laneDone, total: laneTotal },
       active: current.length > 0,
@@ -414,7 +416,7 @@ function buildModel(snapshot, opts = {}) {
     ok: true,
     problems: problems.concat(arr(snapshot.warnings)),
     sync: { fetchedAt, ageMs, stale: ageMs > STALE_AFTER_MS, commit: snapshot.source.commit, shortCommit: snapshot.source.commit.slice(0, 7), commitUrl: commitUrl(snapshot.source.commit),
-      repo: snapshot.source.repo, repoUrl: REPO_URL, refsVia: snapshot.source.refsVia, latestRelease: snapshot.latestRelease || null },
+      repo: snapshot.source.repo, repoUrl: REPO_URL, fileUrl: FILE_URL, refsVia: snapshot.source.refsVia, latestRelease: snapshot.latestRelease || null },
     global, progress: explain({ status, milestones: ordered, global, proposals: snapshot.proposals, now }), weightsNote: str(status.weights_note), baselineDate: isObj(status.baseline) ? str(status.baseline.date) : '',
     milestones: roadmap, phases, agents, agentSource, tasks, waves, gates,
     summary: { major: major ? major.id : null, majorWhy, upcoming, blockers, activeAgents: agents.filter((a) => a.active).map((a) => a.id),

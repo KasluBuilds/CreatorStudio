@@ -4,6 +4,7 @@
 // written is projects.json in the app's own user-data folder, never a repository.
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const { atomicWrite } = require('./store');
 const { REPO } = require('./github');
 
@@ -58,11 +59,13 @@ function save(dir, reg) {
   atomicWrite(path.join(dir, FILE), JSON.stringify({ schema: 1, active: reg.active, projects: reg.projects.filter((p) => p.id !== BUILT_IN.id) }, null, 2));
 }
 
+const slug = (name) => name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 34) || 'project';
+
 /** Adds "owner/name". Returns { reg, project } or { error }. */
 function add(reg, { name, repo, branch } = {}) {
   const parts = String(repo || '').trim().replace(/^https:\/\/github\.com\//, '').replace(/(?:\.git)?\/?$/, '').split('/');
   if (parts.length !== 2) return { error: 'The repository must be written as owner/name.' };
-  const base = parts[1].toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 34) || 'project';
+  const base = slug(parts[1]);
   const taken = (id) => RESERVED.test(id) || reg.projects.some((p) => p.id === id);
   let id = base;
   for (let n = 2; taken(id); n += 1) id = `${base}-${n}`;
@@ -79,7 +82,12 @@ function remove(reg, id) {
   return { ...reg, active: reg.active === id ? BUILT_IN.id : reg.active, projects: reg.projects.filter((p) => p.id !== id) };
 }
 
-/** The built-in project keeps the folder it always had, so an existing installation loses nothing. */
-function folder(dir, project) { return project.id === BUILT_IN.id ? dir : path.join(dir, 'projects', project.id); }
+/** The folder belongs to the repository and branch, not to the place on the list: a project taken off the list leaves its folder
+ *  behind, and another one of the same name must not find it. The built-in project keeps the folder it always had. */
+function folder(dir, project) {
+  if (project.id === BUILT_IN.id) return dir;
+  const mark = crypto.createHash('sha256').update(`${repoText(project.repo).toLowerCase()}#${project.repo.branch}`).digest('hex').slice(0, 12);
+  return path.join(dir, 'projects', `${slug(project.repo.name)}-${mark}`);
+}
 
 module.exports = { BUILT_IN, FILE, MAX_PROJECTS, check, load, save, add, remove, folder, repoText };

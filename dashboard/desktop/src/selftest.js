@@ -191,6 +191,7 @@ async function runSelftest({ app, win, getController, opts }) {
     const act = (action, arg) => exec(`window.dashboard.project(${JSON.stringify(action)}, ${JSON.stringify(arg)})`);
     await go('#/projects');
     ok('a repository that is not owner/name is refused', /owner\/name/.test(await act('add', { repo: 'nonsense', name: '', branch: '' })));
+    const ownFolders = () => { const d = path.join(app.getPath('userData'), 'projects'); return fs.existsSync(d) ? fs.readdirSync(d).map((n) => path.join(d, n)) : []; };
     const known = opts.projects().list.some((p) => p.repo === SECOND.repo);          // after a restart it is on the list already
     await exec(known ? 'document.querySelector(\'[data-show="second-project"]\').click()' : `document.querySelector('#project-repo').value = ${JSON.stringify(SECOND.repo)}; document.querySelector('#project-add').click()`);
     ok('the added project is shown', await waitFor('document.querySelector("#project-select") && document.querySelector("#project-select").value === "second-project"'));
@@ -199,7 +200,7 @@ async function runSelftest({ app, win, getController, opts }) {
     ok('the second project is read', await waitFor('window.__debug.state.model && window.__debug.state.model.ok && window.__debug.state.model.sync.repo === "example-org/second-project"', 15000));
     const second = await titleOf('#/roadmap');
     ok('it shows its own milestone and none of the first project', second.includes(SECOND.milestone) && !model.milestones.slice(1).some((m) => second.includes(m.title)));
-    ok('it has its own folder', fs.existsSync(path.join(app.getPath('userData'), 'projects', 'second-project', 'last-snapshot.json')));
+    ok('it has its own folder', ownFolders().some((d) => fs.existsSync(path.join(d, 'last-snapshot.json'))));
     ok('an orbit file is not taken over', opts.orbit().state === 'unconfigured', opts.orbit().state);
     await shot('second-project');
     // an answer that arrives after the switch belongs to the project that asked
@@ -210,7 +211,7 @@ async function runSelftest({ app, win, getController, opts }) {
     ok('the first project is complete again', (await titleOf('#/roadmap')).includes(model.milestones[1].title));
     await go('#/projects');
     await shot('projects');
-    if (!opts.leaveProjects) { await act('remove', 'second-project'); ok('a project can be taken off the list and keeps its folder', opts.projects().list.length === 1 && fs.existsSync(path.join(app.getPath('userData'), 'projects', 'second-project'))); }
+    if (!opts.leaveProjects) { await act('remove', 'second-project'); ok('a project can be taken off the list and keeps its folder', opts.projects().list.length === 1 && ownFolders().length === 1); }
   }
 
   // Productions: without a file it says so; with --jobs=<file> every job in it is listed and opens

@@ -73,8 +73,8 @@ The **Orbit** tab shows one snapshot JSON written by `python -m dev_supervisor.s
 ## Projects: more than one repository
 
 - The built-in project is `KasluBuilds/CreatorStudio`. Others are added on the **Projects** tab and kept in `projects.json` in the app's own folder (at most 20).
-- Every added project has its own folder `projects\<id>\` for its saved copy, its chosen Orbit and jobs files and its notifications. The built-in one keeps the folder it always had.
-- A saved copy is used only for the repository it came from. An answer that arrives after you switched to another project is dropped. Links open only pages of the project on screen and of this app.
+- Every added project has its own folder under `projects\` (named after repository and branch, so no other project ever finds it) for its saved copy, its chosen Orbit and jobs files and its notifications. The built-in one keeps the folder it always had.
+- A saved copy is used only for the repository it came from. An answer that arrives after you switched to another project is not shown; a filming gate it reports is still announced, with the project's name. Links open only pages of the project on screen and of this app.
 - A repository that is private, missing, or has no `PROJECT_STATUS.json` gives an error message and no figures. There is no login.
 - Taking a project off the list deletes nothing. A damaged list is kept as `projects.json.damaged` and said on the tab.
 - Status: tested with unit tests and in the running window with a made-up second repository (`--selftest --fixture=<checkout>`). NOT TESTED: a second real project with records of this kind; none exists.

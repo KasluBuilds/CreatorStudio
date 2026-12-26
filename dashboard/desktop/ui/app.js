@@ -132,6 +132,7 @@
   function render() {
     if (!state) return;
     route = parseHash();
+    D.fileUrl = state.model && state.model.ok ? state.model.sync.fileUrl : '';
     D.repoUrl = state.model && state.model.ok ? state.model.sync.repoUrl : '';
     const scroller = els.root.querySelector('main');
     const top = scroller ? scroller.scrollTop : 0;

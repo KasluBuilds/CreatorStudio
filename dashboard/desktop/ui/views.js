@@ -131,7 +131,7 @@
         link(l.url, `${l.waveId}/${l.id}`), ` ${l.title} `, pill(LANE_LABEL[l.state], l.state), l.criteria.length ? h('span', { class: 'muted' }, ` ${l.criteria.length} acceptance criteria`) : null)))) : null,
       h('h3', null, 'Evidence'), evidenceList(m.evidence),
       h('div', { class: 'links' }, m.commit ? link(`${D.repoUrl}/commit/${m.commit}`, `Milestone commit ${m.commit.slice(0, 7)}`) : null,
-        link(`${D.repoUrl}/blob/main/PROJECT_STATUS.json`, 'PROJECT_STATUS.json')));
+        link(`${D.fileUrl}/PROJECT_STATUS.json`, 'PROJECT_STATUS.json')));
   }
 
   // ------------------------------------------------------------ agent tab

@@ -7,6 +7,7 @@ const allowed = (repo) => ['github.com', 'raw.githubusercontent.com'].map((host)
 
 function isAllowedLink(url, repo = own) {
   if (typeof url !== 'string' || url.length >= 2048 || /\s/.test(url)) return false;
+  if (/\/\.{1,2}(?:[/?#]|$)|%2e|\\/i.test(url)) return false;          // a way out of the repository's own address
   return [...allowed(own), ...allowed(repo)].some((base) => url === base || url.startsWith(`${base}/`));
 }
 

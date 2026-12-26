@@ -227,7 +227,7 @@ def git_facts(git, now: datetime) -> Dict[str, Evidence]:
              unavailable("the repository has no GitHub remote called origin", "git", ts)}
     rc, out = git(["rev-parse", "--abbrev-ref", "HEAD"])
     name = out.strip() if rc == 0 else ""
-    facts["branch"] = (_ev(Label.OBSERVED, name, "git HEAD of the main folder", ts) if name and name != "HEAD" else
+    facts["branch"] = (_ev(Label.OBSERVED, name, "git HEAD of the folder that was read", ts) if name and name != "HEAD" else
                        unavailable("no branch is checked out" if name else "git gave no branch", "git", ts))
     return facts
 

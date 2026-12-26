@@ -38,7 +38,8 @@ function projectList() {
 function openProject(fetchFn, { orbitArg = null, jobsArg = null } = {}) {
   const c = new Controller({
     fetchFn, dir: projectDir(), repo: current().repo, onChange: (state) => { if (controller === c) send(state); },
-    notify: ({ title, body }) => { if (controller === c && Notification.isSupported()) new Notification({ title, body }).show(); },
+    projectName: current().name,           // a project that is no longer on screen still tells: the message names it and comes only once
+    notify: ({ title, body }) => { if (Notification.isSupported()) new Notification({ title, body }).show(); },
   });
   c.appVersion = app.getVersion();
   orbitPath = orbitArg || orbitFile.loadSetting(projectDir());
@@ -122,15 +123,17 @@ async function start() {
   ipcMain.handle('project:do', (_e, action, arg) => projectAction(fetchFn, action, arg));
   ipcMain.handle('orbit:reload', () => { send(controller.getState()); return withTheme(controller.getState()); });
   ipcMain.handle('orbit:select', async () => {          // the user picks a file; it is only ever read
+    const dir = projectDir();
     const r = await dialog.showOpenDialog(win, { title: 'Choose the Orbit snapshot file', properties: ['openFile'], filters: [{ name: 'Orbit snapshot (JSON)', extensions: ['json'] }] });
-    if (!r.canceled && r.filePaths[0]) { orbitPath = r.filePaths[0]; orbitFile.saveSetting(projectDir(), orbitPath); }
+    if (!r.canceled && r.filePaths[0]) { orbitFile.saveSetting(dir, r.filePaths[0]); if (dir === projectDir()) orbitPath = r.filePaths[0]; }
     send(controller.getState());
     return withTheme(controller.getState());
   });
   ipcMain.handle('jobs:reload', () => { send(controller.getState()); return withTheme(controller.getState()); });
   ipcMain.handle('jobs:select', async () => {
+    const dir = projectDir();
     const r = await dialog.showOpenDialog(win, { title: 'Choose the jobs snapshot file', properties: ['openFile'], filters: [{ name: 'Jobs snapshot (JSON)', extensions: ['json'] }] });
-    if (!r.canceled && r.filePaths[0]) { jobsPath = r.filePaths[0]; orbitFile.saveSetting(projectDir(), jobsPath, orbitFile.JOBS_SETTING_FILE); }
+    if (!r.canceled && r.filePaths[0]) { orbitFile.saveSetting(dir, r.filePaths[0], orbitFile.JOBS_SETTING_FILE); if (dir === projectDir()) jobsPath = r.filePaths[0]; }
     send(controller.getState());
     return withTheme(controller.getState());
   });

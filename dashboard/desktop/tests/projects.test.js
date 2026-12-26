@@ -38,6 +38,24 @@ test('projects: an added project survives a restart, and removing it deletes no 
   assert.equal(projects.remove(less, 'creatorstudio'), less, 'the built-in project stays');
 });
 
+test('projects: a project of the same name never finds the folder of one that was taken off the list', () => {
+  const dir = tmp();
+  const first = projects.add(start(dir), { repo: 'a/thing' });
+  const second = projects.add(projects.remove(first.reg, 'thing'), { repo: 'b/thing' });
+  assert.equal(second.project.id, first.project.id, 'the short name is free again');
+  assert.notEqual(projects.folder(dir, second.project), projects.folder(dir, first.project));
+  assert.notEqual(projects.folder(dir, { ...first.project, repo: { ...first.project.repo, branch: 'dev' } }), projects.folder(dir, first.project));
+  assert.equal(projects.folder(dir, projects.add(start(dir), { repo: 'A/Thing' }).project), projects.folder(dir, first.project), 'added again, it finds its own');
+});
+
+test('projects: a gate that becomes ready is announced with the name of its project', async () => {
+  const told = [];
+  const c = new Controller({ fetchFn: null, dir: tmp(), projectName: 'Other', notify: (n) => told.push(n) });
+  const model = { ok: true, gates: [{ id: 'G', display: 'ready', title: 'T' }] };
+  c._checkGates(model); c._checkGates(model);
+  assert.deepEqual(told.map((t) => t.title), ['Other: time to film real videos']);
+});
+
 test('projects: bad input is refused, two projects never share a folder', () => {
   const reg = start(tmp());
   for (const repo of ['', 'x', 'a/b/c', '../..', 'a/..', 'a b/c', 'https://example.org/a/b', 'KasluBuilds/creatorstudio']) assert.ok(projects.add(reg, { repo }).error, repo);
@@ -90,7 +108,7 @@ test('projects: two projects are read side by side, each with its own figures an
 
 test('projects: links of the shown project open, links of a third one do not', () => {
   assert.ok(isAllowedLink('https://github.com/a/b/pull/1', 'a/b'));
-  for (const bad of ['https://github.com/a/bc', 'https://github.com/a/b/x y', 'https://github.com/c/d', 'http://github.com/a/b']) assert.equal(isAllowedLink(bad, 'a/b'), false, bad);
+  for (const bad of ['https://github.com/a/bc', 'https://github.com/a/b/x y', 'https://github.com/a/b/../../c/d', 'https://github.com/a/b/%2e%2e/c', 'https://github.com/a/b/..', 'https://github.com/a/b\\..', 'https://github.com/c/d', 'http://github.com/a/b']) assert.equal(isAllowedLink(bad, 'a/b'), false, bad);
   assert.equal(isAllowedLink('https://github.com/a/b'), false);
 });
 
