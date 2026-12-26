@@ -73,11 +73,11 @@ class Reader:
             return old[1]
         lock = _hold(project / Project.LOCK_FILE)
         if lock is None:
+            if _left_behind(project / Project.LOCK_FILE):
+                return self.read(path)          # its writer crashed long ago
             if old:
                 return old[1]                   # what was true a moment ago
-            if not _left_behind(project / Project.LOCK_FILE):
-                raise StateBusy("the state is being written")
-            return self.read(path)
+            raise StateBusy("the state is being written")
         try:
             return self.read(path)
         finally:

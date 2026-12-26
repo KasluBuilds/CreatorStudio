@@ -97,8 +97,8 @@ def _outputs(folder: Path, state: dict) -> tuple[list[dict], int]:
 
 
 def _quality(folder: Path, state: dict, stages: dict, reader: Reader, running: bool) -> list[dict]:
-    def busy(stage: str) -> bool:           # a running stage may replace its result at any moment: an open file would stop it
-        return running and state["stages"][stage]["status"] == IN_PROGRESS
+    def busy(stage: str) -> bool:           # a run may replace or move the results of a stage that is not finished: an open file would stop it
+        return running and state["stages"][stage]["status"] != COMPLETED
 
     def row(what: str, stage: str, rel: str) -> None:
         if busy(stage):
