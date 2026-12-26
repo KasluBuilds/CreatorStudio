@@ -1,6 +1,6 @@
 # First controlled test on real footage
 
-**Status: NOT RUN.** The production pipeline has only run on generated media; the commands of part 3 were rehearsed that way on 2026-12-26 with a transcript file (not with Whisper). (Ingestion and shot detection ran once on one
+**Status: NOT RUN.** The production pipeline has only run on generated media; the commands of part 3 were rehearsed that way on 2026-12-26, with a transcript file and with Whisper on an English computer voice (no Croatian speech). (Ingestion and shot detection ran once on one
 real file in November 2026; that result has not been reviewed.) This is a small step before `FIRST_REAL_VIDEO_CHECKLIST.md` and does not
 replace it. It needs one recording made for this test and Lukas's clear permission for exactly that file. Older recordings
 (`MVI_0879.MOV`, `MVI_0890.MOV`) are not used.
@@ -43,6 +43,7 @@ python -B -m production set real-test-1 'transcripts={\"<recording>.MOV\": \"C:/
 ```
 
 If the last command answers `STORY_NOT_PLANNABLE`, the message says how to mark the important moments; that is a normal question.
+If it answers `QC_FAIL`, there is no video yet; the reasons with their times are in `Projects/real-test-1/qc/review_qc.md`.
 Stop and report at any changed original or blocked stage. Do not work around it.
 
 A phone usually records with a changing frame rate (`VARIABLE_FRAME_RATE`). Then make a copy with a constant one, outside `Incoming/`, and start the
