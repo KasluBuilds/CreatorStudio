@@ -106,9 +106,9 @@ Foundations: `orchestrator/research/` (M-RSR-01) and `orchestrator/assets/` (M-A
 
 - [~] Implement Research Agent and source-quality rules. (Searches public sources, rates them by rule, opens them within limits and `robots.txt`, and takes exact quotes, `source_reading`. Shows where sources differ. News and optional general search, PDFs when `pymupdf` is installed, a readable report. General search needs a service Lukas chooses; a quote counts as checked only when a named person checked it.)
 - [~] Add topic/trend discovery and research briefs. (Topic search, and an outline of what a recording should cover, `outline`; `trends` measures interest from Wikipedia, news and Hacker News and invents no reason for a rise. The pipeline does not call `trends` yet.)
-- [~] Implement Asset Agent. (Own library, drawn cards and charts, Wikimedia Commons; no generated images.)
+- [~] Implement Asset Agent. (Own library, drawn cards and charts, Wikimedia Commons, Internet Archive; `asset_hunt` starts from what a reference shows; no generated images.)
 - [~] Add rights/provenance manifest and automated rejection rules. (Outside files need a named person's attestation; no real file has been attested.)
-- [ ] Create asset library indexing.
+- [~] Create asset library indexing. (`assets.library` with words per file; `asset_hunt words` adds words; `production` offers approved files whose words are said, with `asset_library=`. By words only, not by what a picture shows.)
 
 ## Phase 5 — Creative planning and edit representation
 

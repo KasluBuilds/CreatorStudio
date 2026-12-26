@@ -65,6 +65,12 @@ still your decision (Q22).
 | How long did it take, how much disk space? | times per stage in `REPORT.md`, size of the project folder |
 | Would you publish it? | yes, no, or "yes if ...": in your own words |
 
+## Optional, for this or a later run
+
+- `--set asset_library=<folder>`: approved files of the own library are offered to the editor when their words are said. Files that wait for approval are never used.
+- `--set references=<folder>`: writes `analysis/reference_notes.md`, what the recorded reference videos do and how the recording compares. It changes no cut.
+- A file approved after the asset stage has finished is used only when that stage is opened again: `python -m creator_state reopen-stage <slug> asset_acquisition "<reason>"`; later stages are done again too.
+
 ## 5. After it
 
 - Your remarks go into `creator_preferences` (`python -B -m creator_preferences --store <folder> ask`). One video changes nothing in general yet.
