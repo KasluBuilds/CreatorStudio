@@ -80,7 +80,14 @@ class FileLock:
 
     A lock older than `stale_after` seconds is assumed to belong to a crashed
     process and is removed (and the takeover is reported via `took_over_stale`).
+
+    On Windows a lock file that is being removed at this moment answers with
+    PermissionError instead of FileExistsError. That passes within milliseconds,
+    so it is tried again for `DENIED_FOR` seconds; a folder that cannot be
+    written keeps failing and is reported.
     """
+
+    DENIED_FOR = 1.0
 
     def __init__(self, path: Path, timeout: float = 10.0, stale_after: float = 120.0):
         self.path = Path(path)
@@ -90,17 +97,27 @@ class FileLock:
 
     def __enter__(self):
         deadline = time.monotonic() + self.timeout
+        denied_since = None
         while True:
             try:
                 fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
                 os.write(fd, f"pid={os.getpid()} at={utcnow()}\n".encode())
                 os.close(fd)
                 return self
+            except PermissionError:
+                now = time.monotonic()
+                denied_since = denied_since or now
+                if now - denied_since >= self.DENIED_FOR:
+                    raise
+                time.sleep(0.01)
             except FileExistsError:
+                denied_since = None
                 try:
                     age = time.time() - self.path.stat().st_mtime
                 except FileNotFoundError:
                     continue
+                except PermissionError:          # being removed right now: not known to be old
+                    age = 0.0
                 if age > self.stale_after:
                     try:
                         self.path.unlink()
