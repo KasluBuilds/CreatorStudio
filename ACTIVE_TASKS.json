@@ -1427,6 +1427,26 @@
         "orchestrator/tests/test_production_e2e.py",
         "AI_Creator_Studio_Documentation/PRODUCTION_PIPELINE.md"
       ]
+    },
+    "AGR-REF-003-01": {
+      "description": "Owner agreement for T-REF-003: this task may edit only its owned paths.",
+      "task_ids": [
+        "T-REF-003"
+      ],
+      "paths": [
+        "orchestrator/reference_analysis/",
+        "orchestrator/tests/test_reference_analysis.py"
+      ]
+    },
+    "AGR-ORB-002-01": {
+      "description": "Owner agreement for T-ORB-002: this task may edit only its owned paths.",
+      "task_ids": [
+        "T-ORB-002"
+      ],
+      "paths": [
+        "dashboard/desktop/src/orbit.js",
+        "dashboard/desktop/tests/orbit-operation.test.js"
+      ]
     }
   },
   "tasks": [
@@ -6198,7 +6218,7 @@
       "owner": "claude:repository-coordinator",
       "branch": "task/t-ref-002-damaged-records",
       "worktree": "../CreatorStudio-worktrees/t-ref-002-damaged-records",
-      "status": "ACTIVE",
+      "status": "COMPLETED",
       "depends_on": [],
       "exclusive_resources": [],
       "integration_agreements": [
@@ -6215,7 +6235,7 @@
         "cd orchestrator && python -B -I -m unittest discover -s tests -p test_reference_analysis.py",
         "independent review of the exact diff"
       ],
-      "integration_notes": "Claimed 2026-12-26 under Lukas's sprint of 2026-12-26 (coordination/mission-2026-12-25-pm/SPRINT-2026-12-26.md). Public sources, openly licensed files and generated media only; no real footage of the creator, no live Resolve, no paid service.",
+      "integration_notes": "Claimed 2026-12-26 under Lukas's sprint of 2026-12-26 (coordination/mission-2026-12-25-pm/SPRINT-2026-12-26.md). Public sources, openly licensed files and generated media only; no real footage of the creator, no live Resolve, no paid service. Closed 2026-12-26: #336; T-REF-003 continues in the same files.",
       "lease": {
         "acquired": "2026-12-26T19:03:24+00:00",
         "expires": "2026-12-27T19:03:24+00:00"
@@ -6228,7 +6248,7 @@
       "owner": "claude:repository-coordinator",
       "branch": "task/t-rdr-002-audience-counts",
       "worktree": "../CreatorStudio-worktrees/t-rdr-002-audience-counts",
-      "status": "ACTIVE",
+      "status": "COMPLETED",
       "depends_on": [],
       "exclusive_resources": [],
       "integration_agreements": [
@@ -6246,7 +6266,7 @@
         "cd orchestrator && python -B -I -m unittest discover -s tests -p test_topic_radar.py",
         "independent review of the exact diff"
       ],
-      "integration_notes": "Claimed 2026-12-26 under Lukas's sprint of 2026-12-26 (coordination/mission-2026-12-25-pm/SPRINT-2026-12-26.md). Public sources, openly licensed files and generated media only; no real footage of the creator, no live Resolve, no paid service.",
+      "integration_notes": "Claimed 2026-12-26 under Lukas's sprint of 2026-12-26 (coordination/mission-2026-12-25-pm/SPRINT-2026-12-26.md). Public sources, openly licensed files and generated media only; no real footage of the creator, no live Resolve, no paid service. Closed 2026-12-26: #337.",
       "lease": {
         "acquired": "2026-12-26T19:03:24+00:00",
         "expires": "2026-12-27T19:03:24+00:00"
@@ -6286,6 +6306,68 @@
       "lease": {
         "acquired": "2026-12-26T19:09:28+00:00",
         "expires": "2026-12-27T19:09:28+00:00"
+      }
+    },
+    {
+      "id": "T-REF-003",
+      "title": "reference_analysis: a YouTube video can be registered, watched by a person and described",
+      "description": "YouTube videos may not be measured, and observations about a video without measurements never became principles, so the videos of successful creators could not be used at all.",
+      "owner": "claude:repository-coordinator",
+      "branch": "task/t-ref-003-watched-videos",
+      "worktree": "../CreatorStudio-worktrees/t-ref-003-watched-videos",
+      "status": "ACTIVE",
+      "depends_on": [],
+      "exclusive_resources": [],
+      "integration_agreements": [
+        "AGR-REF-003-01"
+      ],
+      "owned_paths": [
+        "orchestrator/reference_analysis/",
+        "orchestrator/tests/test_reference_analysis.py"
+      ],
+      "acceptance_criteria": [
+        "Only title and channel are read; nothing is downloaded",
+        "A principle from such a video names who saw it and when in the video"
+      ],
+      "test_requirements": [
+        "cd orchestrator && python -B -I -m unittest discover -s tests -p test_reference_analysis.py",
+        "independent review of the exact diff"
+      ],
+      "integration_notes": "Claimed 2026-12-26 under Lukas's sprint of 2026-12-26 (coordination/mission-2026-12-25-pm/SPRINT-2026-12-26.md). Public sources, openly licensed files and generated media only; no real footage of the creator, no live Resolve, no paid service.",
+      "lease": {
+        "acquired": "2026-12-26T19:16:17+00:00",
+        "expires": "2026-12-27T19:16:17+00:00"
+      }
+    },
+    {
+      "id": "T-ORB-002",
+      "title": "Orbit: a running worker beside a blocked one is shown as both",
+      "description": "A trial of the worker cycle showed a task as BLOCKED, not running, while its replacement worker was running.",
+      "owner": "claude:repository-coordinator",
+      "branch": "task/t-orb-002-replacement-worker",
+      "worktree": "../CreatorStudio-worktrees/t-orb-002",
+      "status": "ACTIVE",
+      "depends_on": [],
+      "exclusive_resources": [],
+      "integration_agreements": [
+        "AGR-ORB-002-01"
+      ],
+      "owned_paths": [
+        "dashboard/desktop/src/orbit.js",
+        "dashboard/desktop/tests/orbit-operation.test.js"
+      ],
+      "acceptance_criteria": [
+        "A task with one running and one blocked worker is shown as running, with a note that another worker is blocked",
+        "A task whose only current worker is blocked is still shown as BLOCKED, not running"
+      ],
+      "test_requirements": [
+        "cd orchestrator && python -B -I -m unittest discover -s tests -p test_dev_orbit_view.py",
+        "independent review of the exact diff"
+      ],
+      "integration_notes": "Claimed 2026-12-26 under Lukas's sprint of 2026-12-26 (coordination/mission-2026-12-25-pm/SPRINT-2026-12-26.md). Public sources, openly licensed files and generated media only; no real footage of the creator, no live Resolve, no paid service.",
+      "lease": {
+        "acquired": "2026-12-26T19:25:55+00:00",
+        "expires": "2026-12-27T19:25:55+00:00"
       }
     }
   ]
