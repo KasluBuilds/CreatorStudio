@@ -402,6 +402,19 @@ class Score(unittest.TestCase):
         self.assertNotIn("[searched](x)", text)
         self.assertEqual(make_report([item("Vijest")], now=NOW)["audience"], [])
 
+    def test_old_counts_do_not_push_out_those_of_today(self):
+        def search(title, n, published, **kw):
+            return item(title, "Google Trends", kind="search_trend", published=published, signals=[{"name": "search_traffic", "value": n, "unit": "searches", **kw}])
+        words = "jabuka kruška šljiva trešnja višnja marelica breskva dunja orah lješnjak badem kesten smokva nar kivi limun naranča grejp ananas banana mango papaja lubenica dinja grožđe malina kupina borovnica ribiz jagoda brusnica aronija bazga šipak"
+        old = [search(w, 9000 + k, "2026-12-01T10:00:00Z") for k, w in enumerate(words.split())]
+        wiki = search("Zagreb", 800, None, day="2026-11-20")
+        r = make_report([*old, wiki, search("potres", 100, "2026-12-25T16:00:00Z")], now=NOW, region="HR")
+        self.assertEqual((r["audience"][0]["asked"], r["audience"][0]["recent"], r["audience"][1]["recent"]), ("potres", True, False))
+        text = to_markdown(r)
+        self.assertIn("potres: 100 searches in HR, 2026-12-25 `", text)
+        self.assertIn(f"- and {len(old) + 2 - 30} more in the JSON file", text)
+        self.assertIn("Zagreb: 800 searches in HR, 2026-11-20 (older)", to_markdown(make_report([wiki], now=NOW)))
+
     def test_missing_parts_lower_confidence_and_can_leave_no_score(self):
         t = one([item("Neobična vijest o jednom vrtu", published=None)])
         self.assertEqual((t["score"], t["confidence"]), (None, "low"))
