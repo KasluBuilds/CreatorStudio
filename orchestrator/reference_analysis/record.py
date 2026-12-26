@@ -153,6 +153,17 @@ def principles_of(r: dict) -> list[dict]:
 
 
 def check(r) -> list[str]:
+    """What is wrong with a record, also with one that somebody edited by hand into another shape."""
+    try:
+        problems = _check(r)
+        if not problems:
+            guide([r]), unknown(r)                      # what every reader of a record does with it
+        return problems
+    except (KeyError, TypeError, AttributeError, ValueError, IndexError) as e:
+        return [f"the record has another shape than expected ({type(e).__name__})"]
+
+
+def _check(r) -> list[str]:
     """Everything wrong with a record; an empty list means it may be stored."""
     if not isinstance(r, dict) or r.get("schema") != "reference/1" or not _ID.fullmatch(str(r.get("id"))):
         return ["not a reference record"]

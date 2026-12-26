@@ -149,6 +149,23 @@ class Records(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.store = rec.Store(Path(tmp.name))
 
+    def test_a_record_of_another_shape_is_left_out_and_named(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = rec.Store(Path(tmp))
+            good = store.save(reference())
+            whole = json.loads(good.read_text(encoding="utf-8"))
+            n = 0
+            for key in whole:
+                for value in (None, 5, "text", ["text"], [None], {"a": 1}):
+                    (Path(tmp) / f"ref-{n:012x}.json").write_text(json.dumps({**whole, "id": f"ref-{n:012x}", key: value}), encoding="utf-8")
+                    n += 1
+                (Path(tmp) / f"ref-{n:012x}.json").write_text(json.dumps({k: v for k, v in whole.items() if k != key}), encoding="utf-8")
+                n += 1
+            records, bad = store.all()                                              # no exception
+            self.assertGreater(len(bad), n // 2)
+            self.assertIn(whole["id"], [r["id"] for r in records])
+            self.assertTrue(rec.guide(records)["principles"])
+
     def test_every_conclusion_rests_on_findings_of_the_record(self):
         r = reference()
         rec.observe(r, section="visuals", topic="captions", at_s=[10, 50], text="A bar with three words", by="viewer", principle="Put the key phrase on screen while it is said.")
