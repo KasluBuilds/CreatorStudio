@@ -12,6 +12,8 @@ before `51fcd85`, so nothing earlier is listed here and nothing is reconstructed
 - `jobs` and Orbit (#306): a dashboard of productions from the recorded state; it reads under the project's own lock; very rarely that can make a save fail once (T-STA-001). Paths in error texts are shortened (#314).
 - `topic_radar` (#312): the same story once, explained trend states and scores. `source_reading` (#317): a question for a size, an age or a count needs a quote with a number.
 - `topic_sources schedule` (#318): one daily collection started by Windows, with a status that asks Windows and the store. tportal and Večernji list are on.
+- `production start --research FOLDER` (#319): a project starts from a finished research package, which is checked before the project is made. Follow-ups: `research_package` (#320, #324), `source_reading` (#323), `topic_sources` (#325).
+- 82 files, 4795 tests, 6 skipped, 0 failing, 656 s, on the code of `d1161e1`. Evidence: `E-RSR-UNIT-2026-12-26`.
 - No milestone changed its state. Tests use generated media and made-up pages, plus one live run on 2026-12-25: a collection of public sources and research packages built from public pages. Nothing is VERIFIED.
 
 ## 2026-12-25 — overnight mission: checks, research, preferences, key moments, people, costs (`T-OVN-001` and tasks)

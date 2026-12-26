@@ -30,8 +30,8 @@
     "Lukas: a first controlled test on a real recording of 2 to 3 minutes (AI_Creator_Studio_Documentation/REAL_FOOTAGE_TEST.md); the pipeline is on main and has only seen generated media.",
     "Lukas: start the in-app Resolve bridge once (AI_Creator_Studio_Documentation/RESOLVE_LIVE_TEST.md) so that production and timeline_assembly can be tested live on a disposable project; this is the next step towards M-LFE-03.",
     "Lukas reviews the milestone weights, the proposed finer scale of progress (coordination/mission-2026-12-24b/PROGRESS_REVIEW.md) and the package owners.",
-    "Lukas names an owner for creator_state, or agrees to one change: FileLock should try again after a rare PermissionError of Windows (T-STA-001, planned). The dashboard no longer needs a change there.",
-    "Development: the open pull requests and the order of the work are in coordination/mission-2026-12-25-pm/HANDOFF.md.",
+    "Lukas names an owner for creator_state, or agrees to one change: FileLock should try again after a rare PermissionError of Windows (T-STA-001; ready as draft #321). The dashboard no longer needs a change there.",
+    "Development: the state of the work and its order are in coordination/mission-2026-12-25-pm/HANDOFF.md.",
     "Decide Q11 (transcription engine) so M-MED-02 can be finished; it unblocks real-input work for Creator DNA and Creative Director.",
     "Lukas decides whether to approve the milestone weights (weights_status) and who owns the UNRESOLVED packages.",
     "Lukas to confirm, in ChatGPT, that the weekly \"Phase 6 Readiness Check\" automation can read the repository (public since 2026-11-17) and to report the result of its first completed run; until then its successful access is NOT VERIFIED.",
@@ -339,6 +339,16 @@
       "command": "cd orchestrator && python -B -I -m unittest discover -s tests -p <file>, once for each of the 77 test files, four at a time",
       "result": "77 files, 4603 tests, 6 skipped, 0 failing, 608 s; run on a merge of the same branches whose files are identical to the named commit",
       "commit": "3358d85b0f134e3e989787b55b886a58d4755204"
+    },
+    "E-RSR-UNIT-2026-12-26": {
+      "id": "E-RSR-UNIT-2026-12-26",
+      "type": "test_run",
+      "date": "2026-12-26",
+      "summary": "Full suite on the final code of the research and recovery mission (generated media and made-up data; no real footage, no live Resolve, no live worker)",
+      "ref": "orchestrator/tests",
+      "command": "cd orchestrator && python -B -I -m unittest discover -s tests -p <file>, once for each of the 82 test files, three at a time",
+      "result": "82 files, 4795 tests, 6 skipped, 0 failing, 656 s; run on 8624e6a, whose orchestrator tree is identical to that of the named commit",
+      "commit": "d1161e11905d0b466682a73a635f7347c8c8c50b"
     }
   },
   "milestones": [
