@@ -6341,11 +6341,11 @@
     },
     {
       "id": "T-ORB-002",
-      "title": "Orbit: a task runs when the worker that replaced a blocked one runs",
+      "title": "Orbit: a running worker beside a blocked one is shown as both",
       "description": "A trial of the worker cycle showed a task as BLOCKED, not running, while its replacement worker was running.",
       "owner": "claude:repository-coordinator",
       "branch": "task/t-orb-002-replacement-worker",
-      "worktree": "../CreatorStudio-worktrees/t-orb-002-replacement-worker",
+      "worktree": "../CreatorStudio-worktrees/t-orb-002",
       "status": "ACTIVE",
       "depends_on": [],
       "exclusive_resources": [],
@@ -6357,8 +6357,8 @@
         "dashboard/desktop/tests/orbit-operation.test.js"
       ],
       "acceptance_criteria": [
-        "A task with a running replacement worker is shown as running",
-        "A task in the recorded blocked list is never shown as running"
+        "A task with one running and one blocked worker is shown as running, with a note that another worker is blocked",
+        "A task whose only current worker is blocked is still shown as BLOCKED, not running"
       ],
       "test_requirements": [
         "cd orchestrator && python -B -I -m unittest discover -s tests -p test_dev_orbit_view.py",
