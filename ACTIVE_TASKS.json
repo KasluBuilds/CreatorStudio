@@ -1415,6 +1415,18 @@
         "orchestrator/topic_radar/",
         "orchestrator/tests/test_topic_radar.py"
       ]
+    },
+    "AGR-PRD-006-01": {
+      "description": "Owner agreement for T-PRD-006: this task may edit only its owned paths.",
+      "task_ids": [
+        "T-PRD-006"
+      ],
+      "paths": [
+        "orchestrator/production/",
+        "orchestrator/tests/test_production.py",
+        "orchestrator/tests/test_production_e2e.py",
+        "AI_Creator_Studio_Documentation/PRODUCTION_PIPELINE.md"
+      ]
     }
   },
   "tasks": [
@@ -6238,6 +6250,42 @@
       "lease": {
         "acquired": "2026-12-26T19:03:24+00:00",
         "expires": "2026-12-27T19:03:24+00:00"
+      }
+    },
+    {
+      "id": "T-PRD-006",
+      "title": "Pipeline: approved library files whose words are said in the video are offered to the editor",
+      "description": "The needs of the editor name the words of single lines; a clip that fits the subject of the whole video was never offered.",
+      "owner": "claude:repository-coordinator",
+      "branch": "task/t-prd-006-library-offers",
+      "worktree": "../CreatorStudio-worktrees/t-prd-006-library-offers",
+      "status": "ACTIVE",
+      "depends_on": [],
+      "exclusive_resources": [],
+      "integration_agreements": [
+        "AGR-PRD-006-01"
+      ],
+      "owned_paths": [
+        "orchestrator/production/",
+        "orchestrator/tests/test_production.py",
+        "orchestrator/tests/test_production_e2e.py",
+        "AI_Creator_Studio_Documentation/PRODUCTION_PIPELINE.md"
+      ],
+      "acceptance_criteria": [
+        "Only files cleared for use are offered",
+        "A file whose words are not said is not offered",
+        "The editor keeps the decision about place and use",
+        "Without a library a project gives the same result as before"
+      ],
+      "test_requirements": [
+        "cd orchestrator && python -B -I -m unittest discover -s tests -p test_production.py",
+        "cd orchestrator && python -B -I -m unittest discover -s tests -p test_production_e2e.py",
+        "independent review of the exact diff"
+      ],
+      "integration_notes": "Claimed 2026-12-26 under Lukas's sprint of 2026-12-26 (coordination/mission-2026-12-25-pm/SPRINT-2026-12-26.md). Public sources, openly licensed files and generated media only; no real footage of the creator, no live Resolve, no paid service.",
+      "lease": {
+        "acquired": "2026-12-26T19:09:28+00:00",
+        "expires": "2026-12-27T19:09:28+00:00"
       }
     }
   ]
