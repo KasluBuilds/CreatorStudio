@@ -8,6 +8,7 @@ file is approved: that needs a person.
 cd orchestrator
 python -m asset_hunt hunt <reference id> <asset id> [--text "WORDS FOR A TITLE BAR"]
 python -m asset_hunt find "sunset" --kind video [--usable] [--json]
+python -m asset_hunt reject <asset id> --by "<viewer>" --why "<what is wrong>" [--watermark]
 python -m asset_hunt approve <asset id> --by "<your name>" --note "<what you checked>" --no-watermark     # for a person only
 ```
 
@@ -27,6 +28,12 @@ python -m asset_hunt approve <asset id> --by "<your name>" --note "<what you che
 
 `find` is what the Editor asks. `usable` is decided at that moment from the library and the file on disk. After `approve`, the
 existing `asset_sources.resolve_needs(library=Assets/library)` picks the file by itself (tested).
+
+## What the program cannot see
+
+Marks in the picture, spoken marks in a sound, and whether the file suits the video. In the live run a "CC0" animation carried the
+artist's name in a corner; it was found by looking and rejected. A rejected file is never offered again. Search words are
+phrases: "excited reaction" in quotation marks finds less and better than two single words.
 
 ## Why a person has to approve
 

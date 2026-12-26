@@ -20,6 +20,7 @@ from asset_sources.problems import AssetSourceError
 from assets.acquisition import AcquisitionContext, AcquisitionPolicy, classify, acquire
 from assets.evaluation import AssetRequest
 from assets.library import AssetLibrary
+from assets.models import State
 from assets.providers import AssetCandidate, ProviderError, sanitize_candidate
 
 from . import originals
@@ -125,6 +126,9 @@ def _take(c, row, rec, library, transport, context, what, wish, kind) -> bool:
         row.update(decision="failed", why=f"{item.outcome}: {item.detail or ', '.join(item.reasons)}")
         return False
     a = library.get(item.asset_id)
+    if a.state is State.REJECTED:
+        row.update(decision="refused", why=f"rejected earlier: {a.state_reason}")
+        return False
     path = library.root / a.file_path if a.managed_copy else Path(a.file_path)
     try:
         m = probe(path)

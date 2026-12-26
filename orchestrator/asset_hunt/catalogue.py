@@ -56,6 +56,19 @@ def find(root: Path, words: str = "", kind: str = "", usable_only: bool = False)
     return sorted(out, key=lambda x: (-x["match"], not x["usable"], x["asset_id"]))
 
 
+def reject(root: Path, asset_id: str, by: str, why: str, *, watermark: bool = False) -> str:
+    """A viewer found something wrong with the file. It stays on disk with its record, is never offered again by a hunt and can
+    not be used. Anyone may reject; only a person may approve."""
+    if not by.strip() or not why.strip():
+        raise HuntError("say who looked and what is wrong")
+    library = AssetLibrary(Path(root) / "library")
+    if asset_id not in {a.asset_id for a in library.all()}:
+        raise HuntError("no such asset in the library")
+    if watermark:
+        library.update_rights(asset_id, watermark_status="watermarked")
+    return library.reject(asset_id, f"{why.strip()[:300]} [{by.strip()[:80]}]").state.value
+
+
 def approve(root: Path, asset_id: str, person: str, note: str, *, watermark_checked: bool) -> str:
     """A named person confirms that the source page gives this licence and that the file has no watermark. Programs never call this."""
     if not watermark_checked:

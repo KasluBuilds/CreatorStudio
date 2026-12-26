@@ -162,6 +162,19 @@ class Hunting(unittest.TestCase):
         Path(f["path"]).write_bytes(b"changed")
         self.assertEqual(catalogue.find(self.root, "whoosh", usable_only=True), [])
 
+    def test_a_rejected_file_is_never_offered_again(self):
+        net = Net([item("good"), item("next"), item("same bytes".replace(" ", "-"))])
+        net.files[NODE + "next/a.wav"] = wav()[:-2] + b"\1\1"
+        first = self.hunt(net)["result"]["asset_id"]
+        with self.assertRaises(HuntError):
+            catalogue.reject(self.root, first, "", "x")
+        self.assertEqual(catalogue.reject(self.root, first, "viewer", "a name in the corner", watermark=True), "rejected")
+        self.assertEqual([(f["state"], f["usable"]) for f in catalogue.find(self.root, "whoosh")], [("rejected", False)])
+        r = self.hunt(net)
+        self.assertEqual([x["decision"] for x in r["looked_at"]], ["refused", "taken", "not needed"])
+        self.assertIn("a name in the corner", r["looked_at"][0]["why"])
+        self.assertNotEqual(r["result"]["asset_id"], first)
+
     def test_the_existing_resolver_uses_an_approved_file_and_no_other(self):
         from asset_sources.resolver import resolve_needs
         got = self.hunt(Net([item("good")]))["result"]

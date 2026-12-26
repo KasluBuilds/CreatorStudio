@@ -30,6 +30,11 @@ def main(argv=None) -> int:
     p.add_argument("--kind", default="")
     p.add_argument("--usable", action="store_true", help="only files that may be used now")
     p.add_argument("--json", action="store_true")
+    p = sub.add_parser("reject", help="a file shows a mark, is not what was wanted, or its licence is doubtful")
+    p.add_argument("asset_id")
+    p.add_argument("--by", required=True, help="who looked")
+    p.add_argument("--why", required=True)
+    p.add_argument("--watermark", action="store_true")
     p = sub.add_parser("approve", help="for a person: confirm the licence of one file after looking at its source page")
     p.add_argument("asset_id")
     p.add_argument("--by", required=True, help="your name")
@@ -58,6 +63,8 @@ def main(argv=None) -> int:
                 print(f"{len(got)} found, {sum(x['usable'] for x in got)} may be used now")
             for name in catalogue.hunts(a.assets)[1]:
                 print(f"UNUSABLE RECORD {name}", file=sys.stderr)
+        elif a.cmd == "reject":
+            print(a.asset_id, catalogue.reject(a.assets, a.asset_id, a.by, a.why, watermark=a.watermark))
         else:
             print(a.asset_id, catalogue.approve(a.assets, a.asset_id, a.by, a.note, watermark_checked=a.no_watermark))
     except (HuntError, AssetError, ValueError) as e:                      # RecordError of the reference is a ValueError
