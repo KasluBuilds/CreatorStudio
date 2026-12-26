@@ -1470,6 +1470,20 @@
         "orchestrator/tests/test_asset_hunt.py",
         "orchestrator/tests/test_asset_sources.py"
       ]
+    },
+    "AGR-PRD-007-01": {
+      "description": "Owner agreement for T-PRD-007: this task may edit only its owned paths.",
+      "task_ids": [
+        "T-PRD-007"
+      ],
+      "paths": [
+        "orchestrator/production/",
+        "orchestrator/tests/test_production.py",
+        "orchestrator/tests/test_production_e2e.py",
+        "AI_Creator_Studio_Documentation/PRODUCTION_PIPELINE.md",
+        "AI_Creator_Studio_Documentation/REAL_FOOTAGE_TEST.md",
+        "orchestrator/tests/test_dev_claim.py"
+      ]
     }
   },
   "tasks": [
@@ -5989,7 +6003,7 @@
         "cd orchestrator && python -B -m governance validate",
         "independent review of the exact diff"
       ],
-      "integration_notes": "Claimed 2026-12-25 under Lukas's mission of 2026-12-25 afternoon (coordination/mission-2026-12-25-pm/MISSION.md). Public sources and fixtures only; no real footage, no live Resolve, no paid service.",
+      "integration_notes": "Claimed 2026-12-25 under Lukas's mission of 2026-12-25 afternoon (coordination/mission-2026-12-25-pm/MISSION.md). Public sources and fixtures only; no real footage, no live Resolve, no paid service. Stays open until the records of T-PRD-007 are written.",
       "lease": {
         "acquired": "2026-12-26T00:56:57+00:00",
         "expires": "2026-12-27T12:56:57+00:00"
@@ -6400,7 +6414,7 @@
       "owner": "claude:repository-coordinator",
       "branch": "task/t-orb-003-blocked-list",
       "worktree": "../CreatorStudio-worktrees/t-orb-003",
-      "status": "ACTIVE",
+      "status": "COMPLETED",
       "depends_on": [],
       "exclusive_resources": [],
       "integration_agreements": [
@@ -6418,7 +6432,7 @@
         "cd orchestrator && python -B -I -m unittest discover -s tests -p test_dev_orbit_view.py",
         "independent review of the exact diff"
       ],
-      "integration_notes": "Claimed 2026-12-26 under Lukas's sprint of 2026-12-26 (coordination/mission-2026-12-25-pm/SPRINT-2026-12-26.md). Public sources, openly licensed files and generated media only; no real footage of the creator, no live Resolve, no paid service.",
+      "integration_notes": "Claimed 2026-12-26 under Lukas's sprint of 2026-12-26 (coordination/mission-2026-12-25-pm/SPRINT-2026-12-26.md). Public sources, openly licensed files and generated media only; no real footage of the creator, no live Resolve, no paid service. Closed 2026-12-27: #343.",
       "lease": {
         "acquired": "2026-12-26T20:04:36+00:00",
         "expires": "2026-12-27T20:04:36+00:00"
@@ -6431,7 +6445,7 @@
       "owner": "claude:repository-coordinator",
       "branch": "task/t-ast-007-drawn-arrow",
       "worktree": "../CreatorStudio-worktrees/t-ast-007",
-      "status": "ACTIVE",
+      "status": "COMPLETED",
       "depends_on": [],
       "exclusive_resources": [],
       "integration_agreements": [
@@ -6453,10 +6467,48 @@
         "cd orchestrator && python -B -I -m unittest discover -s tests -p test_asset_sources.py",
         "independent review of the exact diff"
       ],
-      "integration_notes": "Claimed 2026-12-26 under Lukas's sprint of 2026-12-26 (coordination/mission-2026-12-25-pm/SPRINT-2026-12-26.md). Public sources, openly licensed files and generated media only; no real footage of the creator, no live Resolve, no paid service.",
+      "integration_notes": "Claimed 2026-12-26 under Lukas's sprint of 2026-12-26 (coordination/mission-2026-12-25-pm/SPRINT-2026-12-26.md). Public sources, openly licensed files and generated media only; no real footage of the creator, no live Resolve, no paid service. Closed 2026-12-27: #345.",
       "lease": {
         "acquired": "2026-12-26T20:08:19+00:00",
         "expires": "2026-12-27T20:08:19+00:00"
+      }
+    },
+    {
+      "id": "T-PRD-007",
+      "title": "production: a warning when a library file whose words are said still waits for approval",
+      "description": "A file that nobody approved is never used, but the run did not say that it would fit, so the creator could not know that an approval was missing.",
+      "owner": "claude:repository-coordinator",
+      "branch": "task/t-prd-007-waiting-files",
+      "worktree": "../CreatorStudio-worktrees/t-prd-007-waiting-files",
+      "status": "ACTIVE",
+      "depends_on": [],
+      "exclusive_resources": [],
+      "integration_agreements": [
+        "AGR-PRD-007-01"
+      ],
+      "owned_paths": [
+        "orchestrator/production/",
+        "orchestrator/tests/test_production.py",
+        "orchestrator/tests/test_production_e2e.py",
+        "AI_Creator_Studio_Documentation/PRODUCTION_PIPELINE.md",
+        "orchestrator/tests/test_dev_claim.py"
+      ],
+      "acceptance_criteria": [
+        "A waiting file whose words are said is named in a warning that says how to approve it",
+        "No file that waits, is rejected or is damaged is ever used",
+        "The approval stays an act of a named person",
+        "test_dev_claim does not depend on an active task in the real registry"
+      ],
+      "test_requirements": [
+        "cd orchestrator && python -B -I -m unittest discover -s tests -p test_production.py",
+        "cd orchestrator && python -B -I -m unittest discover -s tests -p test_production_e2e.py",
+        "cd orchestrator && python -B -I -m unittest discover -s tests -p test_dev_claim.py",
+        "independent review of the exact diff"
+      ],
+      "integration_notes": "Claimed 2026-12-26 under Lukas's sprint of 2026-12-26 (coordination/mission-2026-12-25-pm/SPRINT-2026-12-26.md). Public sources, openly licensed files and generated media only; no real footage of the creator, no live Resolve, no paid service.",
+      "lease": {
+        "acquired": "2026-12-26T23:51:09+00:00",
+        "expires": "2026-12-27T23:51:09+00:00"
       }
     }
   ]
