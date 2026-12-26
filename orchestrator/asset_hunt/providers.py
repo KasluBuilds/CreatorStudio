@@ -29,7 +29,7 @@ _LICENCES = ("licenses/by/3.0", "licenses/by/4.0", "publicdomain/zero/1.0")
 _NODE = re.compile(r"[a-z]{2}\d{3,8}\.[a-z]{2}\.archive\.org")
 _STATEMENTS = ("rights", "copyright", "possible-copyright-status", "licensetype", "license", "usage", "accessrights", "description")
 _AGAINST = re.compile(r"all\s+rights\s+reserved|sva\s+prava\s+(?:pridržana|zadržana)|(?<!not_)(?<!not )(?<!no )\bin[ _]copyright|under\s+copyright|copyrighted\s+(?:material|work)|"
-                      r"non-?\s?commercial|\bby-n[cd]\b|no\s?-?deriv|personal\s+use\s+only|not\s+for\s+commercial", re.I)
+                      r"rightsstatements\.org/\S*/InC|without\s+(?:\w+\s+){0,2}permission|share-?\s?alike|\bby[- ]sa\b|non-?\s?commercial|\bby-n[cd]\b|no\s?-?deriv|personal\s+use\s+only|not\s+for\s+commercial", re.I)
 
 
 MALFORMED = (TypeError, KeyError, AttributeError, ValueError, IndexError)     # an answer of a shape nobody foresaw

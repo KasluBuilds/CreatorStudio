@@ -7,7 +7,7 @@ from pathlib import Path
 
 from asset_sources.resolver import name_problem
 from assets.library import AssetLibrary
-from assets.models import State
+from assets.models import AssetError, AssetRecord, State
 from assets.rights import UseContext
 
 from .hunt import SCHEMA, HuntError, _words
@@ -78,7 +78,12 @@ def add_words(root: Path, asset_id: str, words: list[str]) -> list[str]:
     if not new or asset_id not in {a.asset_id for a in library.all()}:
         raise HuntError("no words given" if not new else "no such asset in the library")
     rec = library._must(asset_id)
-    rec.tags = list(dict.fromkeys([*rec.tags, *new]))
+    tags = list(dict.fromkeys([*rec.tags, *new]))
+    try:                                                 # the library refuses to load a record that breaks its rules, so ask before saving
+        AssetRecord.from_dict({**rec.to_dict(), "tags": tags})
+    except (AssetError, ValueError, TypeError) as e:
+        raise HuntError(f"these words cannot be added: {e}") from None
+    rec.tags = tags
     library._log(rec, "words_added", words=new)
     library._save()
     return rec.tags
@@ -95,5 +100,7 @@ def approve(root: Path, asset_id: str, person: str, note: str, *, watermark_chec
     library = AssetLibrary(Path(root) / "library")
     if asset_id not in {a.asset_id for a in library.all()}:
         raise HuntError("no such asset in the library")
+    if library.get(asset_id).state is State.REJECTED:
+        raise HuntError("this file was rejected; it stays rejected")
     library.update_rights(asset_id, watermark_status="clear")
     return library.attest(asset_id, person, "human_review", note).state.value

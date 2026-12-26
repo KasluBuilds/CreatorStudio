@@ -121,20 +121,21 @@ def hunt(reference: dict, asset_id: str, root: Path, transport, *, providers=Non
     if not done:
         _make(wish, kind, root, rec, text)
     path = root / "hunts" / f"{rec['id']}.json"
-    rec["earlier"] = _earlier(path, rec["result"].get("asset_id"))
+    rec["earlier"] = _earlier(path, rec)
     _write(path, rec)
     return rec
 
 
-def _earlier(path: Path, now: str | None) -> list[dict]:
+def _earlier(path: Path, rec: dict) -> list[dict]:
     """The files that earlier hunts for the same asset brought. They stay in the index; a record that cannot be read is set aside."""
     if not path.exists():
         return []
     try:
         old = json.loads(path.read_text(encoding="utf-8"))
-        return [r for r in [old["result"], *old.get("earlier", [])] if r.get("asset_id") and r["asset_id"] != now]
+        return [r for r in [old["result"], *old.get("earlier", [])] if r.get("asset_id") and r["asset_id"] != rec["result"].get("asset_id")]
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         os.replace(path, path.with_suffix(".damaged"))
+        rec["problems"].append(f"the earlier record of this hunt could not be read and is kept as {path.stem}.damaged; files it named are still in the library, but not in the index")
         return []
 
 

@@ -21,7 +21,8 @@ python -m asset_hunt approve <asset id> --by "<your name>" --note "<what you che
 3. Then an equivalent by the search words: Internet Archive, then the category pages of Wikimedia Commons.
 4. Every candidate goes through the rights rules of `assets`: a complete Creative Commons statement that allows commercial use
    and changes, a named maker, a licence text that can be stored. Anything unknown or contradictory (a second licence, "all rights
-   reserved", "in copyright", "non-commercial" on the page of the Archive) is not even downloaded.
+   reserved", "in copyright", "non-commercial", "share alike", "without permission" on the page of the Archive; other wordings and languages can slip
+   through to the person who approves) is not even downloaded.
 5. At most three files are tried. The file is checked (type, size, checksum, readable by ffprobe) and stored in `Assets/library`
    **in quarantine**, with licence text, credit line and source page.
 6. If nothing fits: a simple sound (whoosh, click, pop, hit, riser) is computed, or a title bar is drawn from given words. For

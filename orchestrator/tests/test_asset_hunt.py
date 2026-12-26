@@ -108,7 +108,8 @@ class Searching(unittest.TestCase):
 
     def test_contradictory_rights_give_no_licence(self):
         for extra in ({"rights": "All rights reserved"}, {"licenseurl": [CC0, "http://creativecommons.org/licenses/by-nc/4.0/"]}, {"licenseurl": [CC0, BY4]},
-                      {"possible-copyright-status": "In copyright"}, {"possible-copyright-status": "IN_COPYRIGHT"}, {"description": ["Nice.", "For non-commercial use"]}, {"source": "https://youtu.be/abc"}):
+                      {"possible-copyright-status": "In copyright"}, {"possible-copyright-status": "IN_COPYRIGHT"}, {"description": ["Nice.", "For non-commercial use"]}, {"source": "https://youtu.be/abc"}, {"rights": "CC BY-SA 4.0"},
+                      {"license": "https://creativecommons.org/licenses/by-sa/4.0/"}, {"rights": "http://rightsstatements.org/vocab/InC/1.0/"}, {"rights": "No reuse without permission"}):
             it = item("a")
             it["metadata"].update(extra)
             c = self.one(it)[0]
@@ -182,6 +183,9 @@ class Hunting(unittest.TestCase):
         with self.assertRaises(HuntError):
             catalogue.reject(self.root, first, "", "x")
         self.assertEqual(catalogue.reject(self.root, first, "viewer", "a name in the corner", watermark=True), "rejected")
+        with self.assertRaises(HuntError):
+            catalogue.approve(self.root, first, "Ana Kovač", "looked", watermark_checked=True)
+        self.assertEqual(AssetLibrary(self.root / "library").get(first).watermark_status.value, "watermarked")
         self.assertEqual([(f["state"], f["usable"]) for f in catalogue.find(self.root, "whoosh")], [("rejected", False)])
         r = self.hunt(net)
         self.assertEqual([x["decision"] for x in r["looked_at"]], ["refused", "taken", "not needed"])
@@ -197,7 +201,7 @@ class Hunting(unittest.TestCase):
         self.assertEqual(found, {first: (True, "ref-0123456789ab"), "gen-sound-whoosh": (True, "ref-0123456789ab")})
         path = next((self.root / "hunts").glob("*.json"))
         path.write_text("{", encoding="utf-8")
-        self.hunt(Net([item("good")]))
+        self.assertIn("could not be read", self.hunt(Net([item("good")]))["problems"][0])
         self.assertEqual(path.with_suffix(".damaged").read_text(encoding="utf-8"), "{")
 
     def test_a_contradiction_is_never_downloaded(self):
@@ -225,6 +229,10 @@ class Hunting(unittest.TestCase):
         catalogue.add_words(self.root, got, ["fijuk", " brzi  prijelaz "])
         self.assertEqual(ask("w2"), "satisfied")
         self.assertEqual([f["usable"] for f in catalogue.find(self.root, "prijelaz")], [True])
+        for bad in ([f"word{i}" for i in range(60)], ["a\x01b"], [" "]):
+            with self.assertRaises(HuntError):
+                catalogue.add_words(self.root, got, bad)
+            self.assertEqual([f["usable"] for f in catalogue.find(self.root, "prijelaz")], [True])      # the library still opens
 
     def test_an_answer_of_a_strange_shape_is_a_problem_not_a_crash(self):
         for it in ({**item("a"), "metadata": {"identifier": "a", "title": {"x": 1}, "creator": 5, "licenseurl": [[1]]}}, {**item("a"), "files": [5, {"name": 3}]}):
