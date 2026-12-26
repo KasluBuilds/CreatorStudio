@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from topic_radar import WEIGHTS, choose, clean_address, make_report, stories, to_markdown  # noqa: E402
 from topic_radar.__main__ import main  # noqa: E402
-from trends import FetchError, Signal  # noqa: E402
+from trends import FetchError, Point, Signal, change  # noqa: E402
 
 NOW = dt.datetime(2026, 12, 25, 18, 0, tzinfo=dt.timezone.utc)
 _n = 0
@@ -164,7 +164,15 @@ class SameStory(unittest.TestCase):
                  ("Hrvatska u skupini A igra protiv Slovenije u Zagrebu", "Hrvatska u skupini B igra protiv Slovenije u Zagrebu"),
                  ("Tesla cuts the price of the Model 3 in Germany again", "Tesla cuts the price of the Model Y in Germany again"),
                  ("New season of Formula 1 opens in Bahrain with record crowd", "New season of Formula E opens in Bahrain with record crowd"),
-                 ("Study links Vitamin D to better sleep in older adults", "Study links Vitamin B to better sleep in older adults")]
+                 ("Study links Vitamin D to better sleep in older adults", "Study links Vitamin B to better sleep in older adults"),
+                 ("HEPATITIS A OUTBREAK REPORTED AMONG CHILDREN IN ITALY", "HEPATITIS B OUTBREAK REPORTED AMONG CHILDREN IN ITALY"),
+                 ("Sony cuts price of PlayStation 5 in Germany and Austria", "Sony cuts price of PlayStation Portal in Germany and Austria"),
+                 ("Government picks 'Plan A' for the new railway line to Rijeka", "Government picks 'Plan B' for the new railway line to Rijeka"),
+                 ("US raises tariffs on steel imports from China after talks fail", "UK raises tariffs on steel imports from China after talks fail"),
+                 ("VW zatvara tvornicu automobila u Njemačkoj i otpušta radnike", "BMW zatvara tvornicu automobila u Njemačkoj i otpušta radnike"),
+                 ("NASA delays Artemis II launch from Florida to spring", "NASA delays Artemis III launch from Florida to spring"),
+                 ("Museum opens a large show about World War I in Berlin", "Museum opens a large show about World War II in Berlin"),
+                 ("European regulator fines X over advertising rules for children", "European regulator fines Meta over advertising rules for children")]
         for a, b in pairs:
             for sa, sb in (("", ""), ("The first group was asked in spring.", "Nobody expected so many visitors there.")):
                 with self.subTest(a, summary=bool(sa)):
@@ -172,6 +180,9 @@ class SameStory(unittest.TestCase):
             self.together(item(a), item(a, "Portal B"))
         self.together(item("SABOR I VLADA DANAS O PRORAČUNU ZA IDUĆU GODINU"), item("Sabor i Vlada danas o proračunu za iduću godinu", "Portal B"))
         self.assertEqual([s.copy_of for s in stories([item("Sabor izglasao novi zakon o radu"), item("Sabor nije izglasao novi zakon o radu", "Portal B")])], [{}, {}])
+        for a, b in (("Vlada će povećati porez na nekretnine iduće godine", "Vlada neće povećati porez na nekretnine iduće godine"),
+                     ("Court rules in a case against Apple over store fees", "Court rules in a case for Apple over store fees")):
+            self.assertFalse(any(s.copy_of for s in stories([item(a), item(b, "Portal B")])), a)
 
     def test_thousands_of_one_title(self):
         base = dt.datetime(2026, 12, 23, tzinfo=dt.timezone.utc)
@@ -257,6 +268,25 @@ class State(unittest.TestCase):
             days = [500 if (k + shift) % 7 == 0 else 100 for k in range(42)]
             with self.subTest(shift):
                 self.assertEqual(self.state(days)["state"], "evergreen")
+
+    def test_one_earlier_high_day_does_not_hide_a_spike(self):
+        for k, value in ((7, 350), (0, 1000), (14, 5000)):
+            days = [100] * 28
+            days[k] = value
+            t = self.state(days + [5000, 3000, 1500, 600, 110, 100, 105])
+            with self.subTest(k):
+                self.assertEqual((t["state"], part(t, "growth")["value"]), ("temporary_spike", 0.5))
+        self.assertEqual(self.state([100] * 24 + [5000, 6000, 5000, 4000, 3000, 2000, 1000, 500, 110, 100, 105])["state"], "temporary_spike", "eight high days, and over")
+
+    def test_shares_of_a_usual_day_of_nothing(self):
+        def shares(counts):
+            points = [Point(str(dt.date(2026, 12, 24) - dt.timedelta(34 - k)), n, 100_000) for k, n in enumerate(counts)]
+            i = item("Bukovača", **self.wiki)
+            return one([i], signals={i["id"]: [Signal("news", "tema", "articles", "GDELT", "articles", series=tuple(points), fetched_on="2026-12-24", **change(points, NOW.date()))]})
+        t = shares([0] * 28 + [60, 20, 5, 0, 0, 0, 0])
+        self.assertEqual((t["state"], "back near the usual day" in t["state_reason"]), ("temporary_spike", True), t["state_reason"])
+        t = shares([0] * 20 + [60, 20, 5] + [0] * 12)
+        self.assertEqual((t["state"], "nothing was counted in the last 7 days" in t["state_reason"]), ("not_enough_history", True), t["state_reason"])
 
     def test_a_spike_beside_a_fall_names_both(self):
         i, k = item("Bukovača", **self.wiki), signal("falling", "wikipedia-hr", -0.4)

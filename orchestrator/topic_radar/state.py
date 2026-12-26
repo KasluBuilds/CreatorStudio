@@ -22,6 +22,7 @@ PEAK = 3.0                                                # PROPOSED: a day with
 PEAK_DAYS = 14                                            # PROPOSED: a peak longer ago is history and no current spike
 NEAR = 1.5                                                # PROPOSED: at most so many times the usual day is "back near the usual day"
 STILL_FALLING = 0.8                                       # PROPOSED: when the median of three days is below this part of the three before, it still falls
+AGAIN = 3                                                 # PROPOSED: so many peaks of similar height with quiet days between them are a habit and no spike
 _FIELDS = {f.name for f in fields(Signal)}
 
 
@@ -77,25 +78,29 @@ def _course(s: Signal, today: dt.date) -> tuple[str, str]:
         return "", ""
     rate = [p.count / (p.out_of if whole else 1) for p in points]
     usual = median(rate[:-RECENT_DAYS]) or median(rate)
-    level = max(usual, 0 if whole else 1)
+    piece = 1 / median(p.out_of for p in points) if whole else 1          # what a single article or view makes; nothing is a peak against zero
+    level = max(usual, piece)
     limit = PEAK * level
     top = max(range(len(rate)), key=lambda k: (rate[k], k))
     last, before = rate[-3:], rate[-6:-3]
     where, said = f"{s.source} ({s.subject})", f"{points[top].count} on {points[top].day}"
     now = f"{', '.join(str(p.count) for p in points[-3:])} on the last three days" + ("" if whole else f", {usual:g} on a usual day")
+    if not any(rate[-RECENT_DAYS:]):
+        return "fading", f"{where}: nothing was counted in the last {RECENT_DAYS} days; the highest day was {said}"
     high = [k for k, r in enumerate(rate) if r >= limit]
     if high:
         since = rate[top:]
         falling = len(since) >= 4 and (median(last) < STILL_FALLING * median(before) or all(x > y for x, y in zip(since, since[1:])))
-        again = any(j - i > 3 for i, j in zip(high, high[1:]))              # high days with quiet ones between them: it comes back, like a weekly programme
+        tall = [k for k in high if rate[k] >= rate[top] / 2]
+        again = sum(j - i > 3 for i, j in zip(tall, tall[1:])) >= AGAIN - 1  # it comes back, like a weekly programme
         if median(last) <= NEAR * level and max(last) < 2 * level:
             old = (today - dt.date.fromisoformat(points[top].day)).days > PEAK_DAYS
-            return ("", "") if old or again or len(high) > RECENT_DAYS else ("spike", f"{where}: {said}, and now back near the usual day ({now})")
+            return ("", "") if old or again else ("spike", f"{where}: {said}, and now back near the usual day ({now})")
         if falling:
             return "fading", f"{where}: {said}, falling since, and not back at the usual day yet ({now}); how it settles is not known"
         if s.state == STEADY and max(last) >= limit and not again:
             return "jump", f"{where}: a jump in the last days ({now}); too short to call it a trend, and not steady either"
-    elif s.state == STEADY and min(rate[-2:]) >= 2 * max(usual, 0 if whole else 5):
+    elif s.state == STEADY and min(rate[-2:]) >= 2 * max(usual, 5 * piece):
         return "jump", f"{where}: the last two days are at twice the usual day or more ({now}); too short to call it a trend, and not steady either"
     return "", ""
 

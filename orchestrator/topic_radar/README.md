@@ -33,7 +33,7 @@ a searched phrase, an article name or two names in the title.
    titles; half of one title and a quarter of the other shared. A name of two words counts once. Words that come back week after week need 5. One publisher
    writing again after a day needs half of both titles.
 4. **Kept apart**, whatever they share: another place ("u Splitu", "u Zadru"), another date, magnitude, age or number of one thing ("15. kolo", "16. kolo"), titles that
-   each have a number the other lacks, another single letter or number after the same word ("hepatitis A", "hepatitis B"; "Model 3", "Model Y"), and headlines of one pattern (55 % of the longer title in the same order, each with a word of its own: gold and silver, Zadar - Beč
+   each have a number the other lacks, another single letter or number after the same word ("hepatitis A", "hepatitis B"; "Model 3", "Model Y"), and headlines of one pattern (55 % of the longer title in the same order, each with a word of its own, also a short one: gold and silver, US and UK, Zadar - Beč
    and Pula - Beč) unless one report tells what the other title says instead. In doubt two stories stay two: a missed join costs little, a wrong one invents a publisher.
 
 Except among identical titles, which are compared with the earliest one, every pair in a topic must fit, so A~B and B~C never join A and C. A search phrase joins the topic of the articles it names when that is one topic.
@@ -44,7 +44,7 @@ Every topic of different reports lists the words it was joined by, for a person 
 | State | When |
 |---|---|
 | `emerging` | a daily count rises by the rule of `trends` (7 days against 28, with its check for chance), and none falls |
-| `temporary_spike` | five weeks of counts with a day of 3 times the median or more in the last 14 days, and the last three days back near the usual day (their median at most 1.5 times it, none twice). High days that come back after quiet ones, like a weekly programme, are no spike. The weekly average may still say "rising"; the level is the usual one, so growth is 0.5 |
+| `temporary_spike` | five weeks of counts with a day of 3 times the median or more in the last 14 days, and the last three days back near the usual day (their median at most 1.5 times it, none twice). Three or more peaks of similar height with quiet days between them, like a weekly programme, are no spike. The weekly average may still say "rising"; the level is the usual one, so growth is 0.5 |
 | `evergreen` | steady counts, without a fresh news event behind them |
 | `established` | steady counts with new reports; or falling after five full weeks; or reports on 4 or more days over 14 days by 2 publishers (then no direction is claimed) |
 | `breaking` | 3 independent publishers, all within 24 hours. The attention of editors, not of an audience |

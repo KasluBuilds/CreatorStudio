@@ -39,7 +39,9 @@ _ORDINAL = re.compile(r"(?<![\w.,])(\d{1,3})(?:\.|st|nd|rd|th)\s+([^\W\d_]{3,})"
 _NUMBERED = re.compile(r"(?<!\w)([A-Z][a-z]{2,}|[a-z]+[A-Z][A-Za-z]*|kolo|epizoda|sezona|round|episode|season|part|day|week|version)"
                        r"\s+(\d{1,3}(?:[.,]\d+)*)(?![\w%]|\.\d)")
 _MAGNITUDE = re.compile(r"(?<!\w)(?:magnitud\w*|jačin\w*|jakosti)\s+(?:of\s+|od\s+)?(\d+(?:[.,]\d+)?)|(\d+(?:[.,]\d+)?)[- ]magnitude", re.I)
-_LETTER = re.compile(r"(?<![\w'’])([^\W\d_]{2,})\s+([A-Z]|\d{1,2})(?![\w'’])(?![.,:]\d)")              # "hepatitis B", "Formula E", "Model 3"
+_LETTER = re.compile(r"(?<!\w)(?<!\w['’])([^\W\d_]{2,})\s+([A-Z]|\d{1,2})(?!\w|['’]\w|[.,:]\d)")              # "hepatitis B", "Formula E", "Model 3"
+_SMALL = set("a i o u s k e sa za na po do od iz uz je se su ne li da ni te bi mi ti vi in at on of to by is as it an or be he we my no so up if".split())
+_NOT = re.compile(r"(?<!\w)(?:ne[ćc]\w{1,3}|protiv|against)(?!\w)", re.I)          # besides those of source_reading: "neće", "Court rules against Apple"
 _AGE = re.compile(r"(?<![\w.,])(\d{1,3})(?:-year-old|[- ]godišnj\w*)", re.I)
 # Words of any news text. They never help to join two stories.
 _COMMON_TEXT = """objavio objavila objavljeno rekao rekla kaže kazao izjavio najavio nakon prije danas jučer sutra tijekom godine godina godinu dana dan
@@ -113,9 +115,11 @@ class Doc:
     places: set[str]
     numbered: dict[str, set[str]] = field(default_factory=dict)          # "kol" -> {"15"}
     summary: set[str] = field(default_factory=set)
+    said: set[str] = field(default_factory=set)           # `short` of title and summary
     order: tuple[str, ...] = ()                           # the words of the title as they follow each other
     figures: set[str] = field(default_factory=set)        # everything with a digit in the title, years too: "4.2", "s26", "2026"
     letters: dict[str, set[str]] = field(default_factory=dict)            # "hepatitis" -> {"B"}: single signs that name another thing
+    short: set[str] = field(default_factory=set)          # words of one or two letters in the title that name something: "eu", "uk", "ii"; `title` has none of them
     plain: str = ""                                       # the whole title in small letters, without signs
 
     @property
@@ -127,6 +131,12 @@ def without_publisher(title: str, publisher: str) -> str:
     """"Title - Index.hr" is how an aggregator writes it."""
     m = re.fullmatch(r"(.{10,}?)\s+[-–—|]\s+([^-–—|]{2,40})", title)
     return m[1] if m and publisher and (_fold(m[2]).lower() in _fold(publisher).lower() or _fold(publisher).lower() in _fold(m[2]).lower()) else title
+
+
+def short_words(text: str) -> set[str]:
+    """Words of one or two letters that name something. In capitals also "I" and "A", unless everything is in capitals."""
+    return {_fold(t).lower() for m in _TOKEN.finditer(text) if (t := m.group()).isalpha() and len(t) < 3
+            and (_fold(t).lower() not in _SMALL or t.isupper() and not text.isupper())}
 
 
 def read(item: Mapping) -> Doc:
@@ -178,12 +188,12 @@ def read(item: Mapping) -> Doc:
         for m in _AGE.finditer(text):
             numbered["age"].add(m[1])
     letters = defaultdict(set)
-    for m in [] if title.isupper() else _LETTER.finditer(title):
+    for m in _LETTER.finditer(title):
         letters[_stem(m[1]) or _fold(m[1]).lower()].add(m[2])
     lower = [_fold(m.group()).lower().replace(",", ".") for m in _TOKEN.finditer(title)]
     return Doc(item, clean_address(item.get("url") or ""), when(item.get("published")), found["title"], found["title"] | found["summary"], names,
-               numbers, next_to, in_title or places, dict(numbered), found["summary"], order,
-               {t for t in lower if any(c.isdigit() for c in t)}, dict(letters), " ".join(lower))
+               numbers, next_to, in_title or places, dict(numbered), found["summary"], short_words(title) | short_words(summary), order,
+               {t for t in lower if any(c.isdigit() for c in t)}, dict(letters), short_words(title), " ".join(lower))
 
 
 def _share(a: set, b: set) -> float:
@@ -219,7 +229,12 @@ def order_shared(a: Sequence[str], b: Sequence[str]) -> float:
 
 def is_pattern(a: Doc, b: Doc) -> bool:
     """One headline with another word in it: lung and breast cancer, gold and silver, Zadar and Pula."""
-    return bool(a.title - b.title) and bool(b.title - a.title) and order_shared(a.order, b.order) >= PATTERN
+    mine, other = a.title | a.short | a.figures, b.title | b.short | b.figures
+    return bool(mine - other) and bool(other - mine) and order_shared(a.order, b.order) >= PATTERN
+
+
+def _denies(d: Doc) -> bool:
+    return bool(_NEGATION.search(d.item["title"]) or _NOT.search(d.item["title"]))
 
 
 def why_copy(a: Doc, b: Doc) -> str:
@@ -231,7 +246,7 @@ def why_copy(a: Doc, b: Doc) -> str:
         return ""                                          # the horoscope of today and of yesterday
     if a.plain == b.plain and len(a.title) >= 4 and ((a.at and b.at) or (len(a.title) >= 6 and (not a.summary or not b.summary or alike > 0.5))):
         return "the same title"
-    if is_pattern(a, b) or bool(_NEGATION.search(a.item["title"])) != bool(_NEGATION.search(b.item["title"])):
+    if is_pattern(a, b) or _denies(a) != _denies(b):
         return ""                                          # "izglasao" and "nije izglasao" are not one text
     one_in_other = a.title <= b.title or b.title <= a.title
     if min(len(a.title), len(b.title)) >= 5 and _share(a.title, b.title) >= COPY_TITLE and one_in_other and (not a.summary or not b.summary or alike > 0.5):
@@ -256,7 +271,7 @@ def same_event(a: Doc, b: Doc, rare_a: set[str], rare_b: set[str], background: s
     if count < (MIN_SHARED if shared - background else MIN_BACKGROUND) or not (names or numbers) or not shared - names or not shared & a.title & b.title:
         return ()
     if is_pattern(a, b):                                   # then one report must tell what the other title says instead
-        if not any((own := x.title - y.title - _COMMON) and own <= y.words for x, y in ((a, b), (b, a))):
+        if not any((own := (x.title | x.short) - y.title - y.short - _COMMON) and own <= y.words | y.said for x, y in ((a, b), (b, a))):
             return ()
     elif count < MIN_REWORDED and not any(n[0].isdigit() for n in numbers):          # "S27" is a name, "4.2" is a fact
         return ()
