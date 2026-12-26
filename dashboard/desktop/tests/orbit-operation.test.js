@@ -116,20 +116,21 @@ test('orbit operation: a registered-only worker is never active, and a blocked t
   for (const s of ['ASSIGNED', 'STOPPED', 'FAILED']) assert.notEqual(orbit.activityOf({ label: 'OBSERVED', value: s }).kind, 'active');
 });
 
-test('orbit operation: a task runs when the worker that replaced a blocked one runs', () => {
+test('orbit operation: a running worker beside a blocked one: the task row says both', () => {
   const r = withOperation();
   const base = r.workers[0];
   r.workers = [{ ...base, worker_id: 'w-new', task_id: 'T-A', status: ev('RUNNING') }, { ...base, worker_id: 'w-old', task_id: 'T-A', status: ev('BLOCKED') }];
   r.tasks = [{ task_id: 'T-A', workers: ['w-new', 'w-old'], results: [] }];
   const v = orbit.evaluate(r, sec(5));
-  assert.match(items(v, 'tasks')[0], /T-A \[running\]/);
+  assert.match(items(v, 'tasks')[0], /T-A \[running, another worker is BLOCKED\]/);
   assert.equal(section(v, 'tasks').items[0].activity, undefined);
   assert.equal(section(v, 'workers').items[1].activity.kind, 'blocked');
   r.workers[0].status = ev('EXITED');
   assert.match(items(orbit.evaluate(r, sec(5)), 'tasks')[0], /T-A \[BLOCKED, not running\]/);
+  // The ids the supervisor really writes (dev_supervisor/autonomy.py): they do not make a running worker "not running".
   r.workers[0].status = ev('RUNNING');
-  r.operation.blocked = [{ id: 'T-A', kind: 'task', summary: 'waiting for a decision' }];
-  assert.match(items(orbit.evaluate(r, sec(5)), 'tasks')[0], /T-A \[BLOCKED, not running\]/);
+  r.operation.blocked = [{ id: 'blocked:worker:w-old', kind: 'blocked', task_id: 'T-A' }, { id: 'blocked:T-A', kind: 'blocked', task_id: 'T-A' }];
+  assert.match(items(orbit.evaluate(r, sec(5)), 'tasks')[0], /T-A \[running, another worker is BLOCKED\]/);
 });
 
 test('orbit operation: context pressure shows each value with its badge; UNAVAILABLE with a reason when no transcript exists', () => {
