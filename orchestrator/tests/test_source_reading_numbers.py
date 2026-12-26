@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from source_reading.statements import HOW_MUCH, find_statements, states_a_number
+from source_reading.statements import HOW_MUCH, amounts, differences, find_statements, states_a_number
 
 PAGE = "\n".join(["Mistletoe has taken a record this week, and people talk about it.",
                   "By studying the workings of large genomes, scientists hope to learn how plants grow.",
@@ -38,8 +38,35 @@ class NumberTests(unittest.TestCase):
 
     def test_what_counts_as_a_number(self):
         for text, yes in (("94 billion", True), ("94bn", True), ("a 94-billion-letter genome", True), ("30 times", True), ("1,500 plants", True), ("15 to 20 °C", True),
-                          ("in 2024 it grew", False), ("the 1950s", False), ("COVID-19 spread", False), ("version v2.0", False), ("none at all", False)):
+                          ("in 2024 it grew", False), ("the 1950s", False), ("COVID-19 spread", False), ("version v2.0", False), ("none at all", False),
+                          ("frost at -40 °C", True), ("GPT-4 was used", False), ("Figure 3 shows the genome", False), ("as was shown [12] before", False), ("two million people", True),
+                          ("about 1800 plants were counted", True), ("it costs 2000 euros", True), ("around 1800 the practice began", False), ("founded in 1998 by growers", False),
+                          ("više od 2000 ljudi", True), ("od 1998 uzgajaju gljive", False), ("milijun ljudi", True)):
             self.assertEqual(states_a_number(text), yes, text)
+
+    def test_the_same_question_in_other_words(self):
+        for ask, page, answer in (
+                ("What is the size of the mistletoe genome?", PAGE, "European mistletoe has a genome of 94 billion letters, they reported on Monday."),
+                ("How many plants were counted on the island?", "In 2019 plants were counted on the island by volunteers.\nAbout 1800 plants were counted on the island by volunteers.",
+                 "About 1800 plants were counted on the island by volunteers."),
+                ("How cold a winter does the mushroom survive?", "The mushroom does survive winter in the open, growers say.\nThe mushroom does survive a winter of -40 °C in the open.",
+                 "The mushroom does survive a winter of -40 °C in the open.")):
+            with self.subTest(ask):
+                self.assertEqual([s.quote for s in find_statements("https://a.example.org", page, [ask], language="en", per_question=1)[0]], [answer])
+        self.assertTrue(HOW_MUCH.search("Koja je veličina genoma imele?"))
+
+    def test_an_estimate_is_marked_and_two_sizes_are_a_difference(self):
+        def read(site, sentence):
+            return find_statements(f"https://{site}.example.org", sentence, ["How large is the mistletoe genome?"], language="en")[0]
+        first, second = read("a", "The mistletoe genome is estimated at 94 billion base pairs."), read("b", "The mistletoe genome has 70 billion base pairs in total.")
+        self.assertEqual((first[0].careful, second[0].careful), (True, False))
+        self.assertEqual([(d.kind, d.what) for d in differences(first + second)], [("amount", "count")])
+        self.assertEqual(differences(first + read("b", "The mistletoe genome has 94bn base pairs in total.")), [])                 # the same size, written otherwise
+        self.assertEqual(differences(first + read("b", "Scientists of the genome project got 3 million euros.")), [])              # millions of something else
+
+    def test_a_count_keeps_its_words(self):
+        self.assertEqual([(a.what, a.low, a.high, a.as_written) for a in amounts("between 5 and 10 million letters", "en")], [("count", 5e6, 1e7, "5 and 10 million")])
+        self.assertEqual([(a.what, a.low) for a in amounts("ima 94 milijarde slova", "hr")], [("count", 9.4e10)])
 
     def test_other_questions_are_left_alone(self):
         for ask in ("Which substrates are used?", "What temperature does fruiting need?", "How does mistletoe take water?", "Kako raste imela?"):

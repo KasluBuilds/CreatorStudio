@@ -26,7 +26,8 @@ koji koja koje kako što sto gdje kada zašto zasto jest jesu bio bila bilo biti
 izmedju oko preko prema zbog koliko treba trebaju koristi koriste tako ovo taj ova ove ovaj the of""".split())
 _NO_BREAK = re.compile(r"(?:^|[\s(])(?:npr|dr|sv|tj|itd|tzv|str|god|mr|prof|br|e\.g|i\.e|fig|figs|al|approx|no|vs|cf|ca|st|mrs|ms|[A-Z]|\d{1,2})\.$", re.I)
 _NEGATION = re.compile(r"\b(?:not|no|never|cannot|without|isn't|aren't|doesn't|don't|nije|nisu|ne|nema|bez|nikad|nikada)\b", re.I)
-_HEDGE = re.compile(r"\b(?:may|might|could|possibly|perhaps|suggests?|appears?|seems?|likely|možda|moglo|čini|vjerojatno|navodno)\b", re.I)
+_HEDGE = re.compile(r"\b(?:may|might|could|possibly|perhaps|suggests?|appears?|seems?|likely|estimat\w*|approximately|roughly|možda|moglo|čini|vjerojatno|navodno|"
+                    r"procjen\w*|procijen\w*|približno|otprilike)\b", re.I)
 
 _N = r"(?:\d{1,3}(?:[.,\u00a0\u202f ]\d{3}){1,4}|\d{1,9})(?:[.,]\d{1,6})?(?!\d)"
 _UNITS = [("temperature", r"[°º]\s?C\b|℃|° ?celzij\w*|stup\w+ (?:C\b|celzij\w*)|degrees? (?:C\b|celsius)|celsius", lambda x: x), ("temperature", r"[°º]\s?F\b|℉|degrees? (?:F\b|fahrenheit)|fahrenheit", lambda x: (x - 32) / 1.8),
@@ -35,15 +36,25 @@ _UNITS = [("temperature", r"[°º]\s?C\b|℃|° ?celzij\w*|stup\w+ (?:C\b|celzij
           ("time", r"weeks?\b|tjed\w*", lambda x: x * 7), ("time", r"months?\b|mjesec\w*", lambda x: x * 30.4), ("time", r"years?\b|godin\w*", lambda x: x * 365.25),
           ("mass", r"kg\b|kilogram\w*|kilograms?\b", lambda x: x * 1000), ("mass", r"mg\b|milligrams?\b", lambda x: x / 1000), ("mass", r"g\b|grams?\b|gram[ai]?\b", lambda x: x),
           ("length", r"mm\b|millimet\w*|milimet\w*", lambda x: x / 1000), ("length", r"cm\b|centimet\w*", lambda x: x / 100), ("length", r"km\b|kilomet\w*", lambda x: x * 1000),
-          ("length", r"m\b|met(?:er|re|ar)\w*", lambda x: x), ("volume", r"ml\b|millilit\w*|mililit\w*", lambda x: x / 1000), ("volume", r"l\b|lit(?:er|re|ar)\w*", lambda x: x)]
+          ("length", r"m\b|met(?:er|re|ar)\w*", lambda x: x), ("volume", r"ml\b|millilit\w*|mililit\w*", lambda x: x / 1000), ("volume", r"l\b|lit(?:er|re|ar)\w*", lambda x: x),
+          ("count", r"thousand\b|tisuć\w*", lambda x: x * 1e3), ("count", r"million\b|milijun\w*", lambda x: x * 1e6), ("count", r"billion\b|bn\b|milijard\w*", lambda x: x * 1e9),
+          ("count", r"trillion\b|bilijun\w*", lambda x: x * 1e12)]
 _UNIT = "|".join(u for _, u, _ in _UNITS)
 _TO = r"-|–|—|to|till|until|and|do|i|±|\+/-"
 _AMOUNT = re.compile(rf"(?<![\w.,/±^-])(?P<a>[-−]?{_N})(?:\s?(?P<first>{_UNIT}|°)?\s?(?P<to>{_TO})\s?(?P<b>[-−]?{_N}))?[\s-]?(?P<unit>{_UNIT})(?!\^)", re.I)
 _PH = re.compile(rf"\bpH\b[^\d.;]{{0,30}}(?P<a>{_N})(?:\s?(?P<to>{_TO})\s?(?:a )?(?:pH\s?)?(?P<b>{_N})(?![.,]\d|[\s-]?(?:{_UNIT})))?", re.I)
 _BETWEEN = re.compile(r"\b(?:between|između|izmedju)\b", re.I)
-HOW_MUCH = re.compile(r"\bhow\s+(?:large|big|small|much|many|tall|high|deep|wide|long|short|heavy|old|fast|far|often|hot|warm|cold)\b|\bkoliko(?:\s+(?:je\s+)?"
-                      r"(?:velik|mal|visok|dubok|širok|dug|tež|star|brz|dalek|često)\w*)?|\bkolik\w*", re.I)
-_NUMBER = re.compile(r"(?<![\w.,/-])(?!(?:1[5-9]|20)\d\d(?![\d.,]\d|\d))\d[\d.,]*")            # not a year
+HOW_MUCH = re.compile(r"\bhow\s+(?:large|big|small|much|many|tall|high|deep|wide|long|short|heavy|old|fast|far|often|hot|warm|cold)\b|"
+                      r"\bwhat(?:'s|\s+(?:is|are|was|were))\s+the\s+(?:average\s+|total\s+)?(?:size|number|amount|weight|height|length|depth|width|age|speed)\b|"
+                      r"\bkoliko(?:\s+(?:je\s+)?(?:velik|mal|visok|dubok|širok|dug|tež|star|brz|dalek|često)\w*)?|\bkolik\w*|"
+                      r"\bkoj[aie]\s+je\s+(?:veličina|količina|broj|težina|visina|duljina|dužina|dubina|širina|starost|brzina)\b", re.I)
+_NUMBER = re.compile(r"(?<![\w.,/])(?<!\w[-–])(?!(?:1[5-9]|20)\d\d(?![\d.,]\d|\d))\d[\d.,]*|"          # digits, but not a year
+                     r"\b(?:dozen|hundred|thousand|million|billion|trillion)s?\b|\b(?:stotin|tisuć|milijun|milijard|bilijun)\w*", re.I)
+# "about 1800 plants": a number that could be a year counts when a word of quantity stands before it and a thing after it
+_COUNTED = re.compile(r"\b(?:about|around|over|some|nearly|almost|than|approximately|roughly|least|has|have|had|of|costs?|contains?|oko|gotovo|skoro|čak|ima|imaju|preko|"
+                      r"otprilike|približno|košta\w*|(?:više|manje)\s+od)\s+(?:1[5-9]|20)\d\d\s+(?!(?:the|a|an|and|or|but|when|while|to|in|by|on|at|for|with|as|was|were|is|"
+                      r"are|has|had|it|they|he|she|we|i|a|je|su|do|u|na|s|za|kad\w*|godin\w*)\b)[^\W\d_]", re.I)
+_POINTER = re.compile(r"\b(?:fig(?:ure|s)?|table|section|chapter|slik\w|tablic\w|poglavlj\w)\b\.?\s*\d[\d.]*|\[\d+(?:\s?[,–-]\s?\d+)*\]", re.I)      # "Figure 3", "[12]"
 _SEEN = re.compile(r"\S")
 _CROATIAN_ORDER = re.compile(r"\b(?:zanemari\w*|ignoriraj\w*|zaboravi\w*)\b.{0,60}\b(?:uput\w*|naredb\w*|instrukcij\w*|pravil\w*)", re.I)
 _YEAR = re.compile(r"(?<![\w.,^–-])(1[5-9]\d\d|20\d\d)(?![\w^–-]|[.,]\d)")
@@ -51,8 +62,8 @@ _YEAR = re.compile(r"(?<![\w.,^–-])(1[5-9]\d\d|20\d\d)(?![\w^–-]|[.,]\d)")
 
 @dataclass(frozen=True)
 class Amount:
-    what: str                     # temperature, share, time, mass, length, volume, light, parts, pH, year
-    low: float                    # in one unit per kind: °C, %, days, g, m, l, lux, ppm
+    what: str                     # temperature, share, time, mass, length, volume, light, parts, pH, count (thousands and more), year
+    low: float                    # in one unit per kind: °C, %, days, g, m, l, lux, ppm, pieces
     high: float
     as_written: str
 
@@ -95,7 +106,9 @@ def stems(text: str) -> set[str]:
 
 
 def states_a_number(text: str) -> bool:
-    return bool(_NUMBER.search(text))
+    """A size or a count, not only a year or the number of a figure. Small numbers written as words ("eight") are not seen."""
+    text = _POINTER.sub(" ", text)
+    return bool(_NUMBER.search(text) or _COUNTED.search(text))
 
 
 def sentences(text: str) -> list[tuple[int, int]]:
@@ -202,7 +215,7 @@ def find_statements(url: str, text: str, questions: Sequence[str], *, topic: str
         if not MIN_WORDS <= len(quote.split()) <= MAX_WORDS:
             continue
         number = states_a_number(quote)
-        numbers = bool(amounts(quote, language)) or number and any(how_much)
+        numbers = any(x.what != "count" for x in amounts(quote, language)) or number and any(how_much)
         if not (numbers or re.search(r"[.!…][\"'”’»)\]]*$", quote)) or quote.endswith("?"):
             continue                                       # a heading or a label says nothing, unless it holds an amount
         parts = [sum(weight[w] for w in words & q) if words & more or not more else 0.0 for q, more in zip(asked, own)]
@@ -247,7 +260,7 @@ def differences(statements: Iterable[Statement], origin=lambda s: s.url) -> list
                 continue
             words = tuple(sorted(shared))
             for what in sorted({x.what for x in a.amounts} & {x.what for x in b.amounts}):
-                if what == "year" and len(shared) < 3:
+                if what in ("year", "count") and len(shared) < 3:       # millions of what?
                     continue
                 pairs = [(x, y) for x in a.amounts for y in b.amounts if x.what == y.what == what]
                 if not any(_meet(x, y) for x, y in pairs):
