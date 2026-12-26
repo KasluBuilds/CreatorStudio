@@ -49,7 +49,7 @@ def build_snapshot(root: Path, reader: Reader | None = None, now: datetime | Non
 
 
 def _ours(file: Path) -> bool:
-    """Whether there is nothing to lose: no file, or a snapshot of this program. A file that cannot be read is not ours."""
+    """Whether there is nothing to lose: no file, or a snapshot of this program. A file that cannot be read is an OSError and is not replaced."""
     for left in range(20, -1, -1):
         try:
             with open(file, "rb") as fh:
@@ -57,8 +57,10 @@ def _ours(file: Path) -> bool:
         except FileNotFoundError:
             return True
         except PermissionError:                 # a folder, or another program holds it for a moment
-            if not left or file.is_dir():
+            if file.is_dir():
                 return False
+            if not left:
+                raise
             time.sleep(0.05)
 
 

@@ -296,7 +296,7 @@ class ContentTests(Base):
         out.unlink()
         for _ in range(2):                      # new, then in place of an older one
             write_snapshot(out, build_snapshot(self.root), self.root)
-        with mock.patch("jobs.snapshot.open", side_effect=PermissionError, create=True), mock.patch("jobs.snapshot.time.sleep"), self.assertRaises(ValueError):
+        with mock.patch("jobs.snapshot.open", side_effect=PermissionError, create=True), mock.patch("jobs.snapshot.time.sleep"), self.assertRaises(PermissionError):
             write_snapshot(out, build_snapshot(self.root), self.root)          # nobody can say what is in it
 
     def test_a_user_name_with_a_space(self):
@@ -308,6 +308,12 @@ class ContentTests(Base):
                 self.assertEqual(clean(f"no access to {start}Ana Horvat", p), "no access to …")
                 self.assertEqual(clean(f"no access to {start}ana again", p), "no access to … again")
         self.assertEqual(clean("C:\\Users\\ana\\a.mp4 and D:\\Film Two\\b.mp4", p), "…/a.mp4 and …/b.mp4")
+        for between in (", ", " ", ",", "; ", ";"):              # a list of paths, as the question about unknown recordings writes it
+            for second in ("C:\\Users\\ana\\Videos\\b.mp4", "D:/Users/Ana Horvat/b.mp4"):
+                with self.subTest(between + second):
+                    self.assertEqual(clean(f"C:\\Users\\ana\\a.mp4{between}{second}", p), f"…/a.mp4{between}…/b.mp4")
+        for name in ("C:\\Users\\Ana Özil", "\\\\nas\\Users\\ana", "/mnt/c/Users/ana"):
+            self.assertEqual(clean(f"no access to {name}", p), "no access to …")
 
     def test_paths_in_text(self):
         project = Path("C:/studio/Projects/film") if os.name == "nt" else Path("/studio/Projects/film")
