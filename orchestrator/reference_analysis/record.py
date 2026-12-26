@@ -152,7 +152,7 @@ def principles_of(r: dict) -> list[dict]:
         _from_numbers(r, v, say)
     for o in r["observations"]:
         if o.get("principle"):
-            say([o["topic"], o["section"]], o["principle"], f"Seen at {', '.join(f'{t:g} s' for t in o['at_s'][:5])}.", o["id"])
+            say([o["topic"], o["section"]], o["principle"], f"Seen by {o['by']} at {', '.join(f'{t:g} s' for t in o['at_s'][:5])}.", o["id"])
     return out
 
 
@@ -257,10 +257,11 @@ def guide(records: list[dict], *, tags=(), words: str = "", limit: int = 12) -> 
             g["references"].append(r["id"])
             g["match"] = max(g["match"], len(asked & about))
     ranked = sorted(groups.values(), key=lambda g: (-g["match"], -len(set(g["references"])), g["tags"]))[:limit]
-    pace = {r["id"]: next((f["value"] for f in r["findings"] if f["id"] == "editing.cuts_per_minute"), 0) for r in records}
+    pace = {r["id"]: next((f["value"] for f in r["findings"] if f["id"] == "editing.cuts_per_minute"), None) for r in records}
     for g in ranked:                                                      # the reference closest to the question speaks first, then the one of middle pace, not an extreme
-        middle = st.median(pace[e["reference"]] for e in g["examples"])
-        g["examples"].sort(key=lambda e: (-e["match"], abs(pace[e["reference"]] - middle), e["reference"]))
+        known = [p for e in g["examples"] if (p := pace[e["reference"]]) is not None]
+        middle = st.median(known) if known else 0
+        g["examples"].sort(key=lambda e: (-e["match"], abs(pace[e["reference"]] - middle) if pace[e["reference"]] is not None else float("inf"), e["reference"]))
     ranges = {}
     for key, pick in (("cuts_per_minute", lambda v: v.get("editing.cuts_per_minute")), ("shot_median_s", lambda v: (v.get("editing.shot_length") or {}).get("shot_median_s")),
                       ("integrated_lufs", lambda v: (v.get("audio.loudness") or {}).get("integrated_lufs"))):

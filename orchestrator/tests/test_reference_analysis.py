@@ -154,6 +154,8 @@ class Sources(unittest.TestCase):
             self.assertEqual(rec.guide(store.all()[0])["measured_ranges"], {})
             store.save(reference())
             g = rec.guide(store.all()[0], tags=["hook"])
+        mine = next(e for p in g["principles"] for e in p["examples"] if e["reference"] == r["id"])
+        self.assertEqual(mine["because"], "Seen by Ana at 2 s.")
         self.assertIn("Open with a question the viewer can lose.", [e["text"] for p in g["principles"] for e in p["examples"]])
 
     def test_youtube_identity(self):
