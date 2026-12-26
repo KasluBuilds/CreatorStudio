@@ -1437,6 +1437,16 @@
         "orchestrator/reference_analysis/",
         "orchestrator/tests/test_reference_analysis.py"
       ]
+    },
+    "AGR-ORB-002-01": {
+      "description": "Owner agreement for T-ORB-002: this task may edit only its owned paths.",
+      "task_ids": [
+        "T-ORB-002"
+      ],
+      "paths": [
+        "dashboard/desktop/src/orbit.js",
+        "dashboard/desktop/tests/orbit-operation.test.js"
+      ]
     }
   },
   "tasks": [
@@ -6238,7 +6248,7 @@
       "owner": "claude:repository-coordinator",
       "branch": "task/t-rdr-002-audience-counts",
       "worktree": "../CreatorStudio-worktrees/t-rdr-002-audience-counts",
-      "status": "ACTIVE",
+      "status": "COMPLETED",
       "depends_on": [],
       "exclusive_resources": [],
       "integration_agreements": [
@@ -6256,7 +6266,7 @@
         "cd orchestrator && python -B -I -m unittest discover -s tests -p test_topic_radar.py",
         "independent review of the exact diff"
       ],
-      "integration_notes": "Claimed 2026-12-26 under Lukas's sprint of 2026-12-26 (coordination/mission-2026-12-25-pm/SPRINT-2026-12-26.md). Public sources, openly licensed files and generated media only; no real footage of the creator, no live Resolve, no paid service.",
+      "integration_notes": "Claimed 2026-12-26 under Lukas's sprint of 2026-12-26 (coordination/mission-2026-12-25-pm/SPRINT-2026-12-26.md). Public sources, openly licensed files and generated media only; no real footage of the creator, no live Resolve, no paid service. Closed 2026-12-26: #337.",
       "lease": {
         "acquired": "2026-12-26T19:03:24+00:00",
         "expires": "2026-12-27T19:03:24+00:00"
@@ -6327,6 +6337,37 @@
       "lease": {
         "acquired": "2026-12-26T19:16:17+00:00",
         "expires": "2026-12-27T19:16:17+00:00"
+      }
+    },
+    {
+      "id": "T-ORB-002",
+      "title": "Orbit: a task runs when the worker that replaced a blocked one runs",
+      "description": "A trial of the worker cycle showed a task as BLOCKED, not running, while its replacement worker was running.",
+      "owner": "claude:repository-coordinator",
+      "branch": "task/t-orb-002-replacement-worker",
+      "worktree": "../CreatorStudio-worktrees/t-orb-002-replacement-worker",
+      "status": "ACTIVE",
+      "depends_on": [],
+      "exclusive_resources": [],
+      "integration_agreements": [
+        "AGR-ORB-002-01"
+      ],
+      "owned_paths": [
+        "dashboard/desktop/src/orbit.js",
+        "dashboard/desktop/tests/orbit-operation.test.js"
+      ],
+      "acceptance_criteria": [
+        "A task with a running replacement worker is shown as running",
+        "A task in the recorded blocked list is never shown as running"
+      ],
+      "test_requirements": [
+        "cd orchestrator && python -B -I -m unittest discover -s tests -p test_dev_orbit_view.py",
+        "independent review of the exact diff"
+      ],
+      "integration_notes": "Claimed 2026-12-26 under Lukas's sprint of 2026-12-26 (coordination/mission-2026-12-25-pm/SPRINT-2026-12-26.md). Public sources, openly licensed files and generated media only; no real footage of the creator, no live Resolve, no paid service.",
+      "lease": {
+        "acquired": "2026-12-26T19:25:55+00:00",
+        "expires": "2026-12-27T19:25:55+00:00"
       }
     }
   ]
