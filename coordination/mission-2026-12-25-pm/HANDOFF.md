@@ -1,6 +1,6 @@
 # Handoff: research mission of 2026-12-25 and recovery mission of 2026-12-26
 
-**Canonical handoff.** Updated 2026-12-26, 04:18 (Europe/Zagreb). GitHub, `PROJECT_STATUS.json` and `ACTIVE_TASKS.json` win where they disagree with this file.
+**Canonical handoff.** Updated 2026-12-26, 05:19 (Europe/Zagreb). GitHub, `PROJECT_STATUS.json` and `ACTIVE_TASKS.json` win where they disagree with this file.
 The log of the running mission, with one entry for every review cycle, is `LOG-2026-12-26.md` in this folder.
 
 ## The mission (REPORTED: from the text Lukas gave the session on 2026-12-26)
@@ -8,44 +8,44 @@ The log of the running mission, with one entry for every review cycle, is `LOG-2
 - Until 2026-12-27, 09:30 (Europe/Zagreb): recover the work that was cut off, finish the open pull requests, take over the WIP branches, make the Research Agent reliable with a daily collection, connect it to production, work off known defects, test the final state, and end with a report.
 - Limits: everything through task branches, CI and an independent review; no push to `main`, no force-push; no second Main or Supervisor; nothing deleted that is not committed; `Research/topics/store` and `Projects/` are user data and stay on this computer; no real footage and no change in Resolve; what needs a decision of Lukas waits for Lukas.
 
-## State (OBSERVED 2026-12-26, 04:17)
+## State (OBSERVED 2026-12-26, 05:14)
 
 - The Development Supervisor has been stopped since 2026-11-22: no authoritative Main, no lock. One interactive session acts as Main. The Supervisor was not started, because it would create a second Main.
-- `main` is `3a948c2`; the main folder is on the same commit.
+- `main` is `d1161e1`; the main folder is on the same commit. Every development pull request of the mission is merged; its six feature tasks are COMPLETED.
 
-| PR | What | State |
-|---|---|---|
-| #311 T-PRD-004 part 2 | the pipeline calls story signals, platform checks, costs, subject detection, the research report | MERGED `14138ef` |
-| #315 | task T-RSR-005 | MERGED `aaba5ec` |
-| #313 T-RPK-001 | `research_package` | MERGED `e91986f` |
-| #314 T-OPS-001 | dashboard, smaller findings | MERGED `ec9d55a` |
-| #312 T-RDR-001 | `topic_radar` | MERGED `c5cbdf2` |
-| #317 T-RSR-005 | questions for a size need a quote with a number | MERGED `7b8aa43` |
-| #318 T-TSR-001 | daily collection started by Windows | MERGED `3a948c2` |
-| #319 T-PRD-004 part 3 | `production start --research FOLDER` | CI passed; first review running; behind `main` |
-| #320 T-RPK-001 part 2 | questions for a size, `check` compares the parts | first review asked for changes; repaired, second review running; goes in after #319 |
-| #316 T-OVN-002 | these records | first review asked for changes; they are in this version |
-| #321 T-STA-001 | `FileLock` of `creator_state` | draft, a proposal; only Lukas decides |
-| #34, #31 | Creator DNA core (conflicts with `main`), 10 lines of rules for ChatGPT | not of this mission; Lukas decides |
+| Part | Pull requests |
+|---|---|
+| Production: story signals, platform checks, costs, subject detection, research report, `production start --research FOLDER` | #311 `14138ef`, #319 `b8f362b` |
+| `research_package` | #313 `e91986f`, #320 `5030418`, #324 `84235c6` |
+| `topic_radar` | #312 `c5cbdf2` |
+| `source_reading`: questions for a size, "created" for reference works | #315 `aaba5ec`, #317 `7b8aa43`, #323 `fa0574b` (#322 was the same from a branch the gate does not accept; closed) |
+| `topic_sources`: daily collection, its status, identity of items | #318 `3a948c2`, #325 `d1161e1` |
+| Dashboard, smaller findings | #314 `ec9d55a` |
+| Records | #316 `4b27e2d` |
 
-## Daily collection (OBSERVED 2026-12-26, 04:15)
+Open, and only for Lukas: #321 (draft: `FileLock` of `creator_state`), #34 (Creator DNA core), #31 (10 lines of rules for ChatGPT).
+
+## Daily collection (OBSERVED 2026-12-26, 05:14)
 
 Active. One entry in the Task Scheduler of Windows, "CreatorStudio topic collection", 12:00 and 20:00 local time, running the code of the main folder with the store `Research/topics/store`.
-It was started once through Windows after it was made: all 16 sources delivered, 1060 lines in `items.jsonl` instead of 505, and the old lines are unchanged. A start by the clock itself has not been seen yet.
+It was started twice through Windows by hand, at 04:14 and, with the code of #325, at 05:13. All 16 sources delivered, `items.jsonl` grew from 505 to 1060 to 1363 lines, and the older lines are unchanged each time.
+**A start by the clock itself has not been seen yet.**
 Check it from the main folder: `cd orchestrator; python -B -m topic_sources schedule status` (exit 1 = a problem). Turn it off: `schedule off`; the store stays.
 
 ## Next, in this order
 
-1. Merge #319, then #320, when they are approved. After each merge the next branch takes over `main`, `dev_supervisor.testreq run --task <id>` runs again, and the check must pass.
-2. Branch `task/t-rsr-005-report` (`9b7854b`, tests pass, no pull request yet): README of `source_reading`, "created" instead of "published" for reference works. It needs the owned paths of these records on `main`.
-3. The whole orchestrator test suite on the final `main`.
-4. After 12:00 and 20:00: read `schedule status` to see that the clock started it.
+1. After 12:00 and 20:00: read `schedule status` to see that the clock started it.
+2. The decisions of Lukas below; then a first real recording by `AI_Creator_Studio_Documentation/REAL_FOOTAGE_TEST.md`.
+3. A research package on a topic that Lukas really chose. The program refuses a chooser that is not a named person, and none was invented. From `orchestrator/` in the main folder, with new folders outside the repository:
+   `python -B -m topic_radar report --store ../Research/topics/store --interest "<interest>" --out <A>`, then
+   `python -B -m topic_radar choose --report <A>/report.json --topic <id> --angle "..." --audience "..." --question "..." --by "human:<name>" --out <choice.json>`, then
+   `python -B -m research_package build --choice <choice.json> --out <B>`, then `python -B -m production start <footage folder> --research <B>`.
 
-`wip/t-rsr-005-numbers` and `wip/pm-integration` are taken over by #317, #319 and #320. `wip/t-prd-004-b` is superseded by #311. None is deleted.
+`wip/t-rsr-005-numbers` and `wip/pm-integration` are taken over by #317, #319 and #320; `task/t-rsr-005-report` by #323. `wip/t-prd-004-b` is superseded by #311. None is deleted.
 
 ## Data that exists only on this computer
 
-- `Research/topics/store/` and `Projects/` in the main folder are ignored by Git. A copy of 2026-12-26 01:33, compared by hash, is in `../CreatorStudio-worktrees/_backup-local-data-2026-12-26-0133`.
+- `Research/topics/store/` and `Projects/` in the main folder are ignored by Git. A copy of 2026-12-26 01:33, compared by hash, is in `../CreatorStudio-worktrees/_backup-local-data-2026-12-26-0133`, a second one of 05:04, after the first scheduled start, in `_backup-local-data-2026-12-26-0505`.
 - `../CreatorStudio-worktrees/_preserved-2026-12-26/` holds the uncommitted work of older worktrees; see below. Its folder `live-run-2026-12-25` holds the live run: the finished project with its state,
   `REPORT.md` and `long_form.mp4`, and the research packages (233 files, compared with the originals, which lay in a temporary folder).
 
@@ -78,8 +78,9 @@ Left where it was. No worktree or branch was deleted or changed. A copy is in `.
 - OBSERVED live once: 13 of 14 sources gave 505 items; the radar made 487 topics and put a story of three publishers first for matching interests; a package on it was built (invented chooser) and taken over
   into a project with generated footage, which ended with a checked video in 45 s.
 - A review compared all 55 quotes of two live packages with their stored pages: word for word right.
+- OBSERVED live on 2026-12-26 (code of #324, no package made): `source_reading read` opened eight public pages for a Croatian and an English topic; "unimaginable five years ago" is no longer an answer to "how long", and a question without an answer is named.
 - NOT TESTED: history over days (growth, spike, evergreen on real data), Croatian research sources live, real footage, live Resolve, the real people-detection model inside the pipeline, the Electron window.
-- The complete regression was not run on the final tree.
+- TESTED: the complete suite on the code of `main` `d1161e1` (the same tree, run on `8624e6a`): 82 files, 4795 tests, 6 skipped, 0 failing, 656 s. Evidence `E-RSR-UNIT-2026-12-26`.
 
 ## Decisions for Lukas
 
@@ -87,13 +88,13 @@ Left where it was. No worktree or branch was deleted or changed. A copy is in `.
 2. People detection: install `onnxruntime`, `numpy` and the YuNet model file (230 KB, MIT)? Without them the framing follows movement.
 3. YouTube Data API or Reddit API: both need a key or login. Their feeds are forbidden by robots.txt and are not read.
 4. `FileLock` in `creator_state` does not catch a rare PermissionError on Windows (23 in 12376 tries of three processes at once; none in 16958 with the change). The package has no owner. The change with tests is ready as draft #321 (T-STA-001): merge it or name an owner?
-5. #34 and #31: finish or close. The gate `G-FIRST-REAL-VIDEO` is `PENDING`.
+5. #34 (T-DNA-002): in a trial merge on `main` the code merges cleanly, only four registry files conflict, and 510 related tests pass. #31 can be merged as it is. Finish or close? The gate `G-FIRST-REAL-VIDEO` is `PENDING`.
 
 ## Known smaller defects
 
 - #311: in projects finished before it, `set prices=` does not open `completion` again; the wording "at least less than 0.01".
-- `source_reading` can still print a creation date as "published" in `research/report.md`.
 - `source_reading`: "about ninety years old" loses to sentences with a digit; a year at the start of a sentence counts as a number.
-- `topic_sources schedule status`: a source with a pause of more than 36 hours drops off the list of failures; a crash with result 1 is hidden by a later run by hand; an entry that Windows never started shows
-  no problem, only `last_start never`.
+- `topic_sources schedule status`: after `schedule on` with another store it calls the last start unfinished until the next one.
+- `research_package`: a time counts for every "how long" question, also when it belongs to something else in the sentence; "prije" with a longer phrase can hide a time, and "a fortnight" is not known.
+- `production start`: `--research` together with `--set research_package=` is not checked at the start; the run then stops with a clear message.
 - `jobs`: file names behind a folder called Home or Users can be hidden in an error text.

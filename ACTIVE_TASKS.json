@@ -5473,7 +5473,7 @@
       "owner": "claude:repository-coordinator",
       "branch": "task/t-ops-001-job-dashboard",
       "worktree": "../CreatorStudio-worktrees/t-ops-001-job-dashboard",
-      "status": "ACTIVE",
+      "status": "COMPLETED",
       "depends_on": [],
       "exclusive_resources": [],
       "integration_agreements": [
@@ -5496,7 +5496,7 @@
         "cd orchestrator && python -B -I -m unittest discover -s tests -p test_dashboard_app.py",
         "independent review of the exact diff"
       ],
-      "integration_notes": "Continued 2026-12-26 under Lukas's recovery mission. Generated media, public sources and fixtures only; no real footage, no live Resolve. Part 1 is merged (#306); the smaller findings are #314. The viewer reads the state under the project's own lock, so creator_state needed no change.",
+      "integration_notes": "Continued 2026-12-26 under Lukas's recovery mission. Generated media, public sources and fixtures only; no real footage, no live Resolve. Part 1 is merged (#306); the smaller findings are #314. The viewer reads the state under the project's own lock, so creator_state needed no change. Closed 2026-12-26: #306 and #314 are merged.",
       "lease": {
         "acquired": "2026-12-26T00:56:57+00:00",
         "expires": "2026-12-27T12:56:57+00:00"
@@ -5656,7 +5656,7 @@
       "owner": "claude:repository-coordinator",
       "branch": "task/t-prd-004-integration",
       "worktree": "../CreatorStudio-worktrees/t-prd-004-integration",
-      "status": "ACTIVE",
+      "status": "COMPLETED",
       "depends_on": [],
       "exclusive_resources": [],
       "integration_agreements": [
@@ -5693,7 +5693,7 @@
         "cd orchestrator && python -B -I -m unittest discover -s tests -p test_local_render.py",
         "independent review of the exact diff"
       ],
-      "integration_notes": "Continued 2026-12-26 under Lukas's recovery mission. Generated media, public sources and fixtures only; no real footage, no live Resolve. Part 1 (#299) and part 2 (#311) are merged. Part 3, `production start --research <package>`, is on the task branch and follows T-RDR-001 (#312), because its chain test uses the radar.",
+      "integration_notes": "Continued 2026-12-26 under Lukas's recovery mission. Generated media, public sources and fixtures only; no real footage, no live Resolve. Part 1 (#299) and part 2 (#311) are merged. Part 3, `production start --research <package>`, is on the task branch and follows T-RDR-001 (#312), because its chain test uses the radar. Closed 2026-12-26: #299, #311 and #319 are merged.",
       "lease": {
         "acquired": "2026-12-26T00:56:57+00:00",
         "expires": "2026-12-27T12:56:57+00:00"
@@ -5706,7 +5706,7 @@
       "owner": "claude:repository-coordinator",
       "branch": "task/t-tsr-001-topic-sources",
       "worktree": "../CreatorStudio-worktrees/t-tsr-001-topic-sources",
-      "status": "ACTIVE",
+      "status": "COMPLETED",
       "depends_on": [],
       "exclusive_resources": [],
       "integration_agreements": [
@@ -5730,7 +5730,7 @@
         "cd orchestrator && python -B -I -m unittest discover -s tests -p test_source_reading.py",
         "independent review of the exact diff"
       ],
-      "integration_notes": "Continued 2026-12-26 under Lukas's recovery mission. Generated media, public sources and fixtures only; no real footage, no live Resolve. Part 1 is merged (#309). Part 2: a daily collection that Windows starts, with its last success in `health`; findings on identity; the Croatian sources.",
+      "integration_notes": "Continued 2026-12-26 under Lukas's recovery mission. Generated media, public sources and fixtures only; no real footage, no live Resolve. Part 1 is merged (#309). Part 2: a daily collection that Windows starts, with its last success in `health`; findings on identity; the Croatian sources. Closed 2026-12-26: #309, #318 and #325 are merged.",
       "lease": {
         "acquired": "2026-12-26T00:56:57+00:00",
         "expires": "2026-12-27T12:56:57+00:00"
@@ -5743,7 +5743,7 @@
       "owner": "claude:repository-coordinator",
       "branch": "task/t-rdr-001-topic-radar",
       "worktree": "../CreatorStudio-worktrees/t-rdr-001-topic-radar",
-      "status": "ACTIVE",
+      "status": "COMPLETED",
       "depends_on": [],
       "exclusive_resources": [],
       "integration_agreements": [
@@ -5767,7 +5767,7 @@
         "cd orchestrator && python -B -I -m unittest discover -s tests -p test_trends.py",
         "independent review of the exact diff"
       ],
-      "integration_notes": "Claimed 2026-12-25 under Lukas's mission of 2026-12-25 afternoon (coordination/mission-2026-12-25-pm/MISSION.md). Public sources and fixtures only; no real footage, no live Resolve, no paid service.",
+      "integration_notes": "Claimed 2026-12-25 under Lukas's mission of 2026-12-25 afternoon (coordination/mission-2026-12-25-pm/MISSION.md). Public sources and fixtures only; no real footage, no live Resolve, no paid service. Closed 2026-12-26: #312 is merged.",
       "lease": {
         "acquired": "2026-12-26T00:56:57+00:00",
         "expires": "2026-12-27T12:56:57+00:00"
@@ -5780,7 +5780,7 @@
       "owner": "claude:repository-coordinator",
       "branch": "task/t-rpk-001-research-package",
       "worktree": "../CreatorStudio-worktrees/t-rpk-001-research-package",
-      "status": "ACTIVE",
+      "status": "COMPLETED",
       "depends_on": [],
       "exclusive_resources": [],
       "integration_agreements": [
@@ -5805,7 +5805,7 @@
         "cd orchestrator && python -B -I -m unittest discover -s tests -p test_outline.py",
         "independent review of the exact diff"
       ],
-      "integration_notes": "Continued 2026-12-26 under Lukas's recovery mission. Generated media, public sources and fixtures only; no real footage, no live Resolve. Part 1 is merged (#313). Part 2: key quotes of questions for a size, and the smaller findings of its review.",
+      "integration_notes": "Continued 2026-12-26 under Lukas's recovery mission. Generated media, public sources and fixtures only; no real footage, no live Resolve. Part 1 is merged (#313). Part 2: key quotes of questions for a size, and the smaller findings of its review. Closed 2026-12-26: #313, #320 and #324 are merged.",
       "lease": {
         "acquired": "2026-12-26T00:56:57+00:00",
         "expires": "2026-12-27T12:56:57+00:00"
@@ -5854,7 +5854,7 @@
       "owner": "claude:repository-coordinator",
       "branch": "task/t-rsr-005-numbers",
       "worktree": "../CreatorStudio-worktrees/t-rsr-005-numbers",
-      "status": "ACTIVE",
+      "status": "COMPLETED",
       "depends_on": [],
       "exclusive_resources": [],
       "integration_agreements": [
@@ -5879,7 +5879,7 @@
         "cd orchestrator && python -B -I -m unittest discover -s tests -p test_source_reading.py",
         "independent review of the exact diff"
       ],
-      "integration_notes": "Claimed 2026-12-25 under Lukas's mission of 2026-12-25 afternoon (coordination/mission-2026-12-25-pm/MISSION.md). Public sources and fixtures only; no real footage, no live Resolve, no paid service.",
+      "integration_notes": "Claimed 2026-12-25 under Lukas's mission of 2026-12-25 afternoon (coordination/mission-2026-12-25-pm/MISSION.md). Public sources and fixtures only; no real footage, no live Resolve, no paid service. Closed 2026-12-26: #317 and #323 are merged.",
       "lease": {
         "acquired": "2026-12-26T00:56:57+00:00",
         "expires": "2026-12-27T12:56:57+00:00"
@@ -5890,8 +5890,8 @@
       "title": "creator_state: the project lock survives a rare PermissionError of Windows",
       "description": "FileLock in creator_state/util.py catches only FileExistsError. On Windows, opening the lock while another process is deleting it can raise PermissionError (seen once in 10118 tries on 2026-12-25), and the command then stops. The package has no owner (UNRESOLVED), so the fix is only proposed: Lukas names an owner or agrees to this one change.",
       "owner": "claude:repository-coordinator",
-      "branch": "task/t-sta-001-lock-retry",
-      "worktree": "../CreatorStudio-worktrees/t-sta-001-lock-retry",
+      "branch": "task/t-sta-001-file-lock",
+      "worktree": "../CreatorStudio-worktrees/t-sta-001-file-lock",
       "status": "PLANNED",
       "depends_on": [],
       "exclusive_resources": [],
@@ -5909,7 +5909,7 @@
         "cd orchestrator && python -B -I -m unittest discover -s tests -p test_state.py",
         "independent review of the exact diff"
       ],
-      "integration_notes": "Registered 2026-12-26. Waits for Lukas: nothing in creator_state is merged without a named owner or an agreement."
+      "integration_notes": "Registered 2026-12-26. Waits for Lukas: nothing in creator_state is merged without a named owner or an agreement. The change with tests is ready as the draft pull request #321."
     }
   ]
 }
