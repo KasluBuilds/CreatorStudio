@@ -1,6 +1,6 @@
 # Handoff: research mission of 2026-12-25 and recovery mission of 2026-12-26
 
-**Canonical handoff.** Updated 2026-12-26, 05:19 (Europe/Zagreb). GitHub, `PROJECT_STATUS.json` and `ACTIVE_TASKS.json` win where they disagree with this file.
+**Canonical handoff.** Updated 2026-12-26, 12:15 (Europe/Zagreb). GitHub, `PROJECT_STATUS.json` and `ACTIVE_TASKS.json` win where they disagree with this file.
 The log of the running mission, with one entry for every review cycle, is `LOG-2026-12-26.md` in this folder.
 
 ## The mission (REPORTED: from the text Lukas gave the session on 2026-12-26)
@@ -8,10 +8,10 @@ The log of the running mission, with one entry for every review cycle, is `LOG-2
 - Until 2026-12-27, 09:30 (Europe/Zagreb): recover the work that was cut off, finish the open pull requests, take over the WIP branches, make the Research Agent reliable with a daily collection, connect it to production, work off known defects, test the final state, and end with a report.
 - Limits: everything through task branches, CI and an independent review; no push to `main`, no force-push; no second Main or Supervisor; nothing deleted that is not committed; `Research/topics/store` and `Projects/` are user data and stay on this computer; no real footage and no change in Resolve; what needs a decision of Lukas waits for Lukas.
 
-## State (OBSERVED 2026-12-26, 05:14)
+## State (OBSERVED 2026-12-26, 12:10)
 
 - The Development Supervisor has been stopped since 2026-11-22: no authoritative Main, no lock. One interactive session acts as Main. The Supervisor was not started, because it would create a second Main.
-- `main` is `d1161e1`; the main folder is on the same commit. Every development pull request of the mission is merged; its six feature tasks are COMPLETED.
+- `main` is `fa354c2` (its code is that of `d1161e1`; #326 changed records only); the main folder is on the same commit. Every development pull request of the mission is merged; its six feature tasks are COMPLETED.
 
 | Part | Pull requests |
 |---|---|
@@ -21,24 +21,24 @@ The log of the running mission, with one entry for every review cycle, is `LOG-2
 | `source_reading`: questions for a size, "created" for reference works | #315 `aaba5ec`, #317 `7b8aa43`, #323 `fa0574b` (#322 was the same from a branch the gate does not accept; closed) |
 | `topic_sources`: daily collection, its status, identity of items | #318 `3a948c2`, #325 `d1161e1` |
 | Dashboard, smaller findings | #314 `ec9d55a` |
-| Records | #316 `4b27e2d` |
+| Records | #316 `4b27e2d`, #326 `fa354c2` |
 
 Open, and only for Lukas: #321 (draft: `FileLock` of `creator_state`), #34 (Creator DNA core), #31 (10 lines of rules for ChatGPT).
 
-## Daily collection (OBSERVED 2026-12-26, 05:14)
+## Daily collection (OBSERVED 2026-12-26, 12:10)
 
 Active. One entry in the Task Scheduler of Windows, "CreatorStudio topic collection", 12:00 and 20:00 local time, running the code of the main folder with the store `Research/topics/store`.
 It was started twice through Windows by hand, at 04:14 and, with the code of #325, at 05:13. The first start asked all 16 sources and all delivered. The second asked the 6 that were due, and all 6 delivered; the other 10 kept their result. `items.jsonl` grew from 505 to 1060 to 1363 lines, and the older lines are unchanged each time.
-The code of #325 has not been seen with all 16 sources yet.
-**A start by the clock itself has not been seen yet.**
+**The clock itself started it at 12:00 on 2026-12-26**, with the code of `fa354c2`: all 16 sources were due and delivered, 554 observations, finished after 70 s, exit code 0. `items.jsonl` has 1917 lines; the 1060 lines of the copy of 05:04 are unchanged. The next start is at 20:00.
+The computer has to be on.
 Check it from the main folder: `cd orchestrator; python -B -m topic_sources schedule status` (exit 1 = a problem). Turn it off: `schedule off`; the store stays.
 
 ## Next, in this order
 
-1. After 12:00 and 20:00: read `schedule status` to see that the clock started it.
+1. Now and then: read `schedule status` to see that the collection still works.
 2. The decisions of Lukas below; then a first real recording by `AI_Creator_Studio_Documentation/REAL_FOOTAGE_TEST.md`.
 3. A research package on a topic that Lukas really chose. The program refuses a chooser that is not a named person, and none was invented. From `orchestrator/` in the main folder, with new folders outside the repository:
-   `python -B -m topic_radar report --store ../Research/topics/store --interest "<interest>" --out <A>`, then
+   `python -B -m topic_radar report --store ../Research/topics/store --interest "<interest>" --out <A>` (name exact interests, not "science"; see the smaller defects), then
    `python -B -m topic_radar choose --report <A>/report.json --topic <id> --angle "..." --audience "..." --question "..." --by "human:<name>" --out <choice.json>`, then
    `python -B -m research_package build --choice <choice.json> --out <B>`, then `python -B -m production start <footage folder> --research <B>`.
 
@@ -80,6 +80,10 @@ Left where it was. No worktree or branch was deleted or changed. A copy is in `.
   into a project with generated footage, which ended with a checked video in 45 s.
 - A review compared all 55 quotes of two live packages with their stored pages: word for word right.
 - OBSERVED live on 2026-12-26 (code of #324, no package made): `source_reading read` opened eight public pages for a Croatian and an English topic and named the question that had no answer. It still quotes "unimaginable five years ago" for "How long does it take to sequence a genome?"; the rule of `research_package`, tried by hand on these quotes, does not count it as a time. The rule was not seen in a live package.
+- TESTED on 2026-12-26: the commands of `REAL_FOOTAGE_TEST.md` on the code of `d1161e1`, with a generated recording of 64 s and a transcript file, in a scratch worktree: a checked `long_form.mp4` in 63 s, the original unchanged, no short (its one idea was rejected).
+  The recipe of its part 1 was rehearsed with an English computer voice and Whisper `small` (without the hands, on a test picture): 59 s became a checked video of 38.8 s in about 90 s of computing, the pause of 4 s was shortened,
+  the sentence started twice was kept and suggested. With a sentence at 43 characters per second, faster than people talk, quality control stopped the run (`QC_FAIL`, captions unreadable) and Whisper changed its words.
+  A Croatian transcript with a recording and a transcript file whose names have Croatian letters: checked video, captions with the right letters (three pictures looked at).
 - NOT TESTED: history over days (growth, spike, evergreen on real data), a live research package from Croatian sources (two Croatian pages were read live), real footage, live Resolve, the real people-detection model inside the pipeline, the Electron window.
 - TESTED: the complete suite on the code of `main` `d1161e1` (the same tree, run on `8624e6a`): 82 files, 4795 tests, 6 skipped, 0 failing, 656 s. Evidence `E-RSR-UNIT-2026-12-26`.
 
@@ -96,6 +100,7 @@ Left where it was. No worktree or branch was deleted or changed. A copy is in `.
 - #311: in projects finished before it, `set prices=` does not open `completion` again; the wording "at least less than 0.01".
 - `source_reading`: "about ninety years old" loses to sentences with a digit; a year at the start of a sentence counts as a number.
 - `topic_sources schedule status`: after `schedule on` with another store it calls the last start unfinished until the next one.
+- `topic_radar`: interests are compared by words, also with the summary of an item. A broad interest ("science") put three picture-of-the-day posts of NASA first, because their standard text contains the word (seen on the real store on 2026-12-26).
 - `research_package`: a time counts for every "how long" question, also when it belongs to something else in the sentence; "prije" with a longer phrase can hide a time, and "a fortnight" is not known.
 - `production start`: `--research` together with `--set research_package=` is not checked at the start; the run then stops with a clear message.
 - `jobs`: file names behind a folder called Home or Users can be hidden in an error text.
