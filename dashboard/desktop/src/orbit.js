@@ -262,13 +262,15 @@ function evaluate(raw, nowMs = Date.now()) {
   }),
   empty: raw.registry && raw.registry.present === false ? `No worker registry: ${text(raw.registry.reason)}` : 'No workers recorded.' });
   const workerById = new Map(arr(raw.workers).filter((w) => w && typeof w === 'object').map((w) => [w.worker_id, w]));
-  const blockedIds = new Set(arr(raw.operation && raw.operation.blocked).map((b) => b && b.id));
+  // Tasks the supervisor lists as `blocked:<task>`. "a worker is already running for it" alone is no obstacle: the row shows that worker.
+  const blockedIds = new Set(arr(raw.operation && raw.operation.blocked).filter((b) => b && b.summary !== 'a worker is already running for it').map((b) => b.id));
   add({ id: 'tasks', title: 'Tasks', items: arr(raw.tasks).map((t) => {
     const acts = arr(t.workers).map((id) => activityOf(fieldView((workerById.get(id) || {}).status, nowMs, thr)).kind);
     // One worker can run while another one of the same task stays recorded as blocked (it was replaced): then the row says both.
-    const both = acts.includes('active') && acts.includes('blocked');
-    const blocked = blockedIds.has(t.task_id) || (acts.includes('blocked') && !both);
-    const state = blocked ? 'BLOCKED, not running' : (acts.includes('active') ? (both ? 'running, another worker is BLOCKED' : 'running') : (acts.length ? 'no worker running' : 'no worker'));
+    const live = acts.includes('active') ? 'running' : (acts.includes('stale') ? 'worker is stale, may still run' : '');
+    const blocked = !live && (blockedIds.has(`blocked:${t.task_id}`) || acts.includes('blocked'));
+    const state = live ? live + (acts.includes('blocked') ? ', another worker is BLOCKED' : '')
+      : (blocked ? 'BLOCKED, not running' : (acts.length ? 'no worker running' : 'no worker'));
     return { text: `${text(t.task_id)} [${state}]: workers ${arr(t.workers).map(text).join(', ') || 'none'}; results ${arr(t.results).map((r) => `${text(r.outcome)} (${text(r.status)}${r.contradiction ? ', contradiction' : ''})`).join('; ') || 'none'}`,
       activity: blocked ? { kind: 'blocked', text: 'blocked, not running' } : undefined };
   }),
