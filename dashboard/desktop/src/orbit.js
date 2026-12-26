@@ -266,9 +266,10 @@ function evaluate(raw, nowMs = Date.now()) {
   add({ id: 'tasks', title: 'Tasks', items: arr(raw.tasks).map((t) => {
     const acts = arr(t.workers).map((id) => activityOf(fieldView((workerById.get(id) || {}).status, nowMs, thr)).kind);
     // One worker can run while another one of the same task stays recorded as blocked (it was replaced): then the row says both.
-    const both = acts.includes('active') && acts.includes('blocked');
-    const blocked = blockedIds.has(t.task_id) || (acts.includes('blocked') && !both);
-    const state = blocked ? 'BLOCKED, not running' : (acts.includes('active') ? (both ? 'running, another worker is BLOCKED' : 'running') : (acts.length ? 'no worker running' : 'no worker'));
+    // The supervisor also lists a task as `blocked:<task>` because a worker already runs for it, so a running worker always counts.
+    const running = acts.includes('active');
+    const blocked = !running && (blockedIds.has(`blocked:${t.task_id}`) || acts.includes('blocked'));
+    const state = blocked ? 'BLOCKED, not running' : (running ? (acts.includes('blocked') ? 'running, another worker is BLOCKED' : 'running') : (acts.length ? 'no worker running' : 'no worker'));
     return { text: `${text(t.task_id)} [${state}]: workers ${arr(t.workers).map(text).join(', ') || 'none'}; results ${arr(t.results).map((r) => `${text(r.outcome)} (${text(r.status)}${r.contradiction ? ', contradiction' : ''})`).join('; ') || 'none'}`,
       activity: blocked ? { kind: 'blocked', text: 'blocked, not running' } : undefined };
   }),
