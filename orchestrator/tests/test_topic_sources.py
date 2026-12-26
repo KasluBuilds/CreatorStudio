@@ -7,14 +7,16 @@ import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from research_providers import Response
 from source_reading import Answer, Web
-from topic_sources import FeedError, RegistryError, Store, collect, health, load_sources, parse_feed
+from topic_sources import FeedError, RegistryError, Store, collect, health, load_sources, parse_feed, schedule
 from topic_sources.__main__ import main
 from topic_sources.feeds import clean_url, plain, traffic, utc
 
@@ -452,6 +454,126 @@ class RegistryAndCliTests(Case):
         self.assertEqual(self.cli("collect", "--store", store, "--only", "nobody")[0], 2)
         self.assertEqual(self.cli("health", "--store", str(self.dir / "none"))[0], 2)
         self.assertIn("google-trends-hr", self.cli("sources")[1])
+
+    def test_a_log_file_takes_what_would_be_printed(self):
+        log = self.dir / "s" / "last.txt"
+        code, out, err = self.cli("collect", "--store", str(self.dir / "s"), "--feeds", self.own(), "--only", "mine", "--log", str(log),
+                                  web=Web(FakeNet({}), sleep=lambda s: None, pdf=False))
+        self.assertEqual((code, out, err), (3, "", ""))
+        self.assertRegex(log.read_text(encoding="utf-8"), r"^started 20[\s\S]*mine")
+        with mock.patch("topic_sources.__main__.collect", side_effect=RuntimeError("broken")):
+            self.assertEqual(self.cli("collect", "--store", str(self.dir / "s"), "--log", str(log))[0], 2)
+        self.assertIn("RuntimeError: broken", log.read_text(encoding="utf-8"))
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            self.cli("collect", "--store", str(self.dir / "s"), "--log", str(self.dir / "s" / "runs.jsonl"))
+        self.assertIn("last run that brought something never", self.cli("health", "--store", str(self.dir / "s"), "--feeds", self.own())[1])
+
+
+class FakeWindows:
+    """The Task Scheduler: one place for one name."""
+
+    def __init__(self, xml=None, result=schedule.NEVER_RUN, last=None, state="Ready", takes=True):
+        self.xml, self.result, self.last, self.state, self.takes, self.calls = xml, result, last, state, takes, []
+
+    def __call__(self, command):
+        self.calls.append(command[0] + " " + command[1])
+        done = lambda code=0, out="": types.SimpleNamespace(returncode=code, stdout=out, stderr="" if not code else "refused")
+        if command[0] == "powershell":
+            return done(out=json.dumps(self.xml and {"xml": self.xml, "state": self.state, "last": self.last, "next": "2026-12-27T11:00:00Z", "result": self.result}))
+        if not self.takes:
+            return done(1)
+        self.xml = Path(command[command.index("/XML") + 1]).read_text(encoding="utf-16") if command[1] == "/Create" else None
+        return done()
+
+
+class ScheduleTests(Case):
+    def setUp(self):
+        super().setUp()
+        self.home = self.dir / "studio & co" / "orchestrator"
+        self.home.mkdir(parents=True)
+        (self.home.parent / ".git").mkdir()
+        self.python = self.dir / "python.exe"
+        (self.dir / "pythonw.exe").write_bytes(b"")
+        p = mock.patch.object(schedule.sys, "executable", str(self.python))
+        p.start()
+        self.addCleanup(p.stop)
+        self.store = self.dir / "my store"
+
+    def on(self, windows, **kw):
+        return schedule.turn_on(self.store, run=windows, today=dt.date(2026, 12, 26), folder=self.home, **kw)
+
+    def test_on_twice_is_one_entry(self):
+        w = FakeWindows()
+        self.assertEqual(self.on(w)["store"], str(self.store.resolve()))
+        found = self.on(w, times=("07:30",))
+        self.assertEqual((found["program"], found["folder"]), (str(self.dir / "pythonw.exe"), str(self.home)))
+        self.assertEqual((w.xml.count("<CalendarTrigger>"), "T07:30:00" in w.xml, "IgnoreNew" in w.xml, "<StartWhenAvailable>true" in w.xml), (1, True, True, True))
+        self.assertIn("--log", found["arguments"])
+        self.assertEqual((schedule.turn_off(w), schedule.turn_off(w)), (True, False))
+        self.assertTrue(self.store.is_dir(), "the store stays")
+
+    def test_what_is_refused(self):
+        foreign = FakeWindows()
+        self.on(foreign)
+        foreign.xml = foreign.xml.replace("topic_sources collect", "something else")
+        before = foreign.xml
+        for act in (lambda: self.on(foreign), lambda: schedule.turn_off(foreign)):
+            with self.assertRaises(RegistryError):
+                act()
+        self.assertEqual((foreign.xml, schedule.status(foreign)["active"]), (before, False))
+        for times in ((), ("25:00",), ("12:00", "12:00"), ("noon",)):
+            with self.subTest(times), self.assertRaises(RegistryError):
+                self.on(FakeWindows(), times=times)
+        with self.assertRaises(RegistryError):
+            self.on(FakeWindows(takes=False))
+        self.store = self.dir / "100%OS%"
+        with self.assertRaisesRegex(RegistryError, "with %"):
+            self.on(FakeWindows())
+        (self.home.parent / ".git").rmdir()
+        (self.home.parent / ".git").write_text("gitdir: elsewhere", encoding="utf-8")
+        with self.assertRaisesRegex(RegistryError, "worktree"):
+            self.on(FakeWindows())
+        with self.assertRaisesRegex(RegistryError, "could not be asked"):
+            schedule.read(lambda command: types.SimpleNamespace(returncode=1, stdout="", stderr="no access"))
+
+    def test_status_tells_what_really_happened(self):
+        status = lambda w: schedule.status(w, self.now)
+        w = FakeWindows()
+        self.assertEqual(status(w)["active"], False)
+        self.on(w)
+        self.assertEqual((status(w)["problems"], status(w)["last_start"], status(w)["last_success"]), ([], None, None))         # not started yet
+        w.result, w.last = 1, "2026-12-25T11:00:00Z"
+        self.assertRegex(" ".join(status(w)["problems"]), "did not finish its run.*yet")
+        w.state = "Running"
+        self.assertEqual(status(w)["problems"], [])
+        w.state, w.result, w.last = "Ready", 0, (self.now - dt.timedelta(seconds=30)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        self.run_with({"https://mine.example.org/feed": rss(entry())}, source("mine"), store=Store(self.store))
+        self.assertEqual((status(w)["problems"], status(w)["last_success"]), ([], status(w)["last_finished"]))
+        w.result = 267014                                                  # stopped by Windows, and a run by hand finished later
+        self.assertRegex(" ".join(status(w)["problems"]), "did not finish its run .result 267014")
+        w.result, first = 0, status(w)["last_success"]
+        self.later(40 * 3600)
+        w.last = (self.now - dt.timedelta(seconds=30)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        self.run_with({}, source("mine"), store=Store(self.store))
+        s = status(w)
+        self.assertEqual((s["failed_sources"], s["last_success"]), (["mine"], first))
+        self.assertRegex(" ".join(s["problems"]), "no source answered.*more than 36 hours")
+        self.later(600)
+        self.run_with({}, source("mine"), store=Store(self.store))          # nothing is due: the failure is still the newest answer
+        s = status(w)
+        self.assertEqual((s["failed_sources"], s["last_finished"] > w.last), (["mine"], True))
+        self.assertRegex(" ".join(s["problems"]), "no source answered.*more than 36 hours")
+        w.last, w.result = None, schedule.NEVER_RUN                         # turned on again, with an old store
+        self.assertRegex(" ".join(status(w)["problems"]), "more than 36 hours")
+        w.state = "Disabled"
+        self.assertRegex(" ".join(status(w)["problems"]), "switched off")
+        with (self.store / "runs.jsonl").open("a", encoding="utf-8") as fh:
+            fh.write('{"record":"result","run_id":"r-1","at":"2026-12-25T11:00:00Z"}\n')
+        self.assertEqual(status(w)["unreadable_lines"], 1)
+        self.store.rename(self.store.with_name("moved"))
+        self.assertRegex(" ".join(status(w)["problems"]), "the store is gone")
+        (self.dir / "pythonw.exe").unlink()
+        self.assertRegex(" ".join(status(w)["problems"]), "program of the scheduled task is gone")
 
 
 if __name__ == "__main__":
