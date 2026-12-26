@@ -1,6 +1,6 @@
 # costs
 
-What a production job used and what that cost. Status: **implemented, unit-tested with made-up numbers; not yet called by `production`, never used with a real price list or a real bill.**
+What a production job used and what that cost. Status: **implemented, unit-tested with made-up numbers; called by `production` at the end of a run, never used with a real price list or a real bill.**
 
 ```
 python -B -m costs show Projects/my-video --prices prices.json      (several project folders are added up)
