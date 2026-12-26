@@ -25,7 +25,7 @@ python -m asset_hunt approve <asset id> --by "<your name>" --note "<what you che
    through to the person who approves) is not even downloaded.
 5. At most three files are tried. The file is checked (type, size, checksum, readable by ffprobe) and stored in `Assets/library`
    **in quarantine**, with licence text, credit line and source page.
-6. If nothing fits: a simple sound (whoosh, click, pop, hit, riser) is computed, or a title bar is drawn from given words. For
+6. If nothing fits: a simple sound (whoosh, click, pop, hit, riser) is computed, a curved arrow is drawn, or a title bar is drawn from given words. For
    everything else the answer is "not found".
 7. `Assets/hunts/<reference>-<asset>.json` keeps the whole way, also every refused candidate with the reason.
 

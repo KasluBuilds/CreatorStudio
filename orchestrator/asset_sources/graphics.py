@@ -338,6 +338,37 @@ def label(text: str, out: Path | str, *, subtitle: str = "", size: tuple[int, in
     return _render(c, Path(out), "label", {"text": text, "subtitle": subtitle}, runner)
 
 
+ARROWS = {"right": (1, 0), "down": (0, 1), "left": (-1, 0), "up": (0, -1)}
+
+
+def arrow(out: Path | str, *, direction: str = "right", size: tuple[int, int] = (1920, 1080),
+          runner: Optional[Runner] = None) -> GeneratedGraphic:
+    """An overlay with alpha: one curved arrow in the middle of the frame, to be moved and scaled in the edit.
+    The shaft is thin at its tail and grows towards the head; a dark outline keeps it visible on light pictures."""
+    if direction not in ARROWS:
+        raise AssetSourceError("DIRECTION_UNKNOWN", f"{direction!r}; possible are {', '.join(ARROWS)}")
+    c, (dx, dy) = Canvas(size, alpha=True), ARROWS[direction]
+    s, n, upper, lower = 300 * c.u, 24, [], []
+    a, b, tip = (-1.0, 0.42), (-0.15, -0.62), (0.62, 0.0)                    # tail, bend, end of the shaft; the head follows its slope
+    for i in range(n + 1):
+        t = i / n
+        x, y = ((1 - t) ** 2 * p + 2 * t * (1 - t) * q + t * t * r for p, q, r in zip(a, b, tip))
+        tx, ty = (2 * (1 - t) * (q - p) + 2 * t * (r - q) for p, q, r in zip(a, b, tip))
+        long, half = math.hypot(tx, ty), 0.022 + 0.058 * t
+        tx, ty = tx / long, ty / long
+        upper.append((x + ty * half, y - tx * half))
+        lower.append((x - ty * half, y + tx * half))
+    head = [(tip[0] + ty * 0.24, tip[1] - tx * 0.24), (tip[0] + tx * 0.42, tip[1] + ty * 0.42), (tip[0] - ty * 0.24, tip[1] + tx * 0.24)]
+    turned = [(x * dx - y * dy, x * dy + y * dx) for x, y in (*upper, *head, *reversed(lower))]
+    left, top = min(x for x, _ in turned), min(y for _, y in turned)
+    right, low = max(x for x, _ in turned), max(y for _, y in turned)
+    points = [f"{(x - left) * s:.1f} {(y - top) * s:.1f}" for x, y in turned]
+    c._event((c.w - (right - left) * s) / 2, (c.h - (low - top) * s) / 2,
+             f"\\1c&H{ACCENT[4:6]}{ACCENT[2:4]}{ACCENT[0:2]}&\\3c&H{INK[4:6]}{INK[2:4]}{INK[0:2]}&\\bord{7 * c.u:.1f}\\p1",
+             f"m {points[0]} l {' '.join(points[1:])}")
+    return _render(c, Path(out), "arrow", {"direction": direction}, runner)
+
+
 def _heading(c: Canvas, title: str, margin: float) -> float:
     """Draws the optional diagram title and returns where the content may start."""
     if not title:

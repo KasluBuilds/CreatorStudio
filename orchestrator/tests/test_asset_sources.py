@@ -321,6 +321,23 @@ class RealPictureTests(unittest.TestCase):
                 self.assertEqual(((w, h), bpp, g.sha256), (size, 3, hashlib.sha256(Path(g.path).read_bytes()).hexdigest()))
                 self.assertEqual(g.provenance["rights"], "generated_local")
 
+    def test_an_arrow_points_where_it_should(self):
+        for way, (dx, dy) in graphics.ARROWS.items():
+            for size in graphics.SIZES:
+                g = graphics.arrow(self.dir / f"{way}{size[0]}.png", direction=way, size=size)
+                w, h, bpp, rows = graphics.read_png(Path(g.path).read_bytes())
+                self.assertEqual((w, h, bpp, g.has_alpha), (*size, 4, True))
+                step = 6
+                seen = [(x, y) for y in range(0, h, step) for x in range(0, w, step) if rows[y][x * 4 + 3] > 200]
+                along = [(x * dx + y * dy, x * -dy + y * dx) for x, y in seen]
+                low, high = min(a for a, _ in along), max(a for a, _ in along)
+                spread = lambda part: max(part) - min(part)                                             # noqa: E731
+                tail = spread([b for a, b in along if a < low + 0.1 * (high - low)])
+                head = spread([b for a, b in along if a > low + 0.72 * (high - low)])
+                self.assertGreater(head, tail, way)
+        with self.assertRaises(AssetSourceError):
+            graphics.arrow(self.dir / "x.png", direction="sideways")
+
     def test_label_has_alpha_and_croatian_marks_are_drawn(self):
         def ink_above_capitals(text):
             g = graphics.label(text, self.dir / f"{len(list(self.dir.iterdir()))}.png")

@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import re
+import tempfile
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
@@ -166,6 +167,17 @@ def _take(c, row, rec, library, transport, context, what, wish, kind) -> bool:
     return True
 
 
+def _draw(path: Path, draw) -> None:
+    """Draws the file, or keeps the one of an earlier hunt when it is exactly the same. Another file under this name is not touched."""
+    if not path.exists():
+        draw(path)
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        draw(Path(tmp) / path.name)
+        if (Path(tmp) / path.name).read_bytes() != path.read_bytes():
+            raise AssetSourceError("OUTPUT_EXISTS", f"{path.name} exists with another content and is not overwritten")
+
+
 def _make(wish, kind, root: Path, rec: dict, text: str) -> None:
     folder, name = root / "generated", originals.sound_for(wish["words"]) if kind == "sfx" else None
     try:
@@ -173,8 +185,11 @@ def _make(wish, kind, root: Path, rec: dict, text: str) -> None:
             path = originals.make_sound(name, folder / f"sound-{name}.wav")
         elif kind == "graphic" and text.strip():
             path = folder / f"title-{hashlib.sha256(text.encode()).hexdigest()[:12]}.png"
-            folder.mkdir(parents=True, exist_ok=True)
-            graphics.label(text, path, size=(1920, 1080))
+            _draw(path, lambda out: graphics.label(text, out, size=(1920, 1080)))
+        elif kind == "graphic" and "arrow" in (words := {w.casefold() for x in wish["words"] for w in x.split()}):
+            way = next((d for d in graphics.ARROWS if d in words), "right")
+            path = folder / f"arrow-{way}.png"
+            _draw(path, lambda out: graphics.arrow(out, direction=way))
         else:
             if kind == "graphic":
                 rec["result"]["reason"] += "; a title bar can be drawn here if you give its words (--text)"
