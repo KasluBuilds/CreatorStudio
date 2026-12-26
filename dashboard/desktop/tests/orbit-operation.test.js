@@ -110,9 +110,21 @@ test('orbit operation: a registered-only worker is never active, and a blocked t
   assert.match(t[0], /T-A \[no worker running\]/);
   assert.match(t[1], /T-B \[BLOCKED, not running\]/);
   assert.match(t[2], /T-C \[running\]/);
-  // a task named in operation.blocked is never "running", even when its worker says RUNNING
-  r.operation.blocked = [{ id: 'T-C', kind: 'task', summary: 'waiting for a decision' }];
-  assert.match(items(orbit.evaluate(r, sec(5)), 'tasks')[2], /T-C \[BLOCKED, not running\]/);
+  // Ids as dev_supervisor/autonomy.py writes them. A listed task is blocked, unless a worker runs for it (that is one of the reasons for the entry).
+  r.operation.blocked = ['blocked:T-A', 'blocked:T-C', 'blocked:T-D:1', 'blocked:worker:w-d'].map((id) => ({ id, kind: 'blocked', summary: 'x' }));
+  const listed = items(orbit.evaluate(r, sec(5)), 'tasks');
+  assert.match(listed[0], /T-A \[BLOCKED, not running\]/);
+  assert.match(listed[2], /T-C \[running\]/);
+  assert.match(listed[3], /T-D \[no worker running\]/);
+  // Listed only because a worker is recorded for it: an assigned worker is no obstacle. A stale worker may still run.
+  r.operation.blocked = [{ id: 'blocked:T-A', kind: 'blocked', summary: 'a worker is already running for it' }];
+  assert.match(items(orbit.evaluate(r, sec(5)), 'tasks')[0], /T-A \[no worker running\]/);
+  r.operation.blocked[0].summary = 'waits for T-Z (ACTIVE); a worker is already running for it';
+  assert.match(items(orbit.evaluate(r, sec(5)), 'tasks')[0], /T-A \[BLOCKED, not running\]/);
+  r.workers[0].status = ev('STALE');
+  assert.match(items(orbit.evaluate(r, sec(5)), 'tasks')[0], /T-A \[worker is stale, may still run\]/);
+  r.tasks[0].workers = ['w-a', 'w-b'];
+  assert.match(items(orbit.evaluate(r, sec(5)), 'tasks')[0], /T-A \[worker is stale, may still run, another worker is BLOCKED\]/);
   for (const s of ['ASSIGNED', 'STOPPED', 'FAILED']) assert.notEqual(orbit.activityOf({ label: 'OBSERVED', value: s }).kind, 'active');
 });
 

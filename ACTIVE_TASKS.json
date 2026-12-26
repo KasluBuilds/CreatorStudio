@@ -1447,6 +1447,29 @@
         "dashboard/desktop/src/orbit.js",
         "dashboard/desktop/tests/orbit-operation.test.js"
       ]
+    },
+    "AGR-ORB-003-01": {
+      "description": "Owner agreement for T-ORB-003: this task may edit only its owned paths.",
+      "task_ids": [
+        "T-ORB-003"
+      ],
+      "paths": [
+        "dashboard/desktop/src/orbit.js",
+        "dashboard/desktop/tests/orbit-operation.test.js"
+      ]
+    },
+    "AGR-AST-007-01": {
+      "description": "Owner agreement for T-AST-007: this task may edit only its owned paths.",
+      "task_ids": [
+        "T-AST-007"
+      ],
+      "paths": [
+        "orchestrator/asset_hunt/",
+        "orchestrator/asset_sources/graphics.py",
+        "orchestrator/asset_sources/README.md",
+        "orchestrator/tests/test_asset_hunt.py",
+        "orchestrator/tests/test_asset_sources.py"
+      ]
     }
   },
   "tasks": [
@@ -6279,7 +6302,7 @@
       "owner": "claude:repository-coordinator",
       "branch": "task/t-prd-006-library-offers",
       "worktree": "../CreatorStudio-worktrees/t-prd-006-library-offers",
-      "status": "ACTIVE",
+      "status": "COMPLETED",
       "depends_on": [],
       "exclusive_resources": [],
       "integration_agreements": [
@@ -6302,7 +6325,7 @@
         "cd orchestrator && python -B -I -m unittest discover -s tests -p test_production_e2e.py",
         "independent review of the exact diff"
       ],
-      "integration_notes": "Claimed 2026-12-26 under Lukas's sprint of 2026-12-26 (coordination/mission-2026-12-25-pm/SPRINT-2026-12-26.md). Public sources, openly licensed files and generated media only; no real footage of the creator, no live Resolve, no paid service.",
+      "integration_notes": "Claimed 2026-12-26 under Lukas's sprint of 2026-12-26 (coordination/mission-2026-12-25-pm/SPRINT-2026-12-26.md). Public sources, openly licensed files and generated media only; no real footage of the creator, no live Resolve, no paid service. Closed 2026-12-26: #338.",
       "lease": {
         "acquired": "2026-12-26T19:09:28+00:00",
         "expires": "2026-12-27T19:09:28+00:00"
@@ -6315,7 +6338,7 @@
       "owner": "claude:repository-coordinator",
       "branch": "task/t-ref-003-watched-videos",
       "worktree": "../CreatorStudio-worktrees/t-ref-003-watched-videos",
-      "status": "ACTIVE",
+      "status": "COMPLETED",
       "depends_on": [],
       "exclusive_resources": [],
       "integration_agreements": [
@@ -6333,7 +6356,7 @@
         "cd orchestrator && python -B -I -m unittest discover -s tests -p test_reference_analysis.py",
         "independent review of the exact diff"
       ],
-      "integration_notes": "Claimed 2026-12-26 under Lukas's sprint of 2026-12-26 (coordination/mission-2026-12-25-pm/SPRINT-2026-12-26.md). Public sources, openly licensed files and generated media only; no real footage of the creator, no live Resolve, no paid service.",
+      "integration_notes": "Claimed 2026-12-26 under Lukas's sprint of 2026-12-26 (coordination/mission-2026-12-25-pm/SPRINT-2026-12-26.md). Public sources, openly licensed files and generated media only; no real footage of the creator, no live Resolve, no paid service. Closed 2026-12-26: #341.",
       "lease": {
         "acquired": "2026-12-26T19:16:17+00:00",
         "expires": "2026-12-27T19:16:17+00:00"
@@ -6346,7 +6369,7 @@
       "owner": "claude:repository-coordinator",
       "branch": "task/t-orb-002-replacement-worker",
       "worktree": "../CreatorStudio-worktrees/t-orb-002",
-      "status": "ACTIVE",
+      "status": "COMPLETED",
       "depends_on": [],
       "exclusive_resources": [],
       "integration_agreements": [
@@ -6364,10 +6387,76 @@
         "cd orchestrator && python -B -I -m unittest discover -s tests -p test_dev_orbit_view.py",
         "independent review of the exact diff"
       ],
-      "integration_notes": "Claimed 2026-12-26 under Lukas's sprint of 2026-12-26 (coordination/mission-2026-12-25-pm/SPRINT-2026-12-26.md). Public sources, openly licensed files and generated media only; no real footage of the creator, no live Resolve, no paid service.",
+      "integration_notes": "Claimed 2026-12-26 under Lukas's sprint of 2026-12-26 (coordination/mission-2026-12-25-pm/SPRINT-2026-12-26.md). Public sources, openly licensed files and generated media only; no real footage of the creator, no live Resolve, no paid service. Closed 2026-12-26: #342.",
       "lease": {
         "acquired": "2026-12-26T19:25:55+00:00",
         "expires": "2026-12-27T19:25:55+00:00"
+      }
+    },
+    {
+      "id": "T-ORB-003",
+      "title": "Orbit reads the blocked list with the ids the supervisor writes",
+      "description": "Orbit compared the list with plain task ids, which the supervisor never writes, so a listed task was not marked.",
+      "owner": "claude:repository-coordinator",
+      "branch": "task/t-orb-003-blocked-list",
+      "worktree": "../CreatorStudio-worktrees/t-orb-003",
+      "status": "ACTIVE",
+      "depends_on": [],
+      "exclusive_resources": [],
+      "integration_agreements": [
+        "AGR-ORB-003-01"
+      ],
+      "owned_paths": [
+        "dashboard/desktop/src/orbit.js",
+        "dashboard/desktop/tests/orbit-operation.test.js"
+      ],
+      "acceptance_criteria": [
+        "A task listed as blocked:<task> without a running worker is shown as BLOCKED, not running",
+        "A task with a running worker is shown as running"
+      ],
+      "test_requirements": [
+        "cd orchestrator && python -B -I -m unittest discover -s tests -p test_dev_orbit_view.py",
+        "independent review of the exact diff"
+      ],
+      "integration_notes": "Claimed 2026-12-26 under Lukas's sprint of 2026-12-26 (coordination/mission-2026-12-25-pm/SPRINT-2026-12-26.md). Public sources, openly licensed files and generated media only; no real footage of the creator, no live Resolve, no paid service.",
+      "lease": {
+        "acquired": "2026-12-26T20:04:36+00:00",
+        "expires": "2026-12-27T20:04:36+00:00"
+      }
+    },
+    {
+      "id": "T-AST-007",
+      "title": "asset_hunt: an arrow is drawn here when no licensed one is found",
+      "description": "A reference uses an arrow and no arrow with clear rights was found; a repeated hunt with a title bar ended with an error.",
+      "owner": "claude:repository-coordinator",
+      "branch": "task/t-ast-007-drawn-arrow",
+      "worktree": "../CreatorStudio-worktrees/t-ast-007",
+      "status": "ACTIVE",
+      "depends_on": [],
+      "exclusive_resources": [],
+      "integration_agreements": [
+        "AGR-AST-007-01"
+      ],
+      "owned_paths": [
+        "orchestrator/asset_hunt/",
+        "orchestrator/asset_sources/graphics.py",
+        "orchestrator/asset_sources/README.md",
+        "orchestrator/tests/test_asset_hunt.py",
+        "orchestrator/tests/test_asset_sources.py"
+      ],
+      "acceptance_criteria": [
+        "The arrow is an original drawing with alpha that points in the asked direction",
+        "A repeated hunt keeps an identical drawing and never overwrites another file"
+      ],
+      "test_requirements": [
+        "cd orchestrator && python -B -I -m unittest discover -s tests -p test_asset_hunt.py",
+        "cd orchestrator && python -B -I -m unittest discover -s tests -p test_asset_sources.py",
+        "independent review of the exact diff"
+      ],
+      "integration_notes": "Claimed 2026-12-26 under Lukas's sprint of 2026-12-26 (coordination/mission-2026-12-25-pm/SPRINT-2026-12-26.md). Public sources, openly licensed files and generated media only; no real footage of the creator, no live Resolve, no paid service.",
+      "lease": {
+        "acquired": "2026-12-26T20:08:19+00:00",
+        "expires": "2026-12-27T20:08:19+00:00"
       }
     }
   ]

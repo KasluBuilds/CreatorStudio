@@ -340,6 +340,16 @@
       "result": "77 files, 4603 tests, 6 skipped, 0 failing, 608 s; run on a merge of the same branches whose files are identical to the named commit",
       "commit": "3358d85b0f134e3e989787b55b886a58d4755204"
     },
+    "E-SPR-UNIT-2026-12-26": {
+      "id": "E-SPR-UNIT-2026-12-26",
+      "type": "test_run",
+      "date": "2026-12-26",
+      "summary": "Full suite on the final code of the sprint (generated media and made-up data; no real footage, no live Resolve, no live worker)",
+      "ref": "orchestrator/tests",
+      "command": "cd orchestrator && python -B -I -m unittest discover -s tests -p <file>, once for each of the 85 test files, four at a time",
+      "result": "85 files, 4860 tests, 6 skipped, 0 failing, 640 s; run on the named commit. An earlier run on a merge of the same code (4860 tests, 660 s) had 1 failure: test_shots, test_failed_publish_leaves_no_result_and_the_next_attempt_succeeds. Its error text was not kept; the file then passed 3 of 3 times and the test 120 of 120 times under load. Cause not known",
+      "commit": "2775ec2080eff4f863b1d0f5f6045acadcb80d45"
+    },
     "E-RSR-UNIT-2026-12-26": {
       "id": "E-RSR-UNIT-2026-12-26",
       "type": "test_run",
@@ -767,7 +777,7 @@
       "weight_rationale": "Real-world integration work with external services, cost and reliability risks.",
       "implementation": {
         "state": "IN_PROGRESS",
-        "summary": "Encyclopaedia and scholarly providers without keys, news, and an optional general search (`research_providers`); reading of found pages and PDFs with quotes, reading problems, differences and a report (`source_reading`), called by the pipeline for search and reading (PDFs when `pymupdf` is installed), but not for news, general search or the report; measured interest signals (`trends`), not called by the pipeline yet. NOT done: a general search service (Lukas chooses one), confirming a claim (nobody has checked the quotes)."
+        "summary": "Encyclopaedia and scholarly providers without keys, news, and an optional general search (`research_providers`); reading of found pages and PDFs with quotes, reading problems, differences and a report (`source_reading`), called by the pipeline for search and reading (PDFs when `pymupdf` is installed), but not for news, general search or the report; measured interest signals (`trends`), not called by the pipeline yet; search counts of Google Trends for five regions; records of reference videos (`reference_analysis`: measured, seen by a named person, concluded) that the pipeline can read as notes. NOT done: a general search service (Lukas chooses one), confirming a claim (nobody has checked the quotes)."
       },
       "verification": {
         "state": "IN_PROGRESS",
@@ -776,7 +786,8 @@
         "evidence": [
           "E-MIS-UNIT-2026-12-24",
           "E-PRD-UNIT-2026-12-24",
-          "E-OVN-UNIT-2026-12-25"
+          "E-OVN-UNIT-2026-12-25",
+          "E-SPR-UNIT-2026-12-26"
         ]
       },
       "depends_on": [
@@ -821,7 +832,7 @@
       "weight_rationale": "External services and legal-risk handling; substantial and unavoidable before B-roll can be automated.",
       "implementation": {
         "state": "IN_PROGRESS",
-        "summary": "Acquisition step (T-AST-003), Wikimedia Commons search, locally drawn cards and charts, and a resolver from the editor's needs to a manifest (`asset_sources`, T-AST-005). Outside files stay quarantined until a named person attests them. NOT done: attesting a real outside file, video or audio downloads, generated images."
+        "summary": "Acquisition step (T-AST-003), Wikimedia Commons search, locally drawn cards and charts, and a resolver from the editor's needs to a manifest (`asset_sources`, T-AST-005). Outside files stay quarantined until a named person attests them. `asset_hunt` searches Commons categories and the Internet Archive for what a reference shows, and downloads pictures, video and audio into quarantine; the pipeline offers approved library files whose words are said. NOT done: attesting a real outside file (three wait for a person), generated images."
       },
       "verification": {
         "state": "IN_PROGRESS",
@@ -831,7 +842,8 @@
           "E-AST-ACQ-0001",
           "E-AST-ACQ-0002",
           "E-REP-AST-OPENVERSE-LIVE",
-          "E-MIS-UNIT-2026-12-24"
+          "E-MIS-UNIT-2026-12-24",
+          "E-SPR-UNIT-2026-12-26"
         ]
       },
       "depends_on": [
@@ -879,7 +891,7 @@
       "weight_rationale": "Integration and review work that depends on real transcripts.",
       "implementation": {
         "state": "IN_PROGRESS",
-        "summary": "The pipeline feeds transcripts and a research packet to the creative director, which can also read a Creator DNA store. NOT done: any real transcript, Creator DNA learned from recordings, a review of story briefs with Lukas. `story_signals` (explained signals, questions about differing takes) exists but the pipeline does not call it yet."
+        "summary": "The pipeline feeds transcripts and a research packet to the creative director, which can also read a Creator DNA store. NOT done: any real transcript, Creator DNA learned from recordings, a review of story briefs with Lukas. The pipeline calls `story_signals` (explained signals, questions about differing takes) and can write notes from the reference records."
       },
       "verification": {
         "state": "IN_PROGRESS",
@@ -888,7 +900,8 @@
         "evidence": [
           "E-PRD-E2E-2026-12-24",
           "E-PRD-UNIT-2026-12-24",
-          "E-OVN-UNIT-2026-12-25"
+          "E-OVN-UNIT-2026-12-25",
+          "E-SPR-UNIT-2026-12-26"
         ]
       },
       "depends_on": [

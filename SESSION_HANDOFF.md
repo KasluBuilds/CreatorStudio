@@ -87,9 +87,8 @@ Status record dated **2026-12-26**. Baseline commit **`93a9a829e073`** on `main`
 | Task | Owner | Branch | Status | Lease expires | Owns |
 |---|---|---|---|---|---|
 | T-OVN-002 Mission of 2026-12-25 afternoon: records, roadmap, status and handoff | claude:repository-coordinator | `task/t-ovn-002-records` | ACTIVE | 2026-12-27T12:56:57+00:00 | coordination/mission-2026-12-25-pm/, CHANGELOG.md, PROJECT_STATUS.json, ACTIVE_TASKS.json, SESSION_HANDOFF.md, AI_Creator_Studio_Documentation/ROADMAP.md, AI_Creator_Studio_Documentation/REAL_FOOTAGE_TEST.md |
-| T-PRD-006 Pipeline: approved library files whose words are said in the video are offered to the editor | claude:repository-coordinator | `task/t-prd-006-library-offers` | ACTIVE | 2026-12-27T19:09:28+00:00 | orchestrator/production/, orchestrator/tests/test_production.py, orchestrator/tests/test_production_e2e.py, AI_Creator_Studio_Documentation/PRODUCTION_PIPELINE.md |
-| T-REF-003 reference_analysis: a YouTube video can be registered, watched by a person and described | claude:repository-coordinator | `task/t-ref-003-watched-videos` | ACTIVE | 2026-12-27T19:16:17+00:00 | orchestrator/reference_analysis/, orchestrator/tests/test_reference_analysis.py |
-| T-ORB-002 Orbit: a running worker beside a blocked one is shown as both | claude:repository-coordinator | `task/t-orb-002-replacement-worker` | ACTIVE | 2026-12-27T19:25:55+00:00 | dashboard/desktop/src/orbit.js, dashboard/desktop/tests/orbit-operation.test.js |
+| T-ORB-003 Orbit reads the blocked list with the ids the supervisor writes | claude:repository-coordinator | `task/t-orb-003-blocked-list` | ACTIVE | 2026-12-27T20:04:36+00:00 | dashboard/desktop/src/orbit.js, dashboard/desktop/tests/orbit-operation.test.js |
+| T-AST-007 asset_hunt: an arrow is drawn here when no licensed one is found | claude:repository-coordinator | `task/t-ast-007-drawn-arrow` | ACTIVE | 2026-12-27T20:08:19+00:00 | orchestrator/asset_hunt/, orchestrator/asset_sources/graphics.py, orchestrator/asset_sources/README.md, orchestrator/tests/test_asset_hunt.py, orchestrator/tests/test_asset_sources.py |
 
 Leases are not judged here (this file never reads the clock): run `cd orchestrator && python -B -m governance leases` to list expired ones.
 
