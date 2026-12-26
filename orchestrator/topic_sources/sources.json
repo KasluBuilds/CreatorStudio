@@ -23,6 +23,98 @@
  }
 },
 {
+ "id": "google-trends-us",
+ "name": "Google Trends",
+ "adapter": "google_trends",
+ "address": "https://trends.google.com/trending/rss?geo=US",
+ "gives": "search words that are rising in the United States, about how often they were searched, and news beside them",
+ "access": "public",
+ "kind": "search_trend",
+ "language": "",
+ "region": "US",
+ "category": "",
+ "reliability": "aggregator",
+ "update_every": "several times a day (not measured)",
+ "min_interval_s": 21600,
+ "limits": "a short list (10 entries seen); the number is a rounded lower bound; the entries seen were mostly people, sport and news; does not say the language of the words; no history",
+ "on_failure": "this source is left out of the run and its state says why; the others go on",
+ "enabled": true,
+ "why": "on: early signs of topics that may reach Croatia later; whether they do was not measured",
+ "tested": {
+  "on": "2026-12-26",
+  "result": "one live run: 10 items, all with a number of searches"
+ }
+},
+{
+ "id": "google-trends-gb",
+ "name": "Google Trends",
+ "adapter": "google_trends",
+ "address": "https://trends.google.com/trending/rss?geo=GB",
+ "gives": "search words that are rising in the United Kingdom, about how often they were searched, and news beside them",
+ "access": "public",
+ "kind": "search_trend",
+ "language": "",
+ "region": "GB",
+ "category": "",
+ "reliability": "aggregator",
+ "update_every": "several times a day (not measured)",
+ "min_interval_s": 21600,
+ "limits": "a short list (10 entries seen); the number is a rounded lower bound; the entries seen were mostly people, sport and news; does not say the language of the words; no history",
+ "on_failure": "this source is left out of the run and its state says why; the others go on",
+ "enabled": true,
+ "why": "on: a second English-speaking country beside the US",
+ "tested": {
+  "on": "2026-12-26",
+  "result": "one live run: 10 items, all with a number of searches"
+ }
+},
+{
+ "id": "google-trends-ba",
+ "name": "Google Trends",
+ "adapter": "google_trends",
+ "address": "https://trends.google.com/trending/rss?geo=BA",
+ "gives": "search words that are rising in Bosnia and Herzegovina, about how often they were searched, and news beside them",
+ "access": "public",
+ "kind": "search_trend",
+ "language": "",
+ "region": "BA",
+ "category": "",
+ "reliability": "aggregator",
+ "update_every": "several times a day (not measured)",
+ "min_interval_s": 21600,
+ "limits": "a short list (10 entries seen); the number is a rounded lower bound; the entries seen were mostly people, sport and news; does not say the language of the words; no history",
+ "on_failure": "this source is left out of the run and its state says why; the others go on",
+ "enabled": true,
+ "why": "on: viewers there understand Croatian videos",
+ "tested": {
+  "on": "2026-12-26",
+  "result": "one live run: 10 items, all with a number of searches"
+ }
+},
+{
+ "id": "google-trends-rs",
+ "name": "Google Trends",
+ "adapter": "google_trends",
+ "address": "https://trends.google.com/trending/rss?geo=RS",
+ "gives": "search words that are rising in Serbia, about how often they were searched, and news beside them",
+ "access": "public",
+ "kind": "search_trend",
+ "language": "",
+ "region": "RS",
+ "category": "",
+ "reliability": "aggregator",
+ "update_every": "several times a day (not measured)",
+ "min_interval_s": 21600,
+ "limits": "a short list (10 entries seen); the number is a rounded lower bound; the entries seen were mostly people, sport and news; does not say the language of the words; no history",
+ "on_failure": "this source is left out of the run and its state says why; the others go on",
+ "enabled": true,
+ "why": "on: viewers there understand Croatian videos",
+ "tested": {
+  "on": "2026-12-26",
+  "result": "one live run: 10 items, all with a number of searches"
+ }
+},
+{
  "id": "wikipedia-views-hr",
  "name": "Wikipedia hr",
  "adapter": "wikipedia_views",
@@ -471,6 +563,26 @@
  "on_failure": "never requested",
  "enabled": false,
  "why": "not usable: a key is needed, none is configured, and there is no adapter for it yet",
+ "tested": null
+},
+{
+ "id": "tiktok-creative-center",
+ "name": "TikTok Creative Center",
+ "adapter": "none",
+ "address": "https://ads.tiktok.com/business/creativecenter/",
+ "gives": "popular hashtags, songs and videos on TikTok",
+ "access": "key needed",
+ "kind": "article",
+ "language": "",
+ "region": "",
+ "category": "",
+ "reliability": "primary",
+ "update_every": "all the time",
+ "min_interval_s": 3600,
+ "limits": "without a login the page brings no figures; the official API is for approved partners",
+ "on_failure": "never requested",
+ "enabled": false,
+ "why": "not usable: a login is needed, none is configured, and there is no adapter for it",
  "tested": null
 }
 ]
