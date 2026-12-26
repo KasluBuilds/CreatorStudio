@@ -17,6 +17,7 @@ class Services:
     transcriber: Any = None                     # a media_analysis TranscriptionProvider; None = built from the settings
     research_transport: Any = None              # None = the real https transport
     source_web: Callable[[], Any] | None = None         # factory of a source_reading.Web; None = the real network
+    face_detector: Callable[[str], Any] | None = None   # model file -> detector; None = subject_detection.FaceDetector
     asset_providers: tuple = ()                 # empty = Wikimedia Commons when external_assets is on
     resolve_adapter: Callable[[], Any] | None = None    # factory; None = the live adapter
 
