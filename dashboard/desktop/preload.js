@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld('dashboard', {
   orbitReload: () => ipcRenderer.invoke('orbit:reload'),
   jobsSelect: () => ipcRenderer.invoke('jobs:select'),
   jobsReload: () => ipcRenderer.invoke('jobs:reload'),
+  project: (action, arg) => ipcRenderer.invoke('project:do', String(action), arg && typeof arg === 'object' ? { repo: String(arg.repo), name: String(arg.name), branch: String(arg.branch) } : String(arg)),
   openLink: (url) => ipcRenderer.invoke('link:open', String(url)),
   onState: (cb) => { ipcRenderer.on('state:changed', (_event, state) => cb(state)); },
 });

@@ -541,12 +541,45 @@ class FullSnapshotTests(SnapshotCase):
         calls = []
 
         class P(tl.UsageProvider):
+            def __init__(self, logs_dir):
+                calls.append(logs_dir)
+
             def get_usage(self):
-                calls.append(1)
                 return None
         with mock.patch.object(tl, "RateLimitEventProvider", P, create=True):
             self.full()
-        self.assertTrue(calls)
+        self.assertEqual(calls, [self.root / "state" / "logs"])
+
+    def test_usage_of_a_worker_log_reaches_the_snapshot(self):
+        """The real provider, not a stand-in: the full snapshot once built it without its folder and hid the error."""
+        log = self.root / "state" / "logs" / "w-1" / "run-1.stream.jsonl"
+        log.parent.mkdir(parents=True)
+        log.write_text(json.dumps({"type": "rate_limit_event", "rate_limit_info": {
+            "status": "allowed", "unifiedWindows": {"five_hour": {"utilization": 0.25, "resetsAt": 1790000000, "status": "allowed"}}}}) + "\n", encoding="utf-8")
+        got = self.full()["account_usage"]
+        self.assertEqual(got["provider"], "rate_limit_event")
+        self.assertNotIn("label", got["usage"], got)
+        self.assertEqual(got["usage"]["five_hour_used_percentage"]["value"], 25.0)
+        self.assertTrue(all(v["label"] == "OBSERVED" for v in got["usage"].values()))
+
+    def test_project_and_branch_come_from_git_without_credentials(self):
+        def git(remote, branch="main"):
+            return lambda a: (0, remote + "\n") if a[0] == "remote" else (0, branch + "\n") if a[:2] == ["rev-parse", "--abbrev-ref"] else (1, "")
+        for remote in ("https://github.com/Someone/Some.Thing.git", "git@github.com:Someone/Some.Thing.git",
+                       "https://user:hunter2@github.com/Someone/Some.Thing"):
+            snap = self.full(git=git(remote))
+            self.assertEqual((snap["project"]["value"], snap["branch"]["value"]), ("Someone/Some.Thing", "main"), remote)
+            self.assertNotIn("hunter2", json.dumps(snap))
+        self.assertEqual(self.full(git=git("https://example.org/a/b"))["project"]["label"], "UNAVAILABLE")
+        self.assertEqual(self.full(git=git("x", "HEAD"))["branch"]["label"], "UNAVAILABLE")
+
+    def test_last_merge_is_the_checkpoint_and_a_refused_one_is_not(self):
+        ev = lambda pr, result: {"kind": "integrate", "ts": NOW.isoformat(), "data": {"pr": pr, "result": result}}
+        events = [ev(7, "MERGED"), ev(8, "REFUSED")]
+        snap = sn.build_snapshot(None, None, events, now=NOW, branch_pr={"pr": sn.last_merged(events)})
+        self.assertIn("#7", snap["pull_request"]["value"])
+        self.assertEqual(snap["last_github_checkpoint"]["value"]["pull_request"], 7)
+        self.assertIsNone(sn.last_merged(events[1:]))
 
     def test_provider_constructor_failure_tolerated(self):
         def bad():
