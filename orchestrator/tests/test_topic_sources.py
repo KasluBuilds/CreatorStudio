@@ -382,12 +382,19 @@ class CollectTests(Case):
         self.assertEqual(len(Store(self.dir).items()), 1)
         self.assertEqual(len(Store(self.dir).runs()), 3)
 
+    def test_search_trends_of_other_countries_keep_their_country(self):
+        trends = {s["id"]: s for s in load_sources() if s["adapter"] == "google_trends"}
+        self.assertEqual({i: s["region"] for i, s in trends.items()}, {f"google-trends-{r.lower()}": r for r in ("HR", "US", "GB", "BA", "RS")})
+        for s in trends.values():
+            self.assertTrue(s["address"].endswith("geo=" + s["region"]))
+
     def test_a_source_that_may_not_be_asked_is_never_asked(self):
         closed = [x for x in load_sources() if x["adapter"] == "none"]
-        self.assertEqual({x["id"] for x in closed}, {"reddit", "youtube-channel-feeds", "youtube-data-api"})
+        self.assertEqual({x["id"] for x in closed}, {"reddit", "youtube-channel-feeds", "youtube-data-api", "tiktok-creative-center"})
         run = self.run_with({}, *closed)
         self.assertEqual(self.net.calls, [])
-        self.assertEqual({k: v["state"] for k, v in run["sources"].items()}, {"reddit": "forbidden", "youtube-channel-feeds": "forbidden", "youtube-data-api": "not_configured"})
+        self.assertEqual({k: v["state"] for k, v in run["sources"].items()}, {"reddit": "forbidden", "youtube-channel-feeds": "forbidden", "youtube-data-api": "not_configured",
+                                                                                 "tiktok-creative-center": "not_configured"})
 
     def test_the_budget_ends_a_run_and_is_not_the_fault_of_a_source(self):
         pages = {f"https://{x}.example.org/feed": rss(entry(link=f"https://news.example.org/{x}")) for x in "abc"}
