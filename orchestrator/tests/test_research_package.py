@@ -23,7 +23,7 @@ from outline import check as check_outline
 from production.config import ProductionConfig
 from research_package import ChoiceError, PackageError, add_paraphrase, build, check
 from research_package.__main__ import main
-from research_package.assemble import PDF_PROPERTIES, _date, _fits, asked_amounts, mended
+from research_package.assemble import _TIME, PDF_PROPERTIES, _date, _fits, _stated, asked_amounts, mended
 from research_package.build import _to_open
 from research_package.check import fingerprint
 from research_package.choice import is_person
@@ -320,6 +320,36 @@ class SourceTests(Case):
                 codes = {u.get("code") for u in p["unknowns"]}
                 self.assertEqual(("NUMBER_NOT_SEEN" not in codes, "NOT_STATED" in codes), (seen, False))
 
+    def test_a_time_in_words_answers_how_long(self):
+        for n, (ask, title, answer, lang) in enumerate((
+                ("How long does incubation take?", "Mushroom growing", "Incubation takes two to three weeks in a dark room.", "en"),
+                ("How long does incubation take?", "Mushroom growing", "Incubation takes about a month when it is cool.", "en"),
+                ("Koliko dugo traje inkubacija?", "Uzgoj bukovača", "Inkubacija traje dva do tri tjedna u mraku.", "hr-HR"),
+                ("Koliko traje inkubacija?", "Uzgoj bukovača", "Inkubacija traje nekoliko dana u toplom prostoru.", "hr"))):
+            with self.subTest(answer):
+                p = self.make({A: html(answer, lang=lang, title=title)}, folder=self.dir.with_name(f"t{n}"), questions=[ask], topic={"title": title})
+                self.assertEqual([c["text"] for c in p["claims"] if c["key_for"]], [answer])
+        for n, text in enumerate(("Incubation would take place in the dark, and many growers use a cellar.", "Many years ago incubation would take place in caves near Paris.",
+                                  "One day incubation would take place in a cellar near the house.")):
+            with self.subTest(text):
+                p = self.make({A: html(text)}, folder=self.dir.with_name(f"n{n}"), questions=["How long does incubation take?"])
+                self.assertEqual([c["key_for"] for c in p["claims"]], [[]] * len(p["claims"]))
+                self.assertIn("NOT_STATED", {u.get("code") for u in p["unknowns"]})
+        yes = ("ten days", "a couple of weeks", "two and a half weeks", "mjesec dana", "sat vremena", "desetak dana", "dva puna tjedna", "overnight", "nekoliko godina",
+               "takes one day in cold water", "rest for two days before they are opened")
+        no = ("five years ago", "three weeks later", "a minute fraction", "a nice day out", "a few years back", "One day it rained.")
+        self.assertEqual(([x for x in yes if not _TIME.search(x)], [x for x in no if _TIME.search(x)]), ([], []))
+        for text in ("prije tri godine", "prije dva do tri tjedna", "prije oko tri godine"):
+            self.assertNotIn("time", _stated({"text": f"Gradili su ga {text}.", "language": "hr"}, None), text)
+        for n, (ask, title, answer) in enumerate((("Koliko je dug ciklus uzgoja?", "Uzgoj bukovača", "Ciklus uzgoja bukovača dug je 45 dana u toplom prostoru."),
+                                                  ("Koliko je dugo trajala inkubacija?", "Uzgoj bukovača", "Inkubacija je trajala dva tjedna u toplom prostoru."),
+                                                  ("Koliko je dug Pelješki most?", "Pelješki most", "Pelješki most dug je dva i pol kilometra i spaja obalu."))):
+            with self.subTest(ask):
+                p = self.make({A: html(answer, lang="hr", title=title)}, folder=self.dir.with_name(f"d{n}"), questions=[ask], topic={"title": title})
+                self.assertEqual([c["text"] for c in p["claims"] if c["key_for"]], [answer])
+                self.assertNotIn("NOT_STATED", {u.get("code") for u in p["unknowns"]})
+        self.assertEqual((asked_amounts("How long is the bridge?"), asked_amounts("How long does it take?")), ({"length", "time"}, {"time"}))
+
     def test_names_of_programs_and_of_people(self):
         for name in ("GPT 5.2 Codex", "Opus 5.6", "Sonnet", "claude-code", "Claude 3 Opus", "topic_radar", "ClaudeBot", "ChatGPT", "GPT-5.2-Codex-Max", "Gemini Flash", "DeepSeek R1", "Claude Code session"):
             self.assertFalse(is_person(f"human:{name}"), name)
@@ -390,7 +420,7 @@ class CheckTests(Case):
         self.assertEqual({x.code for x in check({**p, "note": "all checked"}, self.dir)}, {"PACKAGE_CHANGED", "PART_DIFFERS"})
         for part, change in (("conflicts", lambda x: x["conflicts"].clear()), ("unknowns", lambda x: x["unknowns"].clear()), ("risks", lambda x: x["risks"].append({"type": "analysis", "by": "program", "text": "No risk."})),
                              ("talking_points", lambda x: x["talking_points"][0]["cover"].append({"type": "analysis", "by": "program", "text": "Straw is proven best."})),
-                             ("claims", lambda x: x["claims"][0].update(key_for=[])), ("extra", lambda x: x.update(verdict="Straw is best.")),
+                             ("claims", lambda x: x["claims"][0].update(key_for=[])), ("sources", lambda x: x["sources"][0].update(kind_reason="peer reviewed")), ("extra", lambda x: x.update(verdict="Straw is best.")),
                              ("questions", lambda x: x["questions"][0].update(text="Which straw is best?")),
                              ("context", lambda x: x["context"].append({"type": "analysis", "by": "program", "text": "Straw is proven best."}))):
             with self.subTest(part):
