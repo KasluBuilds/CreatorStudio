@@ -221,11 +221,11 @@ class Claim(unittest.TestCase):
 
     def test_a_registry_that_fails_governance_validation_after_the_claim_is_refused(self):
         repo = Repo(self)
+        first = spec(id="T-ZZZ-900", branch="task/t-zzz-900-demo", worktree="../CreatorStudio-worktrees/t-zzz-900-demo",
+                     agreement_id="AGR-ZZZ-900-01", agreement=spec()["agreement"].replace("T-ZZZ-901", "T-ZZZ-900"))                   # its own busy task: the real registry may have none
+        self.assertEqual(C.claim(repo.dir, first, write=True, now=NOW)[0], [])
         before = repo.snapshot()
-        clash = json.loads((REPO / "ACTIVE_TASKS.json").read_text(encoding="utf-8"))["package_owners"]
-        some_path = next(iter(clash.values()))["paths"][0]
-        busy = next(t for t in repo.doc()["tasks"] if t["status"] in tasks_mod.ACTIVE_STATUSES)
-        probs, _ = C.claim(repo.dir, spec(owned_paths=list(busy["owned_paths"])), write=True, now=NOW)
+        probs, _ = C.claim(repo.dir, spec(owned_paths=list(first["owned_paths"])), write=True, now=NOW)
         self.assertTrue(any(p.startswith("registry:") for p in probs), probs)
         self.assertEqual(repo.snapshot(), before)
 

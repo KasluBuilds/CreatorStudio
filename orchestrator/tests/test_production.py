@@ -648,6 +648,64 @@ class NewInputTests(RunnerCase):
         self.assertEqual({a["asset_id"] for a in ctx.read_json(stages.MANIFEST)["assets"]}, {"sun-a", "sun-b", "sun-c"})
         self.assertIn("1 of 1 asset needs met; 2 more", result.summary)
 
+    def warnings(self, folder, *said):
+        ctx = self.ctx("asset_acquisition", asset_library=folder)
+        with mock.patch("production.stages.M.segments", return_value=[{"text": t} for t in said]):
+            stages._warn_about_waiting_files(ctx)
+        return ctx.notes
+
+    def test_a_waiting_file_whose_words_are_said_is_named(self):
+        from assets.library import AssetLibrary
+        folder = self.library(approved=["zalazak sunca"], waiting=["zalazak sunca", "nebo"])
+        index = Path(folder) / "index.json"
+        before = index.read_bytes()
+        file, how = self.warnings(folder, "Danas snimamo zalazak sunca.", "Nebo je crveno.")
+        self.assertIn("NOT USED: library file waiting", file)
+        self.assertIn("(zalazak sunca, nebo), but nobody has approved it yet", file)
+        self.assertNotIn("approved (", file)
+        for part in ("asset_hunt", "approve <asset id>", "<your name>", f"reopen-stage {self.project.dir.name} asset_acquisition", str(self.root)):
+            self.assertIn(part, how)
+        self.assertEqual(index.read_bytes(), before)                                                    # nothing is approved or changed
+        self.assertEqual(self.warnings(folder, "Pričamo o nebu i gljivama."), [])                       # one shared word is not enough
+        AssetLibrary(folder).reject("waiting", "does not suit")
+        self.assertEqual(self.warnings(folder, "Danas snimamo zalazak sunca."), [])                     # somebody already said no
+
+    def test_the_warning_says_when_approval_would_not_help(self):
+        from assets.library import AssetLibrary
+        cases = {"file missing": lambda lib: (lib.root / lib.get("waiting").file_path).unlink(),
+                 "checksum changed": lambda lib: (lib.root / lib.get("waiting").file_path).write_bytes(b"other"),
+                 "on hold": lambda lib: lib.quarantine("waiting", "ask the maker"),
+                 "same licence": lambda lib: lib.update_rights("waiting", license_name="CC-BY-SA-4.0")}
+        for n, (words, change) in enumerate(cases.items()):
+            with self.subTest(words):
+                self.root = self.root / str(n)
+                self.root.mkdir()
+                folder = self.library(waiting=["zalazak sunca"])
+                change(AssetLibrary(folder))
+                notes = self.warnings(folder, "Zalazak sunca.")
+                self.assertEqual(len(notes), 1, notes)                                                  # and no advice to approve it
+                self.assertIn(words, notes[0])
+
+    def test_warnings_stay_quiet_or_short_without_words_library_or_room(self):
+        from assets.library import AssetLibrary
+        self.assertEqual(self.warnings(None, "Zalazak sunca."), [])
+        self.assertEqual(self.warnings(str(self.root), "Zalazak sunca."), [])
+        folder = self.library(waiting=[])                                                               # no words to compare
+        self.assertEqual(self.warnings(folder, "Zalazak sunca."), [])
+        lib = AssetLibrary(folder)
+        for i in range(stages.MAX_OFFERS + 2):
+            src = self.root / f"w{i}.png"
+            src.write_bytes(str(i).encode())
+            rec = lib.get("waiting")
+            lib.add(type(rec)(f"w{i}", "Two\nlines", rec.category, rec.media_type, tags=["zalazak sunca"], source="site", creator="Bo", rights_basis=rec.rights_basis,
+                              license_name="CC-BY-4.0", watermark_status=rec.watermark_status, attribution_text="Bo", evidence=rec.evidence), src)
+        notes = self.warnings(folder, "Zalazak sunca.")
+        self.assertEqual(len(notes), stages.MAX_OFFERS + 2)
+        self.assertIn("2 more library file(s)", notes[-2])
+        self.assertFalse(any("\n" in n for n in notes))
+        (Path(folder) / "index.json").write_text("{broken", encoding="utf-8")
+        self.assertEqual(self.warnings(folder, "Zalazak sunca."), [])                                   # resolve_needs reports a damaged library
+
     def test_an_offer_never_asks_an_outside_source(self):
         asked = []
 
