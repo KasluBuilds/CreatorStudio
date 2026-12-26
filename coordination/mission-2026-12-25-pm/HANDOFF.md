@@ -1,30 +1,45 @@
-# Handoff, mission of 2026-12-25 afternoon
+# Handoff: research mission of 2026-12-25 and recovery mission of 2026-12-26
 
-## Session close, 2026-12-26 (read this first)
+**Canonical handoff.** Updated 2026-12-26, 02:05 (Europe/Zagreb). GitHub, `PROJECT_STATUS.json` and `ACTIVE_TASKS.json` win where they disagree with this file.
+The log of the running mission, with one entry for every 90 minutes, is `LOG-2026-12-26.md` in this folder.
 
-Checked before the session was cleared. The text below the line "State at 23:15" still holds unless this section says otherwise.
+## State (OBSERVED 2026-12-26, 02:00)
 
-**Start here:** this file is not on `main` yet. It is on branch `task/t-ovn-002-records` (PR #316), worktree `../CreatorStudio-worktrees/t-ovn-002-records`.
+- The Development Supervisor has been stopped since 2026-11-22: no authoritative Main, no lock. One interactive session acts as Main. The Supervisor was not started, because it would create a second Main.
+- `main` is `e91986f`.
 
-### Running work (OBSERVED)
+| PR | What | State |
+|---|---|---|
+| #311 T-PRD-004 part 2 | the pipeline calls story signals, platform checks, costs, subject detection, the research report | MERGED `14138ef` |
+| #315 | task T-RSR-005 | MERGED `aaba5ec` |
+| #313 T-RPK-001 | `research_package` | MERGED `e91986f` after a second review |
+| #312 T-RDR-001 | `topic_radar` | third review asked for |
+| #314 T-OPS-001 | dashboard, smaller findings | third review asked for |
+| #317 T-RSR-005 | questions for a size need a quote with a number | second review asked for |
+| #316 T-OVN-002 | these records | - |
+| #34, #31 | Creator DNA core (conflicts with `main`), 10 lines of rules for ChatGPT | not of this mission; Lukas decides |
 
-No other Claude session, subagent, scheduled job, governance or Supervisor process was seen. No review is in progress; the cut-off reviews of #312, #313 and #314 left no verdict.
+## Next, in this order
 
-### Open PRs
+1. Merge #312, #314 and #317 when they are approved. After each merge the next branch takes over `main`, `dev_supervisor.testreq run --task <id>` runs again, and the check must pass.
+2. T-PRD-004 part 3 (`production start --research <package>`), commit `991c05d` on `task/t-prd-004-integration`, tests pass; it needs #312 first. Its change of `RESEARCH.md` belongs to T-RPK-001.
+3. T-RPK-001 part 2: the number rule for key quotes (`b3f9b01` on `wip/pm-integration`) and the smaller findings of the review of #313.
+4. T-TSR-001 part 2: a daily collection started by Windows. Until it runs there is no history and no trend.
+5. T-STA-001 is only registered: `creator_state` has no owner.
 
-- #311 to #315: as in the table below. All five and #316 are `CLEAN` with a green check.
-- #316: this handoff and the mission records.
-- #34 `task/t-dna-002-claim` (Creator DNA core): older, has conflicts with `main`.
-- #31 `chatgpt/communication-and-autonomy-rules`: older, behind `main`.
+`wip/t-rsr-005-numbers` and `wip/pm-integration` are taken over by the branches above except for what points 2 and 3 name. `wip/t-prd-004-b` is superseded by #311. None is deleted.
 
-### Unfinished tasks (`ACTIVE_TASKS.json`, status ACTIVE)
+## Data that exists only on this computer
 
-T-PRD-004 (#311), T-RDR-001 (#312), T-RPK-001 (#313), T-OPS-001 (#314), T-TSR-001 (merged as #309, not released), T-OVN-002 (#316). T-RSR-005 is registered by #315.
+- `Research/topics/store/` and `Projects/` in the main folder are ignored by Git. A copy of 2026-12-26 01:33, compared by hash, is in `../CreatorStudio-worktrees/_backup-local-data-2026-12-26-0133`.
+- `../CreatorStudio-worktrees/_preserved-2026-12-26/` holds the uncommitted work of older worktrees; see below.
+
+# Older parts that still hold (2026-12-25)
 
 ### WIP branches
 
-- On GitHub: `wip/t-rsr-005-numbers`, `wip/pm-integration` (both described below), `wip/t-prd-004-b` (the earlier part 2; #311 is the reviewed version, so do not merge the wip branch over it).
-- Only on this computer: `wip/t-dna-002-impl` (2 commits), `backup/t-ast-001-pre-rebase` (2), `backup/t042-full` (1), `backup/regression-2026-12-25` (6 merge commits of the detached `regression-2026-12-25` worktree; the branch was created at this close).
+- On GitHub: `wip/t-rsr-005-numbers`, `wip/pm-integration` (see "Next" above), `wip/t-prd-004-b` (the earlier part 2; #311 is the reviewed version, so do not merge the wip branch over it).
+- Only on this computer: `wip/t-dna-002-impl` (2 commits), `backup/t-ast-001-pre-rebase` (2), `backup/t042-full` (1), `backup/regression-2026-12-25` (6 merge commits of the detached `regression-2026-12-25` worktree; the branch was created at the close of that session).
 
 ### Uncommitted and local-only work
 
@@ -38,54 +53,14 @@ Left where it was. No worktree or branch was deleted or changed. A copy is in `.
   - `CreatorStudio` (main folder): `ORBIT_MIGRATION_INVENTORY.md`, untracked.
 - `%TEMP%/pr124` shows 336 deleted files and no other change (probably a temp cleanup). Everything there is committed, so nothing was copied.
 
-### Only on this computer, not copied
-
-- `Research/topics/store/` (505 items, 30 runs) and `Projects/` in the main folder, ignored by Git.
-
 ### Not preserved
 
 - The partial work of the cut-off reviewers.
 - The research packages and generated project of the live run: not found under `Research/`. Only the results written below remain.
 
-### Unresolved decisions for Lukas
-
-The four below, plus: gate `G-FIRST-REAL-VIDEO` is `PENDING` (not fired), and #31 and #34 need a decision to finish or close.
-
----
-
-State at 23:15 (OBSERVED). `main` is `61f6d33`. The mission is **not complete**: the usage limit stopped it from 15:03 to 18:10 and from about 18:49 to 23:10.
-GitHub, `PROJECT_STATUS.json` and `ACTIVE_TASKS.json` win where they disagree with this file.
-
-## Merged
-
-| PR | What |
-|---|---|
-| #308, #310 | tasks, owners of the new packages, mission record |
-| #306 | job dashboard; the viewer reads the state only under the project's own lock. Reviewer's test: 0 of 1024 writes failed beside three viewers |
-| #309 | `topic_sources`: 14 sources switched on, health per source, append-only store |
-
-## Open, all with a green check, in the order to merge
-
-| PR | State | Next |
-|---|---|---|
-| #311 T-PRD-004 part 2 | APPROVED (second review), all required suites passed on `2fd61f2` (286 tests) | merge first, then nothing has to be repeated for it |
-| #312 `topic_radar` | first review asked for changes; fixes pushed, 37 tests | second review was cut off: ask again |
-| #313 `research_package` | first review asked for changes; fixes pushed, 34 tests | second review was cut off: ask again |
-| #314 dashboard, smaller findings | 35 tests | review was cut off: ask again |
-| #315 task T-RSR-005 | registry only, needs no review | merge |
-
-After each merge the next branch must take over `main`, run `dev_supervisor.testreq run --task <id>` and pass the check again.
-
-## Saved, not yet a pull request
-
-- `wip/t-rsr-005-numbers`: the number fix in `source_reading/statements.py` with 5 tests, and three README corrections. Goes onto `task/t-rsr-005-numbers` after #315.
-- `wip/pm-integration`: all branches joined as of 18:43. Its own commits:
-  - `f249377` and the changes of merge `69bf076`: `production start --research <package>` takes a finished research package over; a test of the whole chain; the documentation of that way. For T-PRD-004 after #311, #312 and #313.
-  - `b3f9b01`: the part of the number fix in `research_package`. It conflicts with #313 in `suggest.py`: keep the version of #313, which removed the "test" suggestion.
-
 ## Evidence
 
-- TESTED offline: the tests named above; the whole chain in `test_production_e2e.FromSourcesToTheProject` (on `wip/pm-integration` only).
+- TESTED offline: every package by its own tests; the whole chain in `test_production_e2e.FromSourcesToTheProject` (on `wip/pm-integration`; the version on `task/t-prd-004-integration` needs #312).
 - OBSERVED live once: 13 of 14 sources gave 505 items; the radar made 487 topics and put a story of three publishers first for matching interests; a package on it was built (invented chooser) and taken over
   into a project with generated footage, which ended with a checked video in 45 s.
 - A review compared all 55 quotes of two live packages with their stored pages: word for word right.
@@ -94,10 +69,11 @@ After each merge the next branch must take over `main`, run `dev_supervisor.test
 
 ## Decisions for Lukas
 
-1. A daily run of `topic_sources collect`: without it there is no history and no trend. Nothing starts it now. The first collection lies in `Research/topics/store` of the main folder (ignored by Git).
+1. (Settled on 2026-12-26: Lukas asked for the daily collection; see point 4 above.)
 2. People detection: install `onnxruntime`, `numpy` and the YuNet model file (230 KB, MIT)? Without them the framing follows movement.
 3. YouTube Data API or Reddit API: both need a key or login. Their feeds are forbidden by robots.txt and are not read.
-4. `FileLock` in `creator_state` does not catch a rare PermissionError on Windows (once in 10118 tries). The package has no owner, so it was not changed.
+4. `FileLock` in `creator_state` does not catch a rare PermissionError on Windows (once in 10118 tries). The package has no owner, so it was not changed (T-STA-001 is registered).
+5. #34 and #31: finish or close. The gate `G-FIRST-REAL-VIDEO` is `PENDING`.
 
 ## Known smaller defects
 
