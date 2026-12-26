@@ -37,6 +37,7 @@ SIGNALS, SIGNALS_TEXT = "analysis/story_signals.json", "analysis/story_signals.m
 PLATFORM_CHECKS = "platform_checks.json"
 FRAMING = "analysis/framing.json"
 PACKAGE, BRIEFING, POINTS, SOURCES_TEXT = "research/package.json", "research/package.md", "research/talking_points.md", "research/sources.txt"
+LIBRARY_INDEX, MAX_OFFERS = "index.json", 8
 NOTES, NOTES_TEXT = "analysis/reference_notes.json", "analysis/reference_notes.md"
 COSTS, COSTS_TEXT = "costs/summary.json", "costs/summary.txt"
 
@@ -493,8 +494,53 @@ def creative_plan(ctx: Context) -> StageResult:
                                              f"draft, {len(brief.short_concepts)} short ideas, {len(res.asset_needs)} asset needs")
 
 
+def _library_offers(ctx: Context) -> list[dict]:
+    """Approved pictures and clips of the library whose own words are said in the video, as extra needs. The needs of the editor come
+    from single lines ("needs, time, opening") and miss a clip of a sunset in a talk about sunsets. One phrase of several words, or
+    two different single words of at least four letters, must be said; the files whose words are said most often come first. The editor still decides where a picture may stand, and leaves it out where none fits."""
+    from assets.library import AssetLibrary
+    from assets.models import AssetError, Category
+    from assets.rights import UseContext
+    from editor.text import _stem, match_keywords, tokens
+    folder = Path(ctx.cfg.asset_library) if ctx.cfg.asset_library else None
+    if folder is None or not (folder / LIBRARY_INDEX).is_file():
+        return []
+    try:
+        library = AssetLibrary(folder)
+        records = [r for r in library.all() if r.category in (Category.BROLL, Category.IMAGE) and library.cleared_for(r.asset_id, UseContext())]
+    except (AssetError, OSError):
+        return []                                             # resolve_needs opens the same library and says what is wrong with it
+    said, out = [s["text"] for s in M.segments(ctx.project, ctx.cfg)], []
+    for r in records:
+        hits, single, phrase, times = [], set(), False, 0
+        for tag in r.tags:
+            size = len(tokens(tag))
+            if size == 0 or size == 1 and len(tag.strip()) < 4:
+                continue
+            at = [(text, first) for text in said if (first := match_keywords([tag], text)[2]) is not None]
+            if at:
+                hits.append(tag)
+                times += len(at)
+                phrase = phrase or size >= 2
+                if size == 1:
+                    single |= {_stem(tokens(text)[first]) for text, first in at}          # two forms of one word are one word
+        if phrase or len(single) >= 2:
+            out.append((-times, r.asset_id, {"need_id": f"library-{r.asset_id}", "kind": "b_roll", "description": "a file of the library whose words are said", "keywords": hits, "duration_frames": 1}))
+    return [offer for *_, offer in sorted(out, key=lambda o: o[:2])[:MAX_OFFERS]]
+
+
+def _one_file(folder: str, asset_id: str):
+    from assets.library import AssetLibrary
+
+    class OneFile(AssetLibrary):
+        def all(self):
+            return [r for r in super().all() if r.asset_id == asset_id]
+    return OneFile(folder)
+
+
 def asset_acquisition(ctx: Context) -> StageResult:
     from asset_sources import resolve_needs
+    from asset_sources.manifest import build_manifest
     needs = ctx.read_json(NEEDS)
     c = ctx.cfg
     tl = ctx.read_json(DRAFT)["timeline"]
@@ -502,18 +548,37 @@ def asset_acquisition(ctx: Context) -> StageResult:
     if c.external_assets and not providers:
         from asset_sources import HttpsTransport, WikimediaCommonsProvider
         providers = (WikimediaCommonsProvider(HttpsTransport()),)
+    offers = _library_offers(ctx)
     size = (1920, 1080) if tl["width"] >= tl["height"] else (1080, 1920)     # graphics are drawn large and fitted
-    res = ctx.op("resolve-needs", f"find or make {len(needs)} asset(s)",
-                 lambda: resolve_needs(needs, workdir=ctx.path("assets/files/x").parent, library=c.asset_library,
-                                       providers=providers, attestations=c.asset_attestations, private_terms=c.private_terms,
-                                       allow_external=c.external_assets, size=size,
-                                       frame_rate=(tl["frame_rate"]["num"], tl["frame_rate"]["den"])))
-    ctx.write_json(MANIFEST, res.manifest)
-    ctx.write_json("assets/need_outcomes.json", res.to_dict()["outcomes"])
-    unmet = [o for o in res.to_dict()["outcomes"] if o["status"] != "satisfied"]
+    kw = {"workdir": ctx.path("assets/files/x").parent, "library": c.asset_library, "private_terms": c.private_terms, "size": size,
+          "frame_rate": (tl["frame_rate"]["num"], tl["frame_rate"]["den"])}
+
+    def resolve():
+        """The offers come after the needs. Each is looked up in the library alone, where only its own file is shown: nothing about it
+        may leave this computer, and another file with the same words may not take its place."""
+        first = resolve_needs(needs, providers=providers, attestations=c.asset_attestations, allow_external=c.external_assets, **kw)
+        parts, used = [first], {a["asset_id"] for a in first.manifest["assets"]}
+        for o in offers:
+            asset_id = o["need_id"].removeprefix("library-")
+            if asset_id not in used:
+                got = resolve_needs([o], **kw | {"library": _one_file(c.asset_library, asset_id)})
+                if [a["asset_id"] for a in got.manifest["assets"]] == [asset_id]:
+                    parts.append(got)
+        return parts
+    parts = ctx.op("resolve-needs", f"find or make {len(needs)} asset(s)", resolve)
+    outcomes, assets, had = [o for p in parts for o in p.to_dict()["outcomes"]], [], set()
+    for a in (a for p in parts for a in p.manifest["assets"]):
+        if a["asset_id"] not in had:
+            had.add(a["asset_id"])
+            assets.append(a)
+    ctx.write_json(MANIFEST, build_manifest(assets, size, kw["frame_rate"]))
+    ctx.write_json("assets/need_outcomes.json", outcomes)
+    met = {o["need_id"] for o in outcomes if o["status"] == "satisfied"}
+    unmet = [n for n in needs if n["need_id"] not in met]
+    extra = sum(o["need_id"] in met for o in offers)
     if unmet:
         ctx.warn(f"{len(unmet)} asset need(s) are not met; the edit works without them (assets/need_outcomes.json)")
-    return StageResult((MANIFEST, "assets/need_outcomes.json"), f"{len(needs) - len(unmet)} of {len(needs)} asset needs met")
+    return StageResult((MANIFEST, "assets/need_outcomes.json"), f"{len(needs) - len(unmet)} of {len(needs)} asset needs met" + (f"; {extra} more file(s) of the library offered, because their words are said" if extra else ""))
 
 
 def plan_validation(ctx: Context) -> StageResult:
