@@ -1,6 +1,6 @@
 # First controlled test on real footage
 
-**Status: NOT RUN.** The production pipeline has only run on generated media. (Ingestion and shot detection ran once on one
+**Status: NOT RUN.** The production pipeline has only run on generated media; the commands of part 3 were rehearsed that way on 2026-12-26 with a transcript file (not with Whisper). (Ingestion and shot detection ran once on one
 real file in November 2026; that result has not been reviewed.) This is a small step before `FIRST_REAL_VIDEO_CHECKLIST.md` and does not
 replace it. It needs one recording made for this test and Lukas's clear permission for exactly that file. Older recordings
 (`MVI_0879.MOV`, `MVI_0890.MOV`) are not used.
@@ -34,6 +34,12 @@ python -B -m production set real-test-1 language=hr captions=true whisper_model=
 python -B -m production run real-test-1 --until understand       # recognises the words, then asks who speaks (exit code 2): read the transcript first
 python -B -m production attribute real-test-1 --all --by human:Lukas
 python -B -m production run real-test-1
+```
+
+With a corrected transcript instead of Whisper, leave out `whisper_model` and give the name of the recording and the file, in exactly this form (forward slashes):
+
+```powershell
+python -B -m production set real-test-1 'transcripts={\"<recording>.MOV\": \"C:/<folder>/<transcript>.srt\"}'
 ```
 
 If the last command answers `STORY_NOT_PLANNABLE`, the message says how to mark the important moments; that is a normal question.

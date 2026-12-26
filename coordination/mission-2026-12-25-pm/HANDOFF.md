@@ -80,6 +80,7 @@ Left where it was. No worktree or branch was deleted or changed. A copy is in `.
   into a project with generated footage, which ended with a checked video in 45 s.
 - A review compared all 55 quotes of two live packages with their stored pages: word for word right.
 - OBSERVED live on 2026-12-26 (code of #324, no package made): `source_reading read` opened eight public pages for a Croatian and an English topic and named the question that had no answer. It still quotes "unimaginable five years ago" for "How long does it take to sequence a genome?"; the rule of `research_package`, tried by hand on these quotes, does not count it as a time. The rule was not seen in a live package.
+- TESTED on 2026-12-26: the commands of `REAL_FOOTAGE_TEST.md` on the code of `d1161e1`, with a generated recording of 64 s and a transcript file, in a scratch worktree: a checked `long_form.mp4` in 63 s, the original unchanged, no short (its one idea was rejected).
 - NOT TESTED: history over days (growth, spike, evergreen on real data), a live research package from Croatian sources (two Croatian pages were read live), real footage, live Resolve, the real people-detection model inside the pipeline, the Electron window.
 - TESTED: the complete suite on the code of `main` `d1161e1` (the same tree, run on `8624e6a`): 82 files, 4795 tests, 6 skipped, 0 failing, 656 s. Evidence `E-RSR-UNIT-2026-12-26`.
 
