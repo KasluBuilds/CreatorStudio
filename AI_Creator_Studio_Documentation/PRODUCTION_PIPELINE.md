@@ -96,6 +96,8 @@ sensitive points; a package whose day to renew has passed, and questions that we
 - `references=<folder>` (usually `Research/references`, made by `reference_analysis`) writes `analysis/reference_notes.md`: what measured videos of others suggest, with the video and the
   measurement behind each line, and the pace of the draft beside theirs. The edit is not changed. New records are read when the creative plan is made again.
 - `asset_library=<folder>` (for files found by `asset_hunt`: `Assets/library`) lets the edit use files that a named person approved. The others stay unused.
+  When the words of a picture or clip that waits for approval are said, the run and `REPORT.md` say so (`NOT USED: library file ...`), with the reason and how to approve it. They also say when
+  approval would not help: the file is missing or was changed, it is on hold, or its licence does not fit. Rejected files, music and sounds, and files without words are not mentioned. Nothing is approved by the program.
   Up to 8 approved pictures or clips are also offered when their own words (a phrase of several words, or two different single words of at least four letters; add Croatian ones with `python -m asset_hunt words`) are said in the video;
   the editor decides whether one fits. A file approved after the stage was finished is seen only when `asset_acquisition` is reopened.
 - `preferences=<folder>` applies what the creator said about earlier videos (`creator_preferences`): pauses, music, titles, captions, length of shorts and more. The report names each changed

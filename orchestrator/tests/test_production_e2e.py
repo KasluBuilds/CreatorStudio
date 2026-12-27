@@ -204,9 +204,25 @@ class EndToEndTests(unittest.TestCase):
         self.assertTrue({"approved.png", "said.png"} <= used, used)                     # "said": no need of the editor names it, but the talk does
         self.assertFalse({"waiting.png", "unsaid.png"} & used, used)
         self.assertIn("1 of 1 asset needs met; 1 more file(s) of the library offered", text)
+        done = (folder / "REPORT.md").read_text(encoding="utf-8")
+        self.assertIn("NOT USED: library file waiting", done)                            # the creator is told, also in the report
+        self.assertIn("reopen-stage notes asset_acquisition", done)
+        self.assertNotIn("library file unsaid", done)
+        self.assertEqual(AssetLibrary(self.root / "library").get("waiting").state.value, "quarantined")
         self.assertTrue([s for s in plan["segments"] if s["purpose"] == "b_roll"])
         self.assertIn("approved by Bo", json.loads((folder / "final_exports/delivery.json").read_text(encoding="utf-8"))["credits_for_the_description"])
         self.assertIn("reference_notes.md", (folder / "REPORT.md").read_text(encoding="utf-8"))
+        # 3. the advice of the warning works: a person approves the (made-up) file, the stage is opened again, the file is used
+        from asset_hunt import catalogue
+        self.assertEqual(catalogue.approve(self.root, "waiting", "Ana Kovač", "checked", watermark_checked=True), "approved")
+        done = subprocess.run([sys.executable, "-B", "-m", "creator_state", "reopen-stage", str(folder), "asset_acquisition", "file approved"],
+                              cwd=Path(__file__).resolve().parents[1], capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        code, text = self.cli("run", "notes", "--until", "plan_validation")
+        self.assertEqual(code, 0, text)
+        self.assertNotIn("NOT USED", text)
+        got = {a["asset_id"] for a in json.loads((folder / "assets/asset_manifest.json").read_text(encoding="utf-8"))["assets"]}
+        self.assertIn("waiting", got)
 
     def test_suggestions_nobody_confirmed_never_drop_speech(self):
         """The prepared file, used as it is: a program's suggestions may help to order the story, but not to leave words out."""

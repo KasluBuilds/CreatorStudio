@@ -9,6 +9,7 @@ import dataclasses
 import datetime as dt
 import hashlib
 import json
+import re
 import shutil
 from dataclasses import replace
 from functools import lru_cache
@@ -38,6 +39,7 @@ PLATFORM_CHECKS = "platform_checks.json"
 FRAMING = "analysis/framing.json"
 PACKAGE, BRIEFING, POINTS, SOURCES_TEXT = "research/package.json", "research/package.md", "research/talking_points.md", "research/sources.txt"
 LIBRARY_INDEX, MAX_OFFERS = "index.json", 8
+APPROVAL_SETTLES = ("UNVERIFIED", "WATERMARK_UNCHECKED", "ATTESTATION_STALE")     # what the approval by a person puts right
 NOTES, NOTES_TEXT = "analysis/reference_notes.json", "analysis/reference_notes.md"
 COSTS, COSTS_TEXT = "costs/summary.json", "costs/summary.txt"
 
@@ -494,6 +496,25 @@ def creative_plan(ctx: Context) -> StageResult:
                                              f"draft, {len(brief.short_concepts)} short ideas, {len(res.asset_needs)} asset needs")
 
 
+def _words_said(tags, said: list[str]) -> tuple[list[str], int]:
+    """The words of a library file that are said, and how often. Empty unless one phrase of several words or two different single
+    words of at least four letters are said."""
+    from editor.text import _stem, match_keywords, tokens
+    hits, single, phrase, times = [], set(), False, 0
+    for tag in tags:
+        size = len(tokens(tag))
+        if size == 0 or size == 1 and len(tag.strip()) < 4:
+            continue
+        at = [(text, first) for text in said if (first := match_keywords([tag], text)[2]) is not None]
+        if at:
+            hits.append(tag)
+            times += len(at)
+            phrase = phrase or size >= 2
+            if size == 1:
+                single |= {_stem(tokens(text)[first]) for text, first in at}          # two forms of one word are one word
+    return (hits, times) if phrase or len(single) >= 2 else ([], 0)
+
+
 def _library_offers(ctx: Context) -> list[dict]:
     """Approved pictures and clips of the library whose own words are said in the video, as extra needs. The needs of the editor come
     from single lines ("needs, time, opening") and miss a clip of a sunset in a talk about sunsets. One phrase of several words, or
@@ -501,7 +522,6 @@ def _library_offers(ctx: Context) -> list[dict]:
     from assets.library import AssetLibrary
     from assets.models import AssetError, Category
     from assets.rights import UseContext
-    from editor.text import _stem, match_keywords, tokens
     folder = Path(ctx.cfg.asset_library) if ctx.cfg.asset_library else None
     if folder is None or not (folder / LIBRARY_INDEX).is_file():
         return []
@@ -512,21 +532,52 @@ def _library_offers(ctx: Context) -> list[dict]:
         return []                                             # resolve_needs opens the same library and says what is wrong with it
     said, out = [s["text"] for s in M.segments(ctx.project, ctx.cfg)], []
     for r in records:
-        hits, single, phrase, times = [], set(), False, 0
-        for tag in r.tags:
-            size = len(tokens(tag))
-            if size == 0 or size == 1 and len(tag.strip()) < 4:
-                continue
-            at = [(text, first) for text in said if (first := match_keywords([tag], text)[2]) is not None]
-            if at:
-                hits.append(tag)
-                times += len(at)
-                phrase = phrase or size >= 2
-                if size == 1:
-                    single |= {_stem(tokens(text)[first]) for text, first in at}          # two forms of one word are one word
-        if phrase or len(single) >= 2:
+        hits, times = _words_said(r.tags, said)
+        if hits:
             out.append((-times, r.asset_id, {"need_id": f"library-{r.asset_id}", "kind": "b_roll", "description": "a file of the library whose words are said", "keywords": hits, "duration_frames": 1}))
     return [offer for *_, offer in sorted(out, key=lambda o: o[:2])[:MAX_OFFERS]]
+
+
+def _warn_about_waiting_files(ctx: Context) -> None:
+    """Names the pictures and clips of the library whose words are said but that may not be used yet, and what a person can do.
+    It only reads: approving a file stays the act of a named person. A rejected file is not mentioned; somebody already said no."""
+    from assets.library import AssetLibrary
+    from assets.models import AssetError, Category, State
+    from assets.rights import UseContext, evaluate_rights
+    folder = Path(ctx.cfg.asset_library) if ctx.cfg.asset_library else None
+    if folder is None or not (folder / LIBRARY_INDEX).is_file():
+        return
+    try:
+        library = AssetLibrary(folder)
+        waiting = [r for r in library.all() if r.state is State.QUARANTINED and r.category in (Category.BROLL, Category.IMAGE)]
+    except (AssetError, OSError):
+        return                                                # as in _library_offers: resolve_needs says what is wrong
+    said, found = [s["text"] for s in M.segments(ctx.project, ctx.cfg)], []
+    for r in waiting:
+        hits, times = _words_said(r.tags, said)
+        if hits:
+            found.append((-times, r.asset_id, r, hits))
+    found.sort(key=lambda f: f[:2])
+    can_approve = False
+    for _, asset_id, r, hits in found[:MAX_OFFERS]:
+        more = [x.message for x in evaluate_rights(r, UseContext()).reasons if x.severity != "info" and x.code not in APPROVAL_SETTLES]
+        if problem := library._file_problem(r):
+            why = f"its file cannot be relied on ({problem})"
+        elif library._held(r):
+            why = f"it is on hold ({r.state_reason})"
+        elif more:
+            why = "it is not cleared, and more than a simple approval is needed: " + "; ".join(more)
+        else:
+            why, can_approve = "its rights facts changed after it was approved; it has to be approved again" if r.attestations else "nobody has approved it yet", True
+        title = " ".join(re.sub(r"[^\w\s.,:;'&+-]", " ", r.title).split())[:80]        # a title from outside brings no link or picture into the report
+        ctx.warn(f"NOT USED: library file {asset_id} (\"{title}\") fits what is said ({', '.join(hits[:5])}), but {why}")
+    if len(found) > MAX_OFFERS:
+        ctx.warn(f"NOT USED: {len(found) - MAX_OFFERS} more library file(s) fit what is said but are not approved")
+    if can_approve:
+        where = "" if folder.resolve() == Path(__file__).resolve().parents[2] / "Assets" / "library" else f' --assets "{folder.resolve().parent}"'
+        how = f'python -m asset_hunt{where} approve <asset id> --by "<your name>" --note "<what you checked>" --no-watermark' if folder.name == "library" else "in the library it belongs to"
+        ctx.warn(f"to use a file that waits only for approval: look at it and at its source page yourself; if both are right, approve it ({how}), then open the stage again: "
+                 f'python -m creator_state reopen-stage {ctx.project.dir.name} asset_acquisition "file approved" (both from orchestrator/), and run the project')
 
 
 def _one_file(folder: str, asset_id: str):
@@ -578,6 +629,7 @@ def asset_acquisition(ctx: Context) -> StageResult:
     extra = sum(o["need_id"] in met for o in offers)
     if unmet:
         ctx.warn(f"{len(unmet)} asset need(s) are not met; the edit works without them (assets/need_outcomes.json)")
+    _warn_about_waiting_files(ctx)
     return StageResult((MANIFEST, "assets/need_outcomes.json"), f"{len(needs) - len(unmet)} of {len(needs)} asset needs met" + (f"; {extra} more file(s) of the library offered, because their words are said" if extra else ""))
 
 
