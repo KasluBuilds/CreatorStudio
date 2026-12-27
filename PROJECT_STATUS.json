@@ -340,6 +340,16 @@
       "result": "77 files, 4603 tests, 6 skipped, 0 failing, 608 s; run on a merge of the same branches whose files are identical to the named commit",
       "commit": "3358d85b0f134e3e989787b55b886a58d4755204"
     },
+    "E-PRD007-UNIT-2026-12-27": {
+      "id": "E-PRD007-UNIT-2026-12-27",
+      "type": "test_run",
+      "date": "2026-12-27",
+      "summary": "Full suite on the code before the first real recording (generated media and made-up data; no real footage, no live Resolve, no live worker)",
+      "ref": "orchestrator/tests",
+      "command": "cd orchestrator && python -B -I -m unittest discover -s tests -p <file>, once for each of the 85 test files, four at a time",
+      "result": "85 files, 4865 tests, 6 skipped, 0 failing, 818 s; run on 0dd06fd, whose orchestrator and dashboard trees are identical to those of the named commit",
+      "commit": "2acbf0b71579eb8c24fbe9be4ed2f31c76f1f94f"
+    },
     "E-SPR-UNIT-2026-12-26": {
       "id": "E-SPR-UNIT-2026-12-26",
       "type": "test_run",
@@ -832,7 +842,7 @@
       "weight_rationale": "External services and legal-risk handling; substantial and unavoidable before B-roll can be automated.",
       "implementation": {
         "state": "IN_PROGRESS",
-        "summary": "Acquisition step (T-AST-003), Wikimedia Commons search, locally drawn cards and charts, and a resolver from the editor's needs to a manifest (`asset_sources`, T-AST-005). Outside files stay quarantined until a named person attests them. `asset_hunt` searches Commons categories and the Internet Archive for what a reference shows, and downloads pictures, video and audio into quarantine; the pipeline offers approved library files whose words are said. NOT done: attesting a real outside file (three wait for a person), generated images."
+        "summary": "Acquisition step (T-AST-003), Wikimedia Commons search, locally drawn cards and charts, and a resolver from the editor's needs to a manifest (`asset_sources`, T-AST-005). Outside files stay quarantined until a named person attests them. `asset_hunt` searches Commons categories and the Internet Archive for what a reference shows, and downloads pictures, video and audio into quarantine; the pipeline offers approved library files whose words are said, and names those that still wait for approval. NOT done: attesting a real outside file (three wait for a person), generated images."
       },
       "verification": {
         "state": "IN_PROGRESS",
@@ -843,7 +853,8 @@
           "E-AST-ACQ-0002",
           "E-REP-AST-OPENVERSE-LIVE",
           "E-MIS-UNIT-2026-12-24",
-          "E-SPR-UNIT-2026-12-26"
+          "E-SPR-UNIT-2026-12-26",
+          "E-PRD007-UNIT-2026-12-27"
         ]
       },
       "depends_on": [
