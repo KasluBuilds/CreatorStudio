@@ -667,6 +667,9 @@ class NewInputTests(RunnerCase):
             self.assertIn(part, how)
         self.assertEqual(index.read_bytes(), before)                                                    # nothing is approved or changed
         self.assertEqual(self.warnings(folder, "Pričamo o nebu i gljivama."), [])                       # one shared word is not enough
+        AssetLibrary(folder).attest("waiting", "Ana Kovač", "human_review", "checked")
+        AssetLibrary(folder).update_rights("waiting", creator="Cy")
+        self.assertIn("changed after it was approved", self.warnings(folder, "Danas snimamo zalazak sunca.")[0])
         AssetLibrary(folder).reject("waiting", "does not suit")
         self.assertEqual(self.warnings(folder, "Danas snimamo zalazak sunca."), [])                     # somebody already said no
 
@@ -697,12 +700,12 @@ class NewInputTests(RunnerCase):
             src = self.root / f"w{i}.png"
             src.write_bytes(str(i).encode())
             rec = lib.get("waiting")
-            lib.add(type(rec)(f"w{i}", "Two\nlines", rec.category, rec.media_type, tags=["zalazak sunca"], source="site", creator="Bo", rights_basis=rec.rights_basis,
+            lib.add(type(rec)(f"w{i}", "Two\nlines ![x](http://a.org/b.png) <img src=c>", rec.category, rec.media_type, tags=["zalazak sunca"], source="site", creator="Bo", rights_basis=rec.rights_basis,
                               license_name="CC-BY-4.0", watermark_status=rec.watermark_status, attribution_text="Bo", evidence=rec.evidence), src)
         notes = self.warnings(folder, "Zalazak sunca.")
         self.assertEqual(len(notes), stages.MAX_OFFERS + 2)
         self.assertIn("2 more library file(s)", notes[-2])
-        self.assertFalse(any("\n" in n for n in notes))
+        self.assertFalse(any(c in n.split('("')[1].split('")')[0] for n in notes[:-2] for c in "\n![]()<>/"))
         (Path(folder) / "index.json").write_text("{broken", encoding="utf-8")
         self.assertEqual(self.warnings(folder, "Zalazak sunca."), [])                                   # resolve_needs reports a damaged library
 

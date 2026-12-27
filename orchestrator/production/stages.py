@@ -9,6 +9,7 @@ import dataclasses
 import datetime as dt
 import hashlib
 import json
+import re
 import shutil
 from dataclasses import replace
 from functools import lru_cache
@@ -565,10 +566,10 @@ def _warn_about_waiting_files(ctx: Context) -> None:
         elif library._held(r):
             why = f"it is on hold ({r.state_reason})"
         elif more:
-            why = "it is not cleared, and the approval of a person would not be enough: " + "; ".join(more)
+            why = "it is not cleared, and more than a simple approval is needed: " + "; ".join(more)
         else:
-            why, can_approve = "nobody has approved it yet", True
-        title = " ".join(r.title.split())[:80]
+            why, can_approve = "its rights facts changed after it was approved; it has to be approved again" if r.attestations else "nobody has approved it yet", True
+        title = " ".join(re.sub(r"[^\w\s.,:;'&+-]", " ", r.title).split())[:80]        # a title from outside brings no link or picture into the report
         ctx.warn(f"NOT USED: library file {asset_id} (\"{title}\") fits what is said ({', '.join(hits[:5])}), but {why}")
     if len(found) > MAX_OFFERS:
         ctx.warn(f"NOT USED: {len(found) - MAX_OFFERS} more library file(s) fit what is said but are not approved")
