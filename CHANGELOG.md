@@ -5,6 +5,12 @@ project's earlier history are in `AI_Creator_Studio_Documentation/DECISIONS_AND_
 before `51fcd85`, so nothing earlier is listed here and nothing is reconstructed. Every merged task adds an entry (see `PROJECT_OPERATING_PROTOCOL.md`).
 
 
+## 2026-12-27 — before the first real recording (`T-PRD-007`)
+
+- `production` (#347): when the words of a library picture or clip are said and nobody has approved it, the run and `REPORT.md` say that it is not used, why, and how a person approves it. It approves nothing.
+- `test_dev_claim` (#347) no longer needs an active task in the real registry.
+- 85 files, 4865 tests, 6 skipped, 0 failing, 818 s. Evidence: `E-PRD007-UNIT-2026-12-27`. No milestone changed its state.
+
 ## 2026-12-26 — sprint: Orbit, reference videos, asset hunt (`T-OVN-002` and tasks)
 
 - Orbit (#329, #342, #343): project, branch, last merge, account usage and context window are shown; files belong to one project; a task with a running and a blocked worker says both. Ten checks with their evidence are in `coordination/mission-2026-12-25-pm/SPRINT-2026-12-26.md`.

@@ -67,7 +67,7 @@ still your decision (Q22).
 
 ## Optional, for this or a later run
 
-- `--set asset_library=<folder>`: approved files of the own library are offered to the editor when their words are said. Files that wait for approval are never used.
+- `--set asset_library=<folder>`: approved files of the own library are offered to the editor when their words are said. Files that wait for approval are never used; the report names those that would fit and how to approve them.
 - `--set references=<folder>`: writes `analysis/reference_notes.md`, what the recorded reference videos do and how the recording compares. It changes no cut.
 - A file approved after the asset stage has finished is used only when that stage is opened again: `python -m creator_state reopen-stage <slug> asset_acquisition "<reason>"`; later stages are done again too.
 
